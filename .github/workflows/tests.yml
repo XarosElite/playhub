@@ -93,6 +93,13 @@ jobs:
       - run: yarn test:coverage
       - run: yarn build
 
+  nginx:
+    name: Frontend (production nginx image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./frontend/nginx/test.sh
+
   e2e:
     name: Frontend (Playwright)
     runs-on: ubuntu-latest

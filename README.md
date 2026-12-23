@@ -125,6 +125,7 @@ Docker Compose doesn't deploy PlayHub to a cluster, and this repository contains
 
   Set `GAME_PUBLIC_HOST` to the address players should use.
 - **metrics-server** for CPU and memory charts.
+- **Room for the games.** Each game's `resources` in `api/games.yaml` take precedence over `KUBE_CPU_REQUEST`, `KUBE_MEMORY_REQUEST`, `KUBE_MEMORY_LIMIT` and `KUBE_CPU_LIMIT`. Palworld, for one, asks for 8 GB of memory and may use 16 GB; a quota or limit on the namespace must allow that.
 
 Each server is a StatefulSet, Service, Secret (its settings) and PersistentVolumeClaim (its world), all named `gs-<server id>`. A stopped server is scaled to 0 and uses no CPU or memory. Deleting a server deletes its claim; whether the data on the volume goes too depends on the storage class's reclaim policy.
 
@@ -260,7 +261,7 @@ In production mode, the frontend is compiled and served through a light Nginx im
 Every part of PlayHub has automated tests. Run them all in Docker (nothing touches your running stack or game servers):
 
 ```bash
-./run-tests.sh                 # api, worker, frontend and e2e
+./run-tests.sh                 # api, worker, frontend, e2e and nginx
 ./run-tests.sh api worker      # just some suites
 RUN_DOCKER_TESTS=1 ./run-tests.sh worker   # also test the worker against the real Docker daemon
 RUN_KUBE_TESTS=1 ./run-tests.sh worker     # ... and against a throwaway Kubernetes cluster (k3s, needs a privileged container)
@@ -272,6 +273,7 @@ RUN_KUBE_TESTS=1 ./run-tests.sh worker     # ... and against a throwaway Kuberne
 | **Worker** (pytest) | `docker-executer/tests/` | Every job (create, recreate with rollback, start, stop, restart, delete) with both backends, against a fake Docker and a fake Kubernetes. Opt-in tests run them against the real Docker daemon (`RUN_DOCKER_TESTS=1`, only touches `playhub-itest-*` containers) and a real cluster (`RUN_KUBE_TESTS=1`), with `redis:7` as a stand-in game. |
 | **Frontend** (Vitest + Testing Library) | `frontend/src/**/*.test.ts(x)` | API client, stores (live socket, reconnect/backoff, polling fallback, optimistic actions), every component and page, hooks, form validation. |
 | **E2E** (Playwright) | `frontend/e2e/` | The real app in Chromium, Firefox and a phone, against a fake API (`e2e/fakeBackend.ts`) with a fake sign-in: signing in/out, creating, controlling, sharing and deleting servers, the server page, layout on small screens. |
+| **Nginx** (`nginx/test.sh`) | `frontend/nginx/` | The production frontend image: static files and the `/api` proxy, including WebSockets, against a stub API. |
 
 The API and worker tests use SQLite by default and Postgres when `TEST_DATABASE_URL` is set (the Docker runner always uses Postgres).
 

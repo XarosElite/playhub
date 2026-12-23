@@ -169,9 +169,12 @@ def _resources(settings, overrides) -> k8s.V1ResourceRequirements:
             return str(value) if value else None
 
         request, limit = amount("request"), amount("limit")
-        # A game that asks for more than the default limit gets what it asks for.
+        # The two must fit together: what a game sets itself wins over the defaults.
         if limit and parse_quantity(request) > parse_quantity(limit):
-            limit = request
+            if overrides.get(f"{resource}_limit"):
+                request = limit
+            else:
+                limit = request
         return request, limit
 
     cpu_request, cpu_limit = amounts("cpu")

@@ -43,9 +43,13 @@ def test_a_backend_does_not_need_the_other_ones_library(module, library):
     assert result.returncode == 0, result.stderr
 
 
-def test_runtime_names_are_forgiving(monkeypatch):
-    monkeypatch.setenv("GAME_RUNTIME", " Docker ")
+def test_runtime_names_are_lowercase(monkeypatch):
+    """As in the API, so the two never disagree."""
+    monkeypatch.setenv("GAME_RUNTIME", "docker")
     assert runtime.game_runtime() == "docker"
+    monkeypatch.setenv("GAME_RUNTIME", "Docker")
+    with pytest.raises(ValueError):
+        runtime.game_runtime()
 
 
 def test_game_passwords_are_not_logged(add_server, kube, caplog):

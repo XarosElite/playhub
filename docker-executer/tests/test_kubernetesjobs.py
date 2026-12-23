@@ -86,6 +86,18 @@ class TestObjects:
         assert resources.requests == {"cpu": "1", "memory": "8Gi"}
         assert resources.limits == {"cpu": "2", "memory": "8Gi"}  # never below the request
 
+    def test_the_shipped_palworld_resources(self, add_server, kube):
+        made, _ = self.create(add_server, kube, resources={
+            "cpu_request": "1", "memory_request": "8Gi", "memory_limit": "16Gi"})
+        resources = made["stateful_set"].spec.template.spec.containers[0].resources
+        assert resources.requests == {"cpu": "1", "memory": "8Gi"}
+        assert resources.limits == {"memory": "16Gi"}
+
+    def test_a_game_with_a_low_limit(self, add_server, kube):
+        made, _ = self.create(add_server, kube, resources={"memory_limit": "512Mi"})
+        resources = made["stateful_set"].spec.template.spec.containers[0].resources
+        assert (resources.requests["memory"], resources.limits["memory"]) == ("512Mi", "512Mi")
+
     def test_without_a_data_path(self, add_server, kube):
         made, _ = self.create(add_server, kube, data_path=None)
         assert made["persistent_volume_claim"] is None

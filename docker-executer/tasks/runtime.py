@@ -18,7 +18,7 @@ class RolledBack(Exception):
 
 
 def game_runtime() -> str:
-    value = os.environ.get("GAME_RUNTIME", "").strip().lower() or "none"
+    value = os.environ.get("GAME_RUNTIME", "").strip() or "none"
     if value not in RUNTIMES:
         raise ValueError(f"GAME_RUNTIME must be docker, kubernetes or none, not '{value}'")
     return value

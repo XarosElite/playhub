@@ -8,15 +8,20 @@ set -uo pipefail
 cd "$(dirname "$0")"
 
 suites=("$@")
-[ ${#suites[@]} -eq 0 ] && suites=(api worker frontend e2e)
+[ ${#suites[@]} -eq 0 ] && suites=(api worker frontend e2e nginx)
 
 declare -A service=([api]=api-tests [worker]=worker-tests [frontend]=frontend-tests [e2e]=frontend-e2e)
 compose=(docker compose -f docker-compose.test.yml)
 failed=()
 
 for suite in "${suites[@]}"; do
+  if [ "$suite" = nginx ]; then   # runs the production image itself, not a Compose service
+    echo "=== $suite ==="
+    ./frontend/nginx/test.sh || failed+=("$suite")
+    continue
+  fi
   name=${service[$suite]:-}
-  if [ -z "$name" ]; then echo "Unknown suite '$suite' (api, worker, frontend, e2e)"; exit 2; fi
+  if [ -z "$name" ]; then echo "Unknown suite '$suite' (api, worker, frontend, e2e, nginx)"; exit 2; fi
   echo "=== $suite ==="
   if [ "$suite" = worker ] && [ "${RUN_KUBE_TESTS:-0}" = 1 ]; then
     "${compose[@]}" up -d --wait k3s || { failed+=("$suite"); continue; }
