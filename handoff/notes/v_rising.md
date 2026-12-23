@@ -11,3 +11,5 @@ Doubt 2, enum values: VeryLow (siege health) and Disabled (PvP protection) are f
 Doubt 3, Kubernetes: the image exits if uid 1000 can't write the volume, and kubernetes_backend.py sets no fsGroup. Works only if the storage class makes volumes writable for everyone; otherwise shared code needs fsGroup: 1000.
 Difficulty: Relaxed and Brutal use the game's preset numbers (hardcoded), multiplied by the user's multipliers, because loading a preset might replace them.
 Left out: mods (ENABLE_MODS only installs BepInEx; plugins would have to be added by hand). With "Show in Server List" off, the player count may not work (untested).
+
+12-23: the queue run had stopped with exit code 1 right after the game's PhysX line. Not reproduced: by hand, with our setup, the image's own scripts and the real server, it started, saved a new world, and loaded it again on a second start. The diagnosis code is removed from the yaml and it is back in the queue. If it stops early again, look there first.

@@ -85,3 +85,5 @@ warfork 781091c70aff1b03051cde9fe73adc8f635442aa OK runs=[0, 0] 21:06
 unreal_tournament_2004 57ced3f60337c9d9f3babf2e684970281c5f7b4d OK runs=[0, 0] 21:11
 pavlov_vr 84c4f5ceb791e015ee5fa7778cafd54dff8cdaca OK runs=[0, 0] 21:25
 icarus 5fb86edfccb8eb8fba695f17a7ad273358e08b91 FAILED runs=[1] 21:50
+zombie_panic_source 9ab11c004f59099a9561ce18cc90332f734cb80c OK runs=[0, 0] 22:21
+zombie_master_reborn 7e64db51163daa3267899997ac37dcef77e65021 OK runs=[0, 0] 22:26

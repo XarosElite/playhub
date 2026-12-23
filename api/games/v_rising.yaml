@@ -145,32 +145,6 @@ setup: |
     echo "# Written by PlayHub at every start. One SteamID64 per line."
     printf '%s\n' "${ADMIN_IDS:-}" | grep -oE '[0-9]{17}'
   } > "$settings/adminlist.txt"
-  # DIAGNOSIS, TEMPORARY: runs the game several times with different settings.
-  cat > /tmp/dbg <<'EOF'
-  source /home/steam/server/functions.sh
-  export XDG_RUNTIME_DIR=/tmp/runtime-1000; mkdir -p -m 700 $XDG_RUNTIME_DIR
-  cp -r $CONFIG_DIR /tmp/ours
-  (wineboot --init; wineserver -w) 2>&1 | tail -3
-  install_server | grep -v '%\|Pre-all' | tail -4
-  cd $SERVER_DIR; export WINEDLLOVERRIDES="winhttp=b"
-  try() {
-      name=$1; shift; configure_host_settings; configure_rcon > /dev/null
-      echo "##### $name"; rm -f /tmp/game.log /tmp/out
-      xvfb-run --auto-servernum wine VRisingServer.exe -persistentDataPath $DATA_DIR -serverName test -saveName "dbg$name" -logFile /tmp/game.log "$@" > /tmp/out 2>&1 &
-      p=$!; t=0
-      while kill -0 $p 2>/dev/null && [ $t -lt 180 ]; do sleep 5; t=$((t+5)); done
-      if kill -0 $p 2>/dev/null; then echo "$name: ALIVE after $t"; tail -n 15 /tmp/game.log; wineserver -k; wait $p
-      else wait $p; echo "$name: EXIT $? after $t"; tail -n 50 /tmp/game.log; tail -n 15 /tmp/out; fi
-  }
-  reset() { rm -rf $DATA_DIR; mkdir -p $CONFIG_DIR; }
-  try ours
-  reset; seed_settings; try image_defaults
-  reset; cp /tmp/ours/ServerHostSettings.json $CONFIG_DIR; try our_host_only
-  reset; seed_settings; cp /tmp/ours/ServerGameSettings.json $CONFIG_DIR; try our_game_only
-  reset; cp /tmp/ours/*.json $CONFIG_DIR; jq 'del(.Rcon.BindAddress)' /tmp/ours/ServerHostSettings.json > $CONFIG_DIR/ServerHostSettings.json; try ours_without_bind
-  echo "##### finished"
-  EOF
-  exec bash /tmp/dbg
 common_fields:
   - field: SERVER_NAME
     default: PlayHub V Rising Server
