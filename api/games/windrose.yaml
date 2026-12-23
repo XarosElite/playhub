@@ -48,6 +48,9 @@ setup: |
 
   # start.sh calls run_world_description_updater after writing the server's settings.
   cat > "$server/playhub.sh" <<'PLAYHUB_END'
+  # The files of Wine already belong to steam. Doing it again would copy 1.4 GB each time the
+  # server is created anew. The volume has a chown of its own.
+  chown() { [ "$*" = "-R steam:steam /home/steam/" ] || command chown "$@"; }
   playhub_find_world() {  # sets world_json and world_backup, if the world has been made and saved
     local id saves=$SERVER_FILES/R5/Saved/SaveProfiles/Default
     world_json='' world_backup=''

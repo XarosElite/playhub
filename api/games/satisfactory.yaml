@@ -65,7 +65,7 @@ setup: |
   $| = 1;
   $SIG{PIPE} = "IGNORE";
   my $own = "/satisfactory/.playhub";
-  my $token = "";
+  our $token = "";
 
   sub say_it { print "PlayHub: $_[0]\n" }
   sub setting { defined $ENV{$_[0]} ? $ENV{$_[0]} : "" }

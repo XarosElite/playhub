@@ -162,9 +162,10 @@ fields:
     type: integer
     label: World Backups to Keep
     section: World
+    description: One is made each time the world is saved
     default: 2
-    min: 0
-    max: 20
+    min: 1
+    max: 9
 
   SEED_DRUNK:
     type: boolean
@@ -305,7 +306,7 @@ fields:
     type: boolean
     label: Extra Cheat Protection
     section: Server
-    description: Disconnects players who change the world suspiciously fast
+    description: Disconnects players who place or remove blocks, or shoot, suspiciously fast
     true_value: "1"
     false_value: "0"
     default: false
