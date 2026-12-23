@@ -12,7 +12,7 @@ Status: [~] waiting, [t] running, [x] done (with result)
 [t] unreal_tournament_2004 L:ut2k4 [t] unreal_tournament_99 L:ut99 [t] quake_live L:ql [t] xonotic L:xnt [t] fistful_of_frags L:fof [t] codename_cure L:cc [t] battlefield_1942 L:bf1942 [t] day_of_defeat_source L:dods [t] assetto_corsa L:ac [t] project_cars L:pc
 [n] project_cars_2 L:pc2 [t] euro_truck_simulator_2 L:ets2 [t] american_truck_simulator L:ats [t] trackmania_2 C [t] wreckfest C [n] fivem L:fivem [t] multi_theft_auto L:mta [t] san_andreas_multiplayer L:samp [t] tower_unite L:tu [n] hytale IB
 [-] alt_v (shut down for good in July 2026) [t] the_isle L:ti [t] pavlov_vr L:pvr [t] barotrauma L:bt [t] teeworlds L:tw (needs Steam login in LinuxGSM) [t] sven_coop L:sven [n] running_with_rifles L:rwr [t] soldat L:sol [t] warfork L:wf [t] zombie_panic_source L:zps
-[~] zombie_master_reborn L:zmr [ ] hypercharge L:hcu [ ] the_front L:tf
+[t] zombie_master_reborn L:zmr [~] hypercharge L:hcu [ ] the_front L:tf
 TESTS TO CHANGE: palworld: internal_port now = public port (test_servers.py: test_palworld_maps_its_udp_port_and_env_names, test_palworld_settings_keep_the_udp_port_and_env_mapping); keep image thijsvanloef (user listed IB image 404). OWNER has stopped container Mypal using that image: never rmi or touch.
 FOLLOW-UP shared: validators/gamevalidators unused leftovers?; pass GAME_PUBLIC_HOST to game containers (bedrock needs its public IP; currently asks ipify itself); bedrock player counts via GET /v1/join.
 LEFTOVER image maybe ours: mcr.microsoft.com/dotnet/sdk:8.0 (check created/last-tag date before removing)

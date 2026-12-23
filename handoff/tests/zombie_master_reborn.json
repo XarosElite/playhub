@@ -1,0 +1,7 @@
+{
+ "download_gb": 2.0,
+ "runs": [
+  ["--restart", "--timeout", "3600", "--exec", "sleep 10; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/zmrserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -20 | cut -c1-160"],
+  ["--timeout", "3600", "--set", "SERVER_NAME=Bob's x $HOME & y", "--set", "SERVER_PASSWORD=a b", "--set", "START_MAP=zm_warehouse", "--set", "MAP_CYCLE=zm_warehouse, zm_deathball", "--set", "MAX_PLAYERS=10", "--exec", "sleep 10; head -9 /data/serverfiles/zombie_master_reborn/cfg/playhub.cfg | grep -v password; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/zmrserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -20 | cut -c1-160"]
+ ]
+}

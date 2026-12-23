@@ -1,0 +1,343 @@
+# LinuxGSM installs Valve's Source SDK 2013 server and the mod (beta 6.1) into /data. The config
+# zombie_master_reborn/cfg/zmrserver.cfg is run at every map start; it gets one line that runs playhub.cfg, which is
+# written again at every start. The names of the settings, their defaults and what they do are from the server itself.
+name: "Zombie Master: Reborn"
+category: Shooters
+note: Free mod. Players need Source SDK Base 2013 Multiplayer from Steam and the mod from its website
+image: ghcr.io/gameservermanagers/gameserver:zmr
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_\/.-]/}"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  dir=/data/serverfiles/zombie_master_reborn
+  ph_line "$dir/cfg/zmrserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  # The game has no way to write a " inside a value.
+  zm() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  maps=$(printf '%s\n' "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_/.-' | sed '/^$/d')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$dir/cfg/mapcycle_playhub.txt"
+  [ -z "$MOTD" ] || printf '%s\n' "$MOTD" | head -c 2000 > "$dir/cfg/motd_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in zmrserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      zm rcon_password ""
+      # A missing mapcycle.txt means the game's own mapcycle_default.txt. The same goes for the message.
+      zm mapcyclefile "$([ -n "$maps" ] && echo mapcycle_playhub.txt || echo mapcycle.txt)"
+      zm motdfile "$([ -n "$MOTD" ] && echo motd_playhub.txt || echo motd.txt)"
+      zm motdfile_text "$([ -n "$MOTD" ] && echo motd_playhub.txt || echo motd_text.txt)"
+      zm hostname "$SERVER_NAME"
+      zm sv_password "$SERVER_PASSWORD"
+      zm mp_timelimit "$TIME_LIMIT"
+      zm zm_mp_roundlimit "$ROUND_LIMIT"
+      zm zm_sv_participation "$PARTICIPATION"
+      zm zm_sv_joingrace "$JOIN_GRACE"
+      zm mp_friendlyfire "$FRIENDLY_FIRE"
+      zm zm_sv_playercollision "$PLAYER_COLLISION"
+      zm zm_sv_bulletspassplayers "$BULLETS_PASS"
+      zm zm_sv_bulletpenetration "$PENETRATION"
+      zm zm_sv_weaponrespawn "$WEAPON_RESPAWN"
+      zm zm_sv_ammorespawn "$AMMO_RESPAWN"
+      zm zm_sv_resource_init "$START_RESOURCES"
+      zm zm_sv_resource_max "$MAX_RESOURCES"
+      zm zm_sv_resource_refill_min "$INCOME_MIN"
+      zm zm_sv_resource_refill_max "$INCOME_MAX"
+      zm zm_sv_reward_kill "$REWARD_KILL"
+      zm zm_sv_reward_zombiekill "$REWARD_ZOMBIE_KILL"
+      zm zm_sv_zombiemax "$ZOMBIE_LIMIT"
+      zm zm_sv_hidden_mindistance "$SPAWN_DISTANCE"
+      zm zm_sv_cost_shambler "$SHAMBLER_COST"
+      zm zm_sk_shambler_health "$SHAMBLER_HEALTH"
+      zm zm_sv_cost_banshee "$BANSHEE_COST"
+      zm zm_sk_banshee_health "$BANSHEE_HEALTH"
+      zm zm_sv_cost_hulk "$HULK_COST"
+      zm zm_sk_hulk_health "$HULK_HEALTH"
+      zm zm_sv_cost_drifter "$DRIFTER_COST"
+      zm zm_sk_dragzombie_health "$DRIFTER_HEALTH"
+      zm zm_sv_cost_immolator "$IMMOLATOR_COST"
+      zm zm_sk_burnzombie_health "$IMMOLATOR_HEALTH"
+      zm sv_voiceenable "$VOICE_CHAT"
+      zm sv_alltalk "$ALL_TALK"
+      zm zm_mp_forcecamera "$HIDE_MASTER"
+      zm zm_sv_antiafk "$IDLE_SECONDS"
+      zm zm_sv_antiafk_punish "$IDLE_ACTION"
+      zm zm_sv_happyzombies_usedate "$HATS"
+      zm sv_downloadurl "$DOWNLOAD_URL"
+  } > "$dir/cfg/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Zombie Master Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, up to 2000 characters. Leave empty for the game's own
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: zm_deathball, zm_docksofthedead, zm_minerinconvenience, zm_warehouse or zmr_forestforthewicked_rc6, or your own
+    default: zm_docksofthedead
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas. Leave empty for the game's own list
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+    max: 1440
+  ROUND_LIMIT:
+    type: integer
+    label: Rounds per Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+    max: 1000
+
+  PARTICIPATION:
+    label: Who May Refuse a Side
+    section: Game
+    enum: ["0", "1", "2", "3"]
+    enum_labels:
+      "0": Everyone can choose
+      "1": Nobody may only be a survivor
+      "2": Nobody may only watch
+      "3": Nobody may only be a survivor or only watch
+    default: "0"
+  JOIN_GRACE:
+    type: integer
+    label: Joining Late (seconds)
+    section: Game
+    description: How long players can still join a round that has begun
+    default: 60
+    min: 0
+    max: 3600
+  FRIENDLY_FIRE: &switch
+    type: boolean
+    true_value: "1"
+    false_value: "0"
+    label: Friendly Fire
+    section: Game
+    default: false
+  PLAYER_COLLISION:
+    <<: *switch
+    label: Players Block Each Other
+    section: Game
+    default: true
+  BULLETS_PASS:
+    <<: *switch
+    label: Bullets Go Through Teammates
+    section: Game
+    default: true
+  PENETRATION:
+    label: Bullets Go Through
+    section: Game
+    enum: ["0", "1", "2"]
+    enum_labels:
+      "0": Nothing
+      "1": Zombies
+      "2": Zombies and thin walls
+    default: "2"
+  WEAPON_RESPAWN:
+    <<: *switch
+    label: Weapons Come Back
+    section: Game
+    default: false
+  AMMO_RESPAWN:
+    <<: *switch
+    label: Ammo Comes Back
+    section: Game
+    default: false
+
+  START_RESOURCES:
+    type: integer
+    label: Resources at the Start
+    section: Zombie Master
+    description: What the zombie master can spend on zombies and traps
+    default: 100
+    min: 0
+    max: 100000
+  MAX_RESOURCES:
+    type: integer
+    label: Most Resources
+    section: Zombie Master
+    default: 5000
+    min: 0
+    max: 1000000
+  INCOME_MIN:
+    type: integer
+    label: Resources per Minute, Least
+    section: Zombie Master
+    description: With few survivors
+    default: 420
+    min: 0
+    max: 100000
+  INCOME_MAX:
+    type: integer
+    label: Resources per Minute, Most
+    section: Zombie Master
+    description: With many survivors
+    default: 1200
+    min: 0
+    max: 100000
+  REWARD_KILL:
+    type: integer
+    label: Resources for a Dead Survivor
+    section: Zombie Master
+    default: 100
+    min: 0
+    max: 100000
+  REWARD_ZOMBIE_KILL:
+    type: integer
+    label: Resources for a Survivor Killed by Zombies
+    section: Zombie Master
+    default: 200
+    min: 0
+    max: 100000
+  ZOMBIE_LIMIT:
+    type: integer
+    label: Most Zombies
+    section: Zombie Master
+    description: The stronger kinds count for more than one
+    default: 70
+    min: 1
+    max: 500
+  SPAWN_DISTANCE:
+    type: integer
+    label: Closest Hidden Zombie
+    section: Zombie Master
+    description: How near to survivors a hidden zombie can be placed. A player is about 72 tall
+    default: 144
+    min: 0
+    max: 10000
+
+  SHAMBLER_COST:
+    type: integer
+    label: Shambler Price
+    section: Zombies
+    default: 8
+    min: 0
+    max: 100000
+  SHAMBLER_HEALTH:
+    type: integer
+    label: Shambler Health
+    section: Zombies
+    default: 32
+    min: 1
+    max: 100000
+  BANSHEE_COST:
+    type: integer
+    label: Banshee Price
+    section: Zombies
+    default: 60
+    min: 0
+    max: 100000
+  BANSHEE_HEALTH:
+    type: integer
+    label: Banshee Health
+    section: Zombies
+    default: 25
+    min: 1
+    max: 100000
+  HULK_COST:
+    type: integer
+    label: Hulk Price
+    section: Zombies
+    default: 70
+    min: 0
+    max: 100000
+  HULK_HEALTH:
+    type: integer
+    label: Hulk Health
+    section: Zombies
+    default: 110
+    min: 1
+    max: 100000
+  DRIFTER_COST:
+    type: integer
+    label: Drifter Price
+    section: Zombies
+    default: 35
+    min: 0
+    max: 100000
+  DRIFTER_HEALTH:
+    type: integer
+    label: Drifter Health
+    section: Zombies
+    default: 50
+    min: 1
+    max: 100000
+  IMMOLATOR_COST:
+    type: integer
+    label: Immolator Price
+    section: Zombies
+    default: 100
+    min: 0
+    max: 100000
+  IMMOLATOR_HEALTH:
+    type: integer
+    label: Immolator Health
+    section: Zombies
+    default: 55
+    min: 1
+    max: 100000
+
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear the Other Side
+    section: Players
+    default: true
+  HIDE_MASTER:
+    <<: *switch
+    label: Don't Let Watchers See the Zombie Master
+    section: Players
+    default: false
+  IDLE_SECONDS:
+    type: integer
+    label: Idle After (seconds)
+    section: Players
+    description: 0 for never
+    default: 90
+    min: 0
+    max: 86400
+  IDLE_ACTION:
+    label: Idle Players
+    section: Players
+    enum: ["0", "1", "2"]
+    enum_labels:
+      "0": Nothing happens
+      "1": Watch
+      "2": Are kicked
+    default: "1"
+  HATS:
+    <<: *switch
+    label: Holiday Hats for Zombies
+    section: Players
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the zombie_master_reborn folder, for faster downloads of custom maps
+    placeholder: http://example.com/zombie_master_reborn/
