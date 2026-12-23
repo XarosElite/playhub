@@ -39,7 +39,6 @@ setup: |
           # The resource can be the whole file, or one or more folders in it. A folder of GitHub ends with the branch.
           name=$(basename "${url%%[?#]*}" | sed -E 's/\.(zip|tar|tgz|tar\.[a-z0-9]+)$//')
           case "$url" in https://github.com/*/archive/*) name=$(printf %s "$url" | cut -d/ -f5) ;; esac
-          name=$(printf %s "$name" | tr -cd 'A-Za-z0-9._-')
           find .playhub-new/files -name fxmanifest.lua -o -name __resource.lua | sed 's:/[^/]*$::' | sort -u > .playhub-new/found
           last=/
           count=0
@@ -53,7 +52,9 @@ setup: |
                   .playhub-new/files/*/*) ;;
                   *) case "$url" in https://github.com/*/archive/*) own=$name ;; esac ;;
               esac
-              rm -rf "resources/[downloads]/$own"
+              own=$(printf %s "$own" | tr -cd 'A-Za-z0-9._-' | sed 's/^\.*//')
+              [ -n "$own" ] || continue
+              rm -rf "/config/resources/[downloads]/${own:?}"
               if [ "$folder" = .playhub-new/files ]; then cp -r "$folder" "resources/[downloads]/$own"; else mv "$folder" "resources/[downloads]/$own"; fi
               echo "PlayHub: Added the resource $own"
               count=$((count + 1))

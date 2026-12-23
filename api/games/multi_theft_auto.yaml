@@ -1,0 +1,299 @@
+# LinuxGSM installs the server into /data. mtaserver.conf is the server's own file, in which only the settings below are
+# changed. The standard resources (game modes, maps, chat, scoreboard) are a download of the makers. Everything that is
+# only for a web browser (webadmin, resourcebrowser, performancebrowser) isn't started.
+name: "Multi Theft Auto: San Andreas"
+category: Roleplay & Social
+note: Free mod for GTA San Andreas. Players join with Quick Connect in the game, using this server's address and port
+image: ghcr.io/gameservermanagers/gameserver:mta
+internal_port: 22003
+protocol: both
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    # Without its status bar, which would fill the log.
+    startparameters="-n -u"
+setup: |
+  mods=/data/serverfiles/mods/deathmatch
+  res=$mods/resources
+  conf=$mods/mtaserver.conf
+  mkdir -p "$res"
+
+  # curl -z only downloads the standard resources if there are newer ones.
+  zip=/data/mtasa-resources.zip
+  old=$(stat -c %Y "$zip" 2> /dev/null)
+  curl -fsSL -R --max-time 600 $([ -z "$old" ] || echo "-z $zip") -o "$zip.new" https://mirror.multitheftauto.com/mtasa/resources/mtasa-resources-latest.zip \
+      || echo "PlayHub: Can't look for new standard resources."
+  if [ -s "$zip.new" ] && unzip -tqq "$zip.new" > /dev/null 2>&1; then mv "$zip.new" "$zip"; fi
+  rm -f "$zip.new"
+  if [ ! -d "$res/[managers]" ] || [ "$old" != "$(stat -c %Y "$zip")" ]; then
+      unzip -qo "$zip" -d "$res" || { echo "PlayHub: The standard resources can't be installed. Trying again in a minute."; rm -f "$zip"; sleep 60; exit 1; }
+  fi
+
+  # Resources from the internet. The list tells which ones are there already, and their names.
+  list=/data/.playhub-downloads
+  touch "$list"
+  mkdir -p "$res/[downloads]"
+  added=
+  for url in $(printf '%s' "$DOWNLOADS" | tr -s ', \t\r\n' '\n'); do
+      case "$url" in https://*|http://*) ;; *) echo "PlayHub: $url is not an address. It is left out."; continue ;; esac
+      if ! grep -qF -- "$url " "$list"; then
+          new=$(mktemp -d)
+          mkdir "$new/files"
+          if ! curl -fsSL --max-time 600 -o "$new/file" "$url"; then
+              echo "PlayHub: Can't download $url. It is left out."
+          elif ! unzip -qo "$new/file" -d "$new/files" 2> /dev/null; then
+              echo "PlayHub: $url is not a zip file. It is left out."
+          else
+              name=$(basename "${url%%[?#]*}" .zip)
+              case "$url" in https://github.com/*/archive/*) name=$(printf %s "$url" | cut -d/ -f5) ;; esac
+              found=
+              find "$new/files" -name meta.xml | sed 's:/[^/]*$::' | sort > "$new/found"
+              while IFS= read -r folder; do
+                  own=$(basename "$folder")
+                  # The zip is the resource itself, or a folder of GitHub that ends with the branch.
+                  case "$folder" in
+                      "$new/files") own=$name ;;
+                      "$new/files"/*/*) ;;
+                      *) case "$url" in https://github.com/*/archive/*) own=$name ;; esac ;;
+                  esac
+                  own=$(printf %s "$own" | tr -cd 'A-Za-z0-9._-' | sed 's/^\.*//')
+                  [ -n "$own" ] || continue
+                  rm -rf "${res:?}/[downloads]/${own:?}"
+                  cp -r "$folder" "$res/[downloads]/$own"
+                  found="$found $own"
+              done < "$new/found"
+              if [ -n "$found" ]; then
+                  echo "PlayHub: Added$found"
+                  echo "$url$found" >> "$list"
+              else
+                  echo "PlayHub: There is no resource in $url."
+              fi
+          fi
+          rm -rf "${new:?}"
+      fi
+      added="$added $(grep -F -- "$url " "$list" | head -n 1 | cut -d' ' -f2-)"
+  done
+
+  # put NAME VALUE: a line of mtaserver.conf.
+  put() {
+      line="    <$1>$(ph_escape_xml "$(printf %s "$2" | tr '\r\n' '  ')")</$1>"
+      LINE=$line awk -v n="$1" '
+          !done && $0 ~ "^[ \t]*<" n ">" { print ENVIRON["LINE"]; done = 1; next }
+          /<\/config>/ && !done { print ENVIRON["LINE"]; done = 1 }
+          { print }' "$conf" > "$conf.new" && [ -s "$conf.new" ] && cat "$conf.new" > "$conf"
+      rm -f "$conf.new"
+  }
+  put servername "$SERVER_NAME"
+  put owner_email_address "$OWNER_EMAIL"
+  put serverport "$GAME_PORT"
+  # Players download the files of the resources from here. It can have the same number, as this is TCP.
+  put httpport "$GAME_PORT"
+  put maxplayers "$MAX_PLAYERS"
+  put password "$SERVER_PASSWORD"
+  put fpslimit "$FPS_LIMIT"
+  put voice "$VOICE"
+  put allow_gta3_img_mods "$SKIN_MODS"
+
+  # Which resources are started.
+  mode=$GAME_MODE
+  start="admin defaultstats helpmanager joinquit mapmanager parachute reload scoreboard spawnmanager votemanager"
+  [ "$VOICE" != 1 ] || start="$start voice"
+  case "$mode" in
+      none) ;;
+      play) start="$start play" ;;
+      *) start="$start mapcycler" ;;
+  esac
+  start="$start$added $(printf %s "$RESOURCES" | tr ',\r\n' '   ')"
+
+  # The maps of the game mode, for the map cycler.
+  case "$mode" in
+      none|play) ;;
+      *)
+          work=$(mktemp -d)
+          wanted=" $(printf %s "$MAPS" | tr -s ', \t\r\n' ' ') "
+          # In a race the game mode itself chooses the next map.
+          rounds=' rounds="1"'
+          [ "$mode" != race ] || rounds=
+          find "$res" -name meta.xml -exec grep -lE "gamemodes=\"([^\"]*,)? *$mode *(,[^\"]*)?\"" {} + | while IFS= read -r meta; do
+              basename "$(dirname "$meta")"
+          done | sort > "$work/maps"
+          for map in $wanted; do grep -qxF -- "$map" "$work/maps" || echo "PlayHub: There is no map $map for this mode. It is left out."; done
+          {
+              echo '<cycle type="shuffle">'
+              while IFS= read -r map; do
+                  case "$wanted" in "  "|" "|*" $map "*) echo "    <game mode=\"$mode\" map=\"$map\"$rounds/>" ;; esac
+              done < "$work/maps"
+              echo '</cycle>'
+          } > "$work/cycle"
+          grep -q '<game ' "$work/cycle" || printf '<cycle type="shuffle">\n    <game mode="%s"/>\n</cycle>\n' "$mode" > "$work/cycle"
+          cat "$work/cycle" > "$res/[managers]/mapcycler/mapcycle.xml"
+          rm -rf "${work:?}"
+          ;;
+  esac
+
+  # Our own resource makes the account of the admin. The \ddd are for Lua.
+  lua() { printf %s "$1" | od -An -v -tu1 | tr -s ' ' '\n' | awk 'NF { printf "\\%03d", $1 }'; }
+  acl=$mods/acl.xml
+  before=$(cat /data/.playhub-admin 2> /dev/null)
+  name=$(printf %s "$ADMIN_NAME" | tr -cd 'A-Za-z0-9_-')
+  rm -f "$res/[playhub]/playhub/meta.xml" "$res/[playhub]/playhub/server.lua"
+  sed -i '/<object name="resource\.playhub"/d' "$acl"
+  [ -z "$before" ] || sed -i "/<group name=\"Admin\">/,/<\/group>/{/<object name=\"user\.$before\"/d}" "$acl"
+  rm -f /data/.playhub-admin
+  if [ -n "$name" ] && [ -n "$ADMIN_PASSWORD" ]; then
+      mkdir -p "$res/[playhub]/playhub"
+      echo '<meta><info type="script" name="PlayHub"/><script src="server.lua" type="server"/></meta>' > "$res/[playhub]/playhub/meta.xml"
+      {
+          printf "local name, password = '%s', '%s'\\n" "$name" "$(lua "$ADMIN_PASSWORD")"
+          echo "local account = getAccount(name)"
+          echo "local ok"
+          echo "if account then ok = setAccountPassword(account, password) else ok = addAccount(name, password) end"
+          echo "outputServerLog('PlayHub: ' .. (ok and 'The admin account is ready: ' or 'Could not make the admin account ') .. name)"
+      } > "$res/[playhub]/playhub/server.lua"
+      sed -i "s/^\([ \t]*\)<group name=\"Admin\">.*/&\n\1   <object name=\"user.$name\"\/>\n\1   <object name=\"resource.playhub\"\/>/" "$acl"
+      printf %s "$name" > /data/.playhub-admin
+      start="playhub $start"
+  elif [ -n "$name$ADMIN_PASSWORD" ]; then
+      echo "PlayHub: An admin needs a name and a password. No account is made."
+  fi
+
+  sed -i '/^[ \t]*<resource src=/d; /<\/config>/d' "$conf"
+  {
+      for name in $start; do
+          name=$(printf %s "$name" | tr -cd 'A-Za-z0-9._-')
+          [ -z "$name" ] || echo "    <resource src=\"$name\" startup=\"1\" protected=\"0\"/>"
+      done | awk '!seen[$0]++'
+      echo "</config>"
+  } >> "$conf"
+
+  # Settings of resources. The rest of the file is kept, as admins can change settings in the game.
+  settings=$mods/settings.xml
+  grep -q '<settings' "$settings" 2> /dev/null || echo '<settings></settings>' > "$settings"
+  sed -i -E 's/<settings ?\/>/<settings><\/settings>/; s/(<settings>)(.)/\1\n\2/; s/(.)(<\/settings>)/\1\n\2/' "$settings"
+  setting() {
+      sed -i "/<setting name=\"[*#@]*$1\"/d; s/<\/settings>/    <setting name=\"$1\" value=\"$2\"\/>\n<\/settings>/" "$settings"
+  }
+  setting mapcycler.mode list
+  setting votemanager.votekick_enabled "[$VOTE_KICK]"
+  setting votemanager.votemap_enabled "[$VOTE_MAP]"
+  setting votemanager.votemode_enabled "[$VOTE_MAP]"
+  setting race.randommaps "$([ "$RACE_VOTE" = true ] && echo false || echo true)"
+  setting race.ghostmode "$RACE_GHOST"
+  setting race.duration "$((RACE_MINUTES * 60))"
+  setting race.vehicleweapons "$RACE_WEAPONS"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub MTA Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 32
+    max: 4096
+fields:
+  OWNER_EMAIL:
+    label: Owner's Email
+    description: Only the makers of the game see it. Without one the server can be missing in the server list
+  FPS_LIMIT:
+    type: integer
+    label: Frame Rate of Players
+    description: Higher than 60 can change how cars drive
+    default: 60
+    min: 25
+    max: 100
+  VOICE:
+    type: boolean
+    label: Voice Chat
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [play, race, deathmatch, tdma, ctf, ctv, assault, stealth, briefcaserace, fallout, hay, none]
+    enum_labels:
+      play: Free roam
+      race: Race
+      deathmatch: Deathmatch
+      tdma: Team deathmatch
+      ctf: Capture the flag
+      ctv: Capture the vehicle
+      assault: Assault
+      stealth: Stealth
+      briefcaserace: Briefcase race
+      fallout: Fallout
+      hay: Hay
+      none: None (from my own resources)
+    default: play
+  MAPS:
+    section: Game
+    description: Names of maps, separated by commas. Leave empty for all of the game mode
+    placeholder: race-freeroam, race-drift
+  VOTE_MAP: &switch
+    type: boolean
+    label: Vote for Maps and Modes
+    section: Game
+    description: Players can start a vote for another one
+    true_value: "true"
+    false_value: "false"
+    default: true
+  VOTE_KICK:
+    <<: *switch
+    label: Vote to Kick
+    section: Game
+    description: Players can start a vote against someone
+  RESOURCES:
+    label: Start More Resources
+    section: Game
+    description: Names of resources that are in the resources folder, separated by commas
+    placeholder: realdriveby, speedometer
+  DOWNLOADS:
+    label: Download Resources
+    section: Game
+    description: Addresses of zip files with resources, separated by spaces. All of them are started. Only use sources you trust, they run on the server
+
+  RACE_VOTE:
+    <<: *switch
+    label: Vote for the Next Race
+    section: Race
+    description: Otherwise it is a random map
+  RACE_GHOST:
+    <<: *switch
+    label: Ghost Cars
+    section: Race
+    description: Cars drive through each other, if the map doesn't say otherwise
+    default: false
+  RACE_WEAPONS:
+    <<: *switch
+    label: Weapons of Vehicles
+    section: Race
+    description: If the map doesn't say otherwise
+  RACE_MINUTES:
+    type: integer
+    label: Time Limit (minutes)
+    section: Race
+    description: For maps without one of their own
+    default: 10
+    min: 1
+    max: 60
+
+  ADMIN_NAME:
+    label: Admin Account
+    section: Admin
+    description: Log in with /login NAME PASSWORD in the game, then press P for the admin panel. Only letters, numbers, - and _
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    section: Admin
+  SKIN_MODS:
+    label: Changed Player Models
+    section: Admin
+    description: Whether players may use their own
+    enum: [none, peds]
+    enum_labels: {none: Not allowed, peds: Allowed}
+    default: none
