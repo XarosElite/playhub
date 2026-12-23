@@ -1,0 +1,30 @@
+{
+ "download_gb": 1.1,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--exec",
+   "gosu linuxgsm sh -c 'S=$(ls /tmp/tmux-1000 | head -1); for c in status hostname sv_password sv_contact mp_friendlyfire mp_winlimit dod_bonusroundtime mp_limitteams mp_limit_allies_sniper mp_limit_axis_sniper mp_limit_allies_mg mp_limit_axis_mg mp_limit_allies_rocket mp_limit_axis_rocket mp_allowrandomclass mp_timelimit sv_voiceenable sv_alltalk mp_forcecamera mp_fadetoblack mp_autokick sv_cheats sv_allowdownload sv_downloadurl; do tmux -L $S send-keys -t dodsserver -l $c; tmux -L $S send-keys -t dodsserver Enter; sleep 0.3; done'; sleep 3; L=/data/log/console/dodsserver-console.log; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' $L | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | tail -80; grep -i 'unknown command' $L"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "SERVER_PASSWORD=a b$c",
+   "--set",
+   "MAX_PLAYERS=5",
+   "--set",
+   "START_MAP=dod_kalt",
+   "--set",
+   "TIME_LIMIT=33",
+   "--set",
+   "LIMIT_SNIPERS_AXIS=2",
+   "--exec",
+   "gosu linuxgsm sh -c 'S=$(ls /tmp/tmux-1000 | head -1); for c in status hostname sv_password sv_contact mp_friendlyfire mp_winlimit dod_bonusroundtime mp_limitteams mp_limit_allies_sniper mp_limit_axis_sniper mp_limit_allies_mg mp_limit_axis_mg mp_limit_allies_rocket mp_limit_axis_rocket mp_allowrandomclass mp_timelimit sv_voiceenable sv_alltalk mp_forcecamera mp_fadetoblack mp_autokick sv_cheats sv_allowdownload sv_downloadurl; do tmux -L $S send-keys -t dodsserver -l $c; tmux -L $S send-keys -t dodsserver Enter; sleep 0.3; done'; sleep 3; L=/data/log/console/dodsserver-console.log; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' $L | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | tail -80; grep -i 'unknown command' $L"
+  ]
+ ]
+}
