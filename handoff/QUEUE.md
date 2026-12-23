@@ -1,7 +1,7 @@
 # Queue (one agent per game, keep ~10 running; prompt = "Read BRIEF.md and follow it exactly. Your game: NAME, type `T`, IMAGE")
 IB = indifferentbroccoli/<x>-server-docker, L:x = LinuxGSM tag x, C = community image, choose best
 NOTE: agents only WRITE; after a report add the type to tests/READY and (re)start `python3 testqueue.py 600` in background; failures: SendMessage the log to the game agent.
-Status: [ ] waiting, [~] running, [x] done (with result)
+Status: [~] waiting, [t] running, [x] done (with result)
 [x] quake3 (done by main, RUN OK)
 [t] minecraft [t] minecraft_bedrock [t] valheim [t] palworld [t] seven_days_to_die [t] project_zomboid [t] ark_survival_evolved [t] ark_survival_ascended [t] rust [t] conan_exiles
 [dup of conan_exiles] conan_exiles_enhanced (bOSS images/C) [t] the_forest C [t] sons_of_the_forest C [n] dont_starve_together L:dst [t] humanitz IB [t] v_rising IB:vrising [t] enshrouded IB [t] soulmask IB [t] icarus IB [t] vintage_story IB:vintagestory
@@ -11,8 +11,8 @@ Status: [ ] waiting, [~] running, [x] done (with result)
 [t] squad L:squad [n] squad_44 L:squad44 [n] arma_3 L:arma3 [t] arma_reforger L:armar [n] dayz L:dayz [t] scp_secret_laboratory IB:scpsl [t] garrys_mod L:gmod [t] no_more_room_in_hell L:nmrih [n] killing_floor L:kf [t] killing_floor_2 L:kf2
 [t] unreal_tournament_2004 L:ut2k4 [t] unreal_tournament_99 L:ut99 [t] quake_live L:ql [t] xonotic L:xnt [t] fistful_of_frags L:fof [t] codename_cure L:cc [t] battlefield_1942 L:bf1942 [t] day_of_defeat_source L:dods [t] assetto_corsa L:ac [t] project_cars L:pc
 [n] project_cars_2 L:pc2 [t] euro_truck_simulator_2 L:ets2 [t] american_truck_simulator L:ats [t] trackmania_2 C [t] wreckfest C [n] fivem L:fivem [t] multi_theft_auto L:mta [t] san_andreas_multiplayer L:samp [t] tower_unite L:tu [n] hytale IB
-[-] alt_v (shut down for good in July 2026) [~] the_isle L:ti [ ] pavlov_vr L:pvr [ ] barotrauma L:bt [ ] teeworlds L:tw (needs Steam login in LinuxGSM) [ ] sven_coop L:sven [ ] running_with_rifles L:rwr [ ] soldat L:sol [ ] warfork L:wf [ ] zombie_panic_source L:zps
-[ ] zombie_master_reborn L:zmr [ ] hypercharge L:hcu [ ] the_front L:tf
+[-] alt_v (shut down for good in July 2026) [t] the_isle L:ti [~] pavlov_vr L:pvr [ ] barotrauma L:bt [ ] teeworlds L:tw (needs Steam login in LinuxGSM) [ ] sven_coop L:sven [ ] running_with_rifles L:rwr [ ] soldat L:sol [ ] warfork L:wf [ ] zombie_panic_source L:zps
+[~] zombie_master_reborn L:zmr [ ] hypercharge L:hcu [ ] the_front L:tf
 TESTS TO CHANGE: palworld: internal_port now = public port (test_servers.py: test_palworld_maps_its_udp_port_and_env_names, test_palworld_settings_keep_the_udp_port_and_env_mapping); keep image thijsvanloef (user listed IB image 404). OWNER has stopped container Mypal using that image: never rmi or touch.
 FOLLOW-UP shared: validators/gamevalidators unused leftovers?; pass GAME_PUBLIC_HOST to game containers (bedrock needs its public IP; currently asks ipify itself); bedrock player counts via GET /v1/join.
 LEFTOVER image maybe ours: mcr.microsoft.com/dotnet/sdk:8.0 (check created/last-tag date before removing)
