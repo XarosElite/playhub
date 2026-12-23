@@ -19,7 +19,7 @@ with ThreadPoolExecutor(4) as pool:
 if bad: sys.exit("\n".join(bad))
 w("lib.sh",'''setup() { (. /t/$1.env; /bin/sh /t/setup.sh) || echo "SETUP FAILED ($1): $?"; }
 lgsm() { (. /t/$1.env; . /t/config; for v in ${2:-startparameters extraparams}; do echo "$v=[${!v}]"; done); }
-sums() { find "$@" -type f | sort | xargs -d '\\n' md5sum | md5sum; }
+sums() { find "${@:-/data}" -type f | sort | xargs -d '\\n' md5sum | md5sum; }
 ''')
 w("plan.sh",". /t/lib.sh\n"+text)
 a=[] if "--in" not in sys.argv else ["-v",os.path.abspath(sys.argv[sys.argv.index("--in")+1])+":/in:ro"]

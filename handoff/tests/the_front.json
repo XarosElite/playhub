@@ -1,0 +1,7 @@
+{
+ "download_gb": 3.1,
+ "runs": [
+  ["--restart", "--timeout", "3600", "--exec", "sleep 10; head -5 /data/serverfiles/TheFrontManager/ServerConfig_tfserver.ini | grep -v Password; ls /data/serverfiles/tfserver/Saved | head"],
+  ["--timeout", "3600", "--set", "SERVER_NAME=Bob's \"x\" $HOME & y", "--set", "SERVER_PASSWORD=a b", "--set", "WOOD_RATE=2.5", "--set", "ADMINS=76561190000000001", "--exec", "sleep 10; head -9 /data/serverfiles/TheFrontManager/ServerConfig_tfserver.ini | grep -v Password; tr '\\0' ' ' < /proc/$(pgrep -f TheFrontServer | tail -1)/cmdline | grep -o 'ServerName=[^-]*'"]
+ ]
+}

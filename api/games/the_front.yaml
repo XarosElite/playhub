@@ -1,0 +1,393 @@
+# LinuxGSM installs the server into /data. The settings are in TheFrontManager/ServerConfig_tfserver.ini. The server's own
+# manager writes such files on Windows; the server reads it on Linux too, except for the name, which has to be a
+# start option. The names of the settings are from the program, what they do is from hosts' guides (low.ms).
+name: The Front
+category: Survival & Sandbox
+note: Needs about 8 GB of memory and a few minutes for each start
+image: ghcr.io/gameservermanagers/gameserver:tf
+internal_port: 5001
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: beacon, port: 5002, protocol: udp, env: BEACON_PORT}
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+# It answers, but with a number for its name and always 200 places.
+status_query: none
+resources:
+  cpu_request: "2"
+  memory_request: 8Gi
+  memory_limit: 14Gi
+  storage: 15Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    beaconport="${BEACON_PORT}"
+    queryport="${QUERY_PORT}"
+    # These would end the text or be run.
+    servername="${SERVER_NAME//[\'\"\\\`\$]/}"
+    servername="${servername//[$'\r\n']/ }"
+    ph_admins="$(printf '%s' "${ADMINS}" | grep -oE '[0-9]{17}' | paste -sd, -)"
+    startparameters="ProjectWar_Start?DedicatedServer?MaxPlayers=${MAX_PLAYERS} -server -game -log -MultiHome=0.0.0.0 -Port=${port} -QueryPort=${queryport} -BeaconPort=${beaconport} -ShutDownServicePort=${shutdownport} -ConfigServerName=tfserver -OutIPAddress=${publicip} -UseSteamSocket=${STEAM_RELAY} -UserDir='${serverfiles}/tfserver' -ServerName='${servername}' -QueueThreshold=${MAX_PLAYERS} ${ph_admins:+-ServerAdminAccounts='$ph_admins'} -EnableParallelCharacterMovementTickFunction -EnableParallelCharacterTickFunction -UseDynamicPhysicsScene -Game.PhysicsVehicle=false -ansimalloc -Game.MaxFrameRate=35"
+setup: |
+  cfg=/data/serverfiles/TheFrontManager/ServerConfig_tfserver.ini
+  # Settings that aren't in here can be added to the file by hand, they stay.
+  tf() { ph_ini "$cfg" BaseServerConfig "$1" "$(printf %s "$2" | tr -d '"\r' | tr '\n' ' ')"; }
+  tf ServerTitle "$SERVER_DESCRIPTION"
+  tf ServerPassword "$SERVER_PASSWORD"
+  tf QueueThreshold "$MAX_PLAYERS"
+  tf ServerFightModeType "$FIGHT_MODE"
+  tf IsCanSelfDamage "$SELF_DAMAGE"
+  tf IsCanFriendDamage "$FRIENDLY_FIRE"
+  tf GreenHand "$NEWBIE_PROTECTION"
+  tf IsUnLockAllTalentAndRecipe "$UNLOCK_ALL"
+  tf HealthDyingState "$DOWNED_STATE"
+  tf PlayerAddExpRate "$XP_RATE"
+  tf PlayerKillAddExpRate "$XP_KILL_RATE"
+  tf PlayerFarmAddExpRate "$XP_FARM_RATE"
+  tf PlayerCraftAddExpRate "$XP_CRAFT_RATE"
+  tf GMTreeGainRate "$WOOD_RATE"
+  tf GMBushGainRate "$PLANT_RATE"
+  tf GMOreGainRate "$ORE_RATE"
+  tf GMFleshGainRate "$MEAT_RATE"
+  tf GMCropVegetableReapRatio "$CROP_RATE"
+  tf GMCropVegetableGrowRatio "$CROP_GROWTH"
+  tf GMNPCLootableItemRatio "$LOOT_RATE"
+  tf GMCraftTimeRate "$CRAFT_TIME"
+  tf PlayerMaxHealthRate "$PLAYER_HEALTH"
+  tf PlayerMaxStaminaRate "$PLAYER_STAMINA"
+  tf MoveSpeedRate "$PLAYER_SPEED"
+  tf JumpRate "$PLAYER_JUMP"
+  tf PlayerLandedDamageRate "$FALL_DAMAGE"
+  tf GMHungerDecRatio "$HUNGER_RATE"
+  tf GMWaterDecRatio "$THIRST_RATE"
+  tf GMDurabilityCostRatio "$WEAR_RATE"
+  tf GMDeathInventoryLifeSpan "$CORPSE_SECONDS"
+  tf WildNPCDamageRate "$WILD_DAMAGE"
+  tf WildNPCHealthRate "$WILD_HEALTH"
+  tf CityNPCNumRate "$CITY_NUMBER"
+  tf CityNPCDamageRate "$CITY_DAMAGE"
+  tf CityNPCHealthRate "$CITY_HEALTH"
+  tf NpcRespawnRatio "$ENEMY_RESPAWN"
+  tf GMMaxHouseFlagNumber "$BASES_PER_PLAYER"
+  tf CHFDamagedByPlayer "$BUILD_DAMAGE_PLAYERS"
+  tf CHFDamagedByVehicle "$BUILD_DAMAGE_VEHICLES"
+  tf CHFDamagedByNpc "$BUILD_DAMAGE_ENEMIES"
+  tf GMConstructMaxHealthRatio "$BUILDING_HEALTH"
+  tf IsCanChat "$CHAT"
+  tf SensitiveWords "$WORD_FILTER"
+  tf SaveWorldInterval "$SAVE_SECONDS"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub The Front Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 20
+    max: 100
+fields:
+  ADMINS:
+    label: Admins
+    description: 17-digit Steam IDs, separated by commas
+    placeholder: "76561198000000000"
+  STEAM_RELAY:
+    type: boolean
+    label: Connect Players Through Steam
+    description: For when the ports can't be opened to the internet
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  FIGHT_MODE:
+    label: Players Against Players
+    section: Game
+    enum: ["0", "1"]
+    enum_labels:
+      "0": PvP, players can fight each other
+      "1": PvE, only against the game
+    default: "0"
+  SELF_DAMAGE:
+    type: boolean
+    label: Players Can Hurt Themselves
+    section: Game
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    true_value: "1"
+    false_value: "0"
+    default: true
+  NEWBIE_PROTECTION:
+    type: boolean
+    label: Protect New Players
+    section: Game
+    default: true
+  UNLOCK_ALL:
+    type: boolean
+    label: All Talents and Recipes from the Start
+    section: Game
+    true_value: "1"
+    false_value: "0"
+    default: false
+  DOWNED_STATE:
+    type: boolean
+    label: Players Go Down Before They Die
+    section: Game
+    description: Others can help them up
+    true_value: "1"
+    false_value: "0"
+    default: true
+
+  XP_RATE:
+    type: number
+    label: Experience
+    section: Rates
+    description: 1 is normal, 2 is twice as much. The same goes for the others here
+    default: 1
+    min: 0
+    max: 100
+  XP_KILL_RATE:
+    type: number
+    label: Experience from Killing
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  XP_FARM_RATE:
+    type: number
+    label: Experience from Gathering
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  XP_CRAFT_RATE:
+    type: number
+    label: Experience from Crafting
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  WOOD_RATE:
+    type: number
+    label: Wood
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  PLANT_RATE:
+    type: number
+    label: Plants from Bushes
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  ORE_RATE:
+    type: number
+    label: Ore
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  MEAT_RATE:
+    type: number
+    label: Meat and Hides
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  CROP_RATE:
+    type: number
+    label: Harvest
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  CROP_GROWTH:
+    type: number
+    label: Growth of Crops
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  LOOT_RATE:
+    type: number
+    label: Loot from Enemies
+    section: Rates
+    default: 1
+    min: 0
+    max: 100
+  CRAFT_TIME:
+    type: number
+    label: Crafting Time
+    section: Rates
+    description: 0.5 takes half the time
+    default: 1
+    min: 0
+    max: 100
+
+  PLAYER_HEALTH:
+    type: number
+    label: Health
+    section: Players
+    description: 1 is normal. The same goes for the others here
+    default: 1
+    min: 0
+    max: 100
+  PLAYER_STAMINA:
+    type: number
+    label: Stamina
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  PLAYER_SPEED:
+    type: number
+    label: Speed
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  PLAYER_JUMP:
+    type: number
+    label: Jump Height
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  FALL_DAMAGE:
+    type: number
+    label: Damage from Falling
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  HUNGER_RATE:
+    type: number
+    label: Getting Hungry
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  THIRST_RATE:
+    type: number
+    label: Getting Thirsty
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  WEAR_RATE:
+    type: number
+    label: Wear of Tools and Weapons
+    section: Players
+    default: 1
+    min: 0
+    max: 100
+  CORPSE_SECONDS:
+    type: integer
+    label: Belongings of the Dead Stay (seconds)
+    section: Players
+    default: 1760
+    min: 0
+    max: 1000000
+
+  WILD_DAMAGE:
+    type: number
+    label: Damage by Wild Enemies
+    section: Enemies
+    description: 1 is normal. The same goes for the others here
+    default: 1
+    min: 0
+    max: 100
+  WILD_HEALTH:
+    type: number
+    label: Health of Wild Enemies
+    section: Enemies
+    default: 1
+    min: 0
+    max: 100
+  CITY_NUMBER:
+    type: number
+    label: Number of Enemies in Attacks on Bases
+    section: Enemies
+    default: 1
+    min: 0
+    max: 100
+  CITY_DAMAGE:
+    type: number
+    label: Damage by Enemies in Attacks on Bases
+    section: Enemies
+    default: 1
+    min: 0
+    max: 100
+  CITY_HEALTH:
+    type: number
+    label: Health of Enemies in Attacks on Bases
+    section: Enemies
+    default: 1
+    min: 0
+    max: 100
+  ENEMY_RESPAWN:
+    type: number
+    label: Time Until Enemies Come Back
+    section: Enemies
+    default: 1
+    min: 0
+    max: 100
+
+  BASES_PER_PLAYER:
+    type: integer
+    label: Bases per Player
+    section: Building
+    default: 1
+    min: 1
+    max: 100
+  BUILD_DAMAGE_PLAYERS:
+    type: boolean
+    label: Players Can Damage Buildings
+    section: Building
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BUILD_DAMAGE_VEHICLES:
+    type: boolean
+    label: Vehicles Can Damage Buildings
+    section: Building
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BUILD_DAMAGE_ENEMIES:
+    type: boolean
+    label: Enemies Can Damage Buildings
+    section: Building
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BUILDING_HEALTH:
+    type: number
+    label: Health of Buildings
+    section: Building
+    default: 1
+    min: 0
+    max: 100
+
+  CHAT:
+    type: boolean
+    label: Chat
+    section: Chat and Saving
+    true_value: "1"
+    false_value: "0"
+    default: true
+  WORD_FILTER:
+    type: boolean
+    label: Hide Swear Words
+    section: Chat and Saving
+    default: true
+  SAVE_SECONDS:
+    type: integer
+    label: Save Every (seconds)
+    section: Chat and Saving
+    default: 300
+    min: 30
+    max: 86400
