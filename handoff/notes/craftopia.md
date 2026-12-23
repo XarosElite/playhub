@@ -13,11 +13,11 @@ Brief: scratchpad/BRIEF.md. Owns only api/games/craftopia.yaml and scratchpad/te
 - LinuxGSM: querymode 1 (session only, so no a2s), stopmode 5 (sends "stop" to the console).
 - The config code is in Craftopia_Data/Managed/AD__Overcraft.dll.
 
+- Decompiled the current DLL (class Oc.OcAllSceneShareSingleton reads the ini; ct-dl/dec/src). Verified there:
+  "stop" on the console saves and quits. A world is found by name + mode; names over 28 bytes, with <tags>, or empty would make a new
+  world at every start (or crash), so setup must cap them. gameMode <=1 is normal, 2/3 creative build/play, 4 empty island, 5/6 creative empty island.
+  Difficulty 0-4 (4 = Hell, in the game's own menu). enemyPoolSizeRate 1-10 is new. autoSavePerHour, grassBend are read but unused.
+  ageLevel and islandLevel are 0-based in the ini (console command shows them +1). Creative player values are resent on every join.
+  Ban list is in persistentDataPath (HOME=/data, so kept).
 ## Left
-- Decompile that DLL (ilspycmd in dotnet/sdk container playhub-itest-craftopia-dec, output in ct-dl/dec) to check the keys the
-  current build reads, their ranges, and whether "stop" on the console works.
-- Write the yaml (ph_ini for every key), dry run, test setup twice with awkward and emptied values, write tests/craftopia.json.
-- Remove scratchpad/ct-dl and any playhub-itest-craftopia-* containers.
-
-## Doubts
-- GSC's ini may be older than the current build. Real memory use unknown.
+- yaml, dry run, setup tests, tests/craftopia.json, clean up ct-dl.

@@ -1,0 +1,237 @@
+# LinuxGSM installs the game into /data/serverfiles. The game reads ServerSetting.ini
+# there, and saves its worlds in DedicatedServerSave next to it.
+name: Craftopia
+category: Survival & Sandbox
+image: ghcr.io/gameservermanagers/gameserver:ct
+note: Downloads about 7 GB on the first start. Players join with the server's address and port, there is no server list.
+internal_port: 6587
+protocol: udp
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 8Gi
+  storage: 25Gi
+linuxgsm: {}
+setup: |
+  cfg=/data/serverfiles/ServerSetting.ini
+  # The game looks for the world by its name without <tags> and cut to 28 bytes. With
+  # any other name it would not find the world again and make a new one at every start.
+  world="$(printf %s "$WORLD_NAME" | tr -d '<>\r\n' | sed 's/^[[:space:]]*//' | head -c 28 | iconv -c -f UTF-8 -t UTF-8 | sed 's/[[:space:]]*$//')"
+  ph_ini "$cfg" GameWorld name "${world:-PlayHub}"
+  ph_ini "$cfg" GameWorld difficulty "$DIFFICULTY"
+  ph_ini "$cfg" GameWorld gameMode "$GAME_MODE"
+  ph_ini "$cfg" GameWorld enemyPoolSizeRate "$ENEMY_POOL_SIZE"
+  ph_ini "$cfg" Host port 6587
+  ph_ini "$cfg" Host bindAddress 0.0.0.0
+  ph_ini "$cfg" Host maxPlayerNumber "$MAX_PLAYERS"
+  ph_ini "$cfg" Host usePassword "$([ -n "$SERVER_PASSWORD" ] && echo 1 || echo 0)"
+  ph_ini "$cfg" Host serverPassword "$SERVER_PASSWORD"
+  case "$SERVER_PASSWORD" in
+      *[!0-9]* | ?????????*) echo "PlayHub: Craftopia expects a server password of up to 8 digits. Players may not be able to enter this one." ;;
+  esac
+  ph_ini "$cfg" Graphics maxFPS "$MAX_FPS"
+  ph_ini "$cfg" Save autoSaveSec "$AUTOSAVE_INTERVAL"
+  ph_ini "$cfg" Save savePath DedicatedServerSave/
+  creative() { ph_ini "$cfg" CreativeModeSetting "$1" "$2"; }
+  creative quickCraft "$CREATIVE_FREE_CRAFTING"
+  creative ageLevel "$((CREATIVE_AGE - 1))"  # the file counts both levels from 0, the game shows them from 1
+  creative islandLevel "$((CREATIVE_ISLAND_LEVEL - 1))"
+  creative noDeath "$CREATIVE_NO_DEATH"
+  creative noDamage "$CREATIVE_NO_DAMAGE"
+  creative noHunger "$CREATIVE_NO_HUNGER"
+  creative infinitStamina "$CREATIVE_INFINITE_STAMINA"
+  creative forceDayTime "$CREATIVE_TIME_OF_DAY"
+  creative buildingIgnoreDamage "$CREATIVE_BUILDINGS_SAFE"
+  creative noBuild "$CREATIVE_NO_BUILDING"
+  player() { ph_ini "$cfg" CreativeModePlStatus "$1" "$2"; }
+  player Level "$CREATIVE_PLAYER_LEVEL"
+  player Health "$CREATIVE_PLAYER_HEALTH"
+  player Mana "$CREATIVE_PLAYER_MANA"
+  player Stamina "$CREATIVE_PLAYER_STAMINA"
+  player Money "$CREATIVE_PLAYER_MONEY"
+  player SkillPoint "$CREATIVE_PLAYER_SKILL_POINTS"
+  player EnchantPoint "$CREATIVE_PLAYER_ENCHANT_POINTS"
+common_fields:
+  - field: SERVER_PASSWORD
+    description: Up to 8 digits, no letters. Leave empty for a public server
+  - field: MAX_PLAYERS
+    description: More than 8 can make the server unstable
+    default: 7
+    max: 127
+fields:
+  WORLD_NAME:
+    section: World
+    description: Up to 28 letters. A new name starts a new world and keeps the old one
+    default: PlayHub
+  GAME_MODE:
+    type: integer
+    section: World
+    description: Switching between survival, survival on an empty island and creative starts a new world and keeps the old one
+    enum: [1, 4, 2, 3, 5, 6]
+    enum_labels:
+      1: Survival
+      4: Survival on an empty island
+      2: Creative (build)
+      3: Creative (play)
+      5: Creative (build) on an empty island
+      6: Creative (play) on an empty island
+    default: 1
+  DIFFICULTY:
+    type: integer
+    section: World
+    description: Harder means stronger enemies and losing more items on death
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: {0: Easy, 1: Normal, 2: Hard, 3: Very Hard, 4: Hell}
+    default: 1
+  ENEMY_POOL_SIZE:
+    type: integer
+    label: Creature Limit Multiplier
+    section: World
+    description: How many tamed and placed creatures can be in the world. Higher values need more memory and CPU
+    default: 1
+    min: 1
+    max: 10
+
+  AUTOSAVE_INTERVAL:
+    type: integer
+    label: Save the World Every (seconds)
+    section: Performance
+    default: 300
+    min: 30
+  MAX_FPS:
+    type: integer
+    label: Server Frame Rate
+    section: Performance
+    description: Lower values need less CPU, but the game runs less smoothly
+    default: 60
+    min: 15
+    max: 120
+
+  CREATIVE_FREE_CRAFTING:
+    type: boolean
+    label: Craft Without Materials
+    section: &creative Creative Mode
+    true_value: &on "1"
+    false_value: &off "0"
+    default: true
+  CREATIVE_AGE:
+    type: integer
+    label: Age of the World
+    section: *creative
+    description: Decides what can be crafted. Values above the game's last age count as the last one
+    default: 11
+    min: 1
+    max: 11
+  CREATIVE_ISLAND_LEVEL:
+    type: integer
+    label: Island Level
+    section: *creative
+    description: Level of monsters and dungeons. 0 leaves it to the game
+    default: 0
+    min: 0
+    max: 10
+  CREATIVE_TIME_OF_DAY:
+    type: integer
+    label: Fixed Time of Day (hour)
+    section: *creative
+    description: -1 lets time pass
+    default: -1
+    min: -1
+    max: 24
+  CREATIVE_NO_DEATH:
+    type: boolean
+    label: Players Can't Die
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: true
+  CREATIVE_NO_DAMAGE:
+    type: boolean
+    label: Players Take No Damage
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: true
+  CREATIVE_NO_HUNGER:
+    type: boolean
+    label: Players Don't Get Hungry
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: true
+  CREATIVE_INFINITE_STAMINA:
+    type: boolean
+    label: Unlimited Stamina
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: true
+  CREATIVE_BUILDINGS_SAFE:
+    type: boolean
+    label: Buildings Take No Damage
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: false
+  CREATIVE_NO_BUILDING:
+    type: boolean
+    label: Players Can't Build
+    section: *creative
+    true_value: *on
+    false_value: *off
+    default: false
+
+  CREATIVE_PLAYER_LEVEL:
+    type: integer
+    label: Level
+    section: &players Players in Creative Mode
+    description: 0 keeps the player's own
+    default: 0
+    min: 0
+    max: 55
+  CREATIVE_PLAYER_HEALTH:
+    type: integer
+    label: Health
+    section: *players
+    description: 0 keeps the player's own
+    default: 0
+    min: 0
+    max: 9999
+  CREATIVE_PLAYER_MANA:
+    type: integer
+    label: Mana
+    section: *players
+    description: 0 keeps the player's own
+    default: 0
+    min: 0
+    max: 9999
+  CREATIVE_PLAYER_STAMINA:
+    type: integer
+    label: Stamina
+    section: *players
+    description: 0 keeps the player's own
+    default: 0
+    min: 0
+    max: 9999
+  CREATIVE_PLAYER_MONEY:
+    type: integer
+    label: Money
+    section: *players
+    description: Money and points are set again for everyone when a player joins
+    default: 1000
+    min: 0
+    max: 999999999
+  CREATIVE_PLAYER_SKILL_POINTS:
+    type: integer
+    label: Skill Points
+    section: *players
+    default: 0
+    min: 0
+    max: 999
+  CREATIVE_PLAYER_ENCHANT_POINTS:
+    type: integer
+    label: Enchant Points
+    section: *players
+    default: 0
+    min: 0
+    max: 9999

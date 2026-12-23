@@ -1,5 +1,5 @@
 # unturned (LinuxGSM `unt`)
-Status: IN PROGRESS. `api/games/unturned.yaml` is written in full, not yet validated.
+Status: READY TO TEST. `api/games/unturned.yaml` (53 settings) passes the dry run.
 
 Done: read image scripts, LinuxGSM defaults, the game's current decompiled code and the official docs; wrote the yaml.
 
@@ -12,6 +12,12 @@ Findings
 - Workshop update monitoring shuts the game down and PlayHub has no health check to restart it, so it is turned off.
 - Day length in Commands.dat is overwritten on level load (LightingManager.cs), so setup writes it to Level/<map>/Lighting.dat. Admins and allowed players are also binary files (SteamAdminlist.cs, SteamWhitelist.cs).
 
-Left: dry run, test setup in the image without the game (twice, awkward and emptied values), write tests/unturned.json, final report.
+Checked in the image without the game: setup run twice gives identical files; awkward values, an imitation of the game's own Config.txt, emptied values, removed admins; cron runs a job from /etc/cron.d as linuxgsm. Scripts: scratchpad/unt/t.
+
+Left: the real test from the queue (tests/unturned.json), then fix what its log shows.
 
 Doubts: memory numbers are estimates; real start, BattlEye in a container and autosave through cron are untested.
+
+## Final report
+READY TO TEST. UDP game port (queries) plus the next one (traffic); 53 settings; about 1.6 GB with the image. Not started for real yet.
+A free Steam login token (app 304930) is needed for the internet server list only. If the game stops itself or crashes, nothing restarts it (health checks are off for all LinuxGSM games).

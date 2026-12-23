@@ -27,3 +27,11 @@ Status: IN PROGRESS. No yaml or test plan written yet.
 ## Doubts
 - Whether the server takes a join password at all.
 - The executable name in LinuxGSM (Hurtworld.x86_64) against the current build.
+
+## Update 1: read from the decompiled game (scratchpad/hw/src/a: ConsoleManager.cs, ServerConfig.cs, GameManager.cs)
+- Installed fine, 3.7 GB. No join password exists. Saves: serverfiles/autosave_<map>.hwb (+ AutosaveBackups/, banlist.txt), all in /data.
+- serverfiles/autoexec.cfg is run at start (lines split on newline and `;`; a `"` breaks a command). Plan: PlayHub block there incl. `host`.
+- Autosave is every 5 min, hard-coded, and Ctrl+C (LinuxGSM stop) does NOT save. `quit` does. The game runs serverfiles/runtimeexec.cfg
+  within 10 s once hosting and deletes it. Plan: a wrapper (LinuxGSM `preexecutable`) that turns Ctrl+C into `quit` there.
+- daylength, nightlength, playerlootmode only work once hosting, so via runtimeexec.cfg. spawncooldown can never work. timelock/autowipe quit the
+  game and nothing restarts it, so left out.
