@@ -1,0 +1,170 @@
+name: Pavlov VR
+category: Shooters
+note: The game only lists servers that have a server key, and players join from that list. Get a free key in the game under Settings, General, Server Key Generator, then api-key.vankrupt.net. Ping and status may be missing in the list
+image: ghcr.io/gameservermanagers/gameserver:pvr
+internal_port: 7777
+# UDP for the game, TCP for the maps that Quest players download from the server.
+# It also answers on the game port + 400 for the server list, which can't be changed.
+protocol: both
+port_env: GAME_PORT
+status_query: none
+data_path: /data
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 5Gi
+  storage: 25Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    case "${GAME_VERSION}" in quest) branch="shack" ;; *) branch="" ;; esac
+    startparameters="Pavlov -Port=${port} -log"
+setup: |
+  dir=/data/serverfiles/Pavlov/Saved
+  mkdir -p "$dir/Config/LinuxServer" "$dir/Logs" "$dir/maps"
+  text() { printf '"%s"' "$(printf %s "$1" | tr -d '\r\n' | sed 's/[\\"]/\\&/g')"; }
+  words() { printf '%s\n' "$1" | tr -s ',; \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  words "$MODERATORS" 'A-Za-z0-9_-' > "$dir/Config/mods.txt"
+  words "$WHITELIST_PLAYERS" 'A-Za-z0-9_-' > "$dir/Config/whitelist.txt"
+  {
+    cat <<EOF
+  [/Script/Pavlov.DedicatedServer]
+  bEnabled=true
+  ServerName=$(text "$SERVER_NAME")
+  MaxPlayers=$MAX_PLAYERS
+  bSecured=true
+  bCustomServer=true
+  bWhitelist=$WHITELIST
+  bEnableBots=$BOTS
+  BotDifficulty=$BOT_DIFFICULTY
+  bCompetitive=$COMPETITIVE
+  LimitedAmmoType=$AMMO
+  TimeLimit=$TIME_LIMIT
+  AFKTimeLimit=$((AFK_MINUTES * 60))
+  EOF
+    key=$(words "$SERVER_KEY" 'A-Za-z0-9_.=+/-' | head -n 1)
+    [ -z "$key" ] || echo "ServerKey=$key"
+    pin=$(printf %s "$SERVER_PIN" | tr -cd 0-9)
+    [ -z "$pin" ] || echo "Password=$pin"
+    for entry in $(words "$MAPS" 'A-Za-z0-9_:-'); do
+      mode=$GAME_MODE
+      case "$entry" in *:*) mode=${entry#*:} ;; esac
+      echo "MapRotation=(MapId=\"${entry%%:*}\", GameMode=\"$mode\")"
+    done
+    for id in $(words "$MODS" 'A-Za-z0-9'); do echo "AdditionalMods=UGC${id#UGC}"; done
+  } > "$dir/Config/LinuxServer/Game.ini"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Pavlov Server
+    description: At most about 35 characters
+  - field: MAX_PLAYERS
+    default: 10
+    max: 50
+    description: At most 24 for Quest. The makers advise 10 on Quest and 24 on PC
+fields:
+  SERVER_KEY:
+    type: password
+    label: Server Key
+    description: Without it the server isn't in the server list
+  SERVER_PIN:
+    label: PIN
+    description: Players need these digits to join. Leave empty for an open server
+    placeholder: "1234"
+  GAME_VERSION:
+    label: Players Use
+    description: PC and Quest players can't play together
+    enum: [pc, quest]
+    enum_labels:
+      pc: PC
+      quest: Meta Quest (Pavlov Shack)
+    default: pc
+  MODERATORS:
+    label: Moderators
+    section: Access
+    description: SteamID64 numbers or Quest names, separated by commas
+  WHITELIST:
+    type: boolean
+    label: Whitelist Only
+    section: Access
+    default: false
+  WHITELIST_PLAYERS:
+    label: Whitelisted Players
+    section: Access
+    description: SteamID64 numbers or Quest names, separated by commas
+  AFK_MINUTES:
+    type: integer
+    label: Kick Inactive Players After (minutes)
+    section: Access
+    description: 0 to never kick
+    default: 5
+    min: 0
+    max: 1440
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [SND, TDM, DM, GUN, TTT, KOTH, OITC, PUSH, PH, HIDE, INFECTION, TANKTDM, WW2GUN]
+    enum_labels:
+      SND: Search and Destroy
+      TDM: Team Deathmatch
+      DM: Deathmatch
+      GUN: Gun Game
+      TTT: Trouble in Terrorist Town
+      KOTH: King of the Hill
+      OITC: One in the Chamber
+      PUSH: Push
+      PH: Prop Hunt
+      HIDE: The Hidden
+      INFECTION: Infection
+      TANKTDM: Second World War Team Deathmatch
+      WW2GUN: Second World War Gun Game
+    default: TDM
+  MAPS:
+    label: Maps
+    section: Game
+    description: Played in this order, separated by commas. For another game mode on one map write for example bridge:SND. Maps from mod.io are UGC and their number, like UGC1758245796
+    default: datacenter, sand, bridge, containeryard, santorini, station, industry
+    required: true
+  MODS:
+    label: Mods
+    section: Game
+    description: Numbers of mods on mod.io, separated by commas
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: Only for deathmatch and similar modes
+    default: 10
+    min: 1
+    max: 240
+  AMMO:
+    label: Ammo
+    section: Game
+    enum: ["0", "1", "2", "4", "5"]
+    enum_labels:
+      "0": Unlimited
+      "1": Limited, one box for each kind of weapon
+      "2": Limited, one box for each weapon
+      "4": Only limited for special weapons
+      "5": Limited, without boxes
+    default: "0"
+  COMPETITIVE:
+    type: boolean
+    label: Competitive Rules
+    section: Game
+    description: Only for Search and Destroy
+    default: false
+  BOTS:
+    type: boolean
+    label: Bots
+    section: Bots
+    description: Fill the free places with bots
+    default: false
+  BOT_DIFFICULTY:
+    label: Bot Difficulty
+    section: Bots
+    enum: [easy, normal, hard]
+    enum_labels:
+      easy: Easy
+      normal: Normal
+      hard: Hard
+    default: normal

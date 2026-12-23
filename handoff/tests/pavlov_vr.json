@@ -1,0 +1,32 @@
+{
+ "download_gb": 2.3,
+ "runs": [
+  [
+   "--timeout",
+   "3600",
+   "--exec",
+   "sleep 45; cat /data/serverfiles/Pavlov/Saved/Config/LinuxServer/Game.ini; f=/data/serverfiles/Pavlov/Saved/Logs/Pavlov.log; grep 'PavlovLog' $f | grep -v '\\[bot\\|map definition\\|Gamemode def' | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | cut -c1-200 | head -40; grep -c '\\[bot' $f; grep -E 'VmHWM' /proc/$(pgrep -f PavlovServer-Linux | tail -1)/status"
+  ],
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--set",
+   "GAME_VERSION=quest",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "MAPS=sand, bridge:SND",
+   "--set",
+   "BOTS=true",
+   "--set",
+   "BOT_DIFFICULTY=hard",
+   "--set",
+   "SERVER_PIN=1234",
+   "--set",
+   "MAX_PLAYERS=6",
+   "--exec",
+   "sleep 45; cat /data/serverfiles/Pavlov/Saved/Config/LinuxServer/Game.ini; f=/data/serverfiles/Pavlov/Saved/Logs/Pavlov.log; grep 'PavlovLog' $f | grep -v '\\[bot\\|map definition\\|Gamemode def' | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | cut -c1-200 | head -40; grep -c '\\[bot' $f; grep -E 'VmHWM' /proc/$(pgrep -f PavlovServer-Linux | tail -1)/status"
+  ]
+ ]
+}
