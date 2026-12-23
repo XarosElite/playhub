@@ -8,6 +8,6 @@ asyncpg
 psycopg2-binary
 psutil
 docker
-kubernetes
+kubernetes>=37
 pyyaml
 google-auth

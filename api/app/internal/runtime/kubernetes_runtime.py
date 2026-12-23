@@ -12,7 +12,9 @@ import re
 import select
 import socket
 import ssl
+import textwrap
 import threading
+import time
 from typing import Optional
 
 import urllib3
@@ -39,6 +41,8 @@ CONTAINER = "game"
 SELECTOR = "app.kubernetes.io/managed-by=playhub,app.kubernetes.io/name=playhub-game"
 # (connect, read) seconds, so an unresponsive API server can't hang the monitor.
 REQUEST_TIMEOUT = (5, 15)
+# How long a log may stay quiet. The client requires some limit.
+LOG_IDLE_SECONDS = 7 * 24 * 3600
 SHELL = "/bin/sh"
 
 # Reasons a container is waiting that need someone to fix something.
@@ -95,7 +99,7 @@ def _crash_message(pod, terminated, looping: bool) -> str:
 
 def _inspect_waiting(pod, container) -> Inspection:
     waiting = container.state.waiting
-    detail = f": {waiting.message}" if waiting.message else ""
+    detail = f": {textwrap.shorten(waiting.message, 300)}" if waiting.message else ""
     if waiting.reason == "CrashLoopBackOff":
         last = container.last_state and container.last_state.terminated
         return Inspection(Status.EXITED, exit_code=last.exit_code if last else None, restarts=True,
@@ -169,6 +173,7 @@ class KubernetesTerminal(TerminalSession):
     """
     POLL_MS = 500
     IO_TIMEOUT_SECONDS = 10
+    INTERRUPT_SECONDS = 0.3
 
     def __init__(self, ws):
         self._ws = ws
@@ -230,8 +235,11 @@ class KubernetesTerminal(TerminalSession):
         try:
             if not already_over:
                 # Dropping the connection doesn't end the shell, so interrupt
-                # what is running (Ctrl-C) and leave (Ctrl-D).
-                self.send(b"\x03\x04")
+                # what is running (Ctrl-C) and leave (Ctrl-D). Not at once: an
+                # interrupt makes the terminal discard the input behind it.
+                self.send(b"\x03")
+                time.sleep(self.INTERRUPT_SECONDS)
+                self.send(b"\x04")
         except Exception:
             pass
         for end in (lambda: self._ws.sock.shutdown(socket.SHUT_RDWR), self._ws.shutdown):
@@ -350,7 +358,7 @@ class KubernetesRuntime(GameRuntime):
         try:
             response = core.read_namespaced_pod_log(
                 pod_name(server.id), self.namespace, container=CONTAINER, follow=True, tail_lines=tail,
-                _preload_content=False, _request_timeout=(REQUEST_TIMEOUT[0], None),
+                _preload_content=False, _request_timeout=(REQUEST_TIMEOUT[0], LOG_IDLE_SECONDS),
             )
         except ApiException as e:
             if e.status == 404:
