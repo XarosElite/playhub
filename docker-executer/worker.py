@@ -1,28 +1,34 @@
-import os
-import redis
 import logging
-import docker
+import os
+import sys
 
+import redis
 from dotenv import load_dotenv
-from rq import Worker, Queue
-
-
+from rq import Queue, Worker
 
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO) 
+logging.basicConfig(level=logging.INFO)
 
 # read in env file
-basedir = os.path.abspath(os.path.dirname(__name__))
-dotenv_path = os.path.join(basedir, '.env')
-load_dotenv(dotenv_path)
-def test_q():
-    logger.info("I'm a goofer")
-listen = ['default']
-port = os.getenv('REDIS_PORT', 6379)
-r = redis.Redis(host="redis", port=6379, db=0)
-q = Queue("default", connection=r)
+load_dotenv(os.path.join(os.getcwd(), '.env'))
+
+from tasks.runtime import create_backend, game_runtime  # noqa: E402  (after the env file is read)
+
+
+def main():
+    try:
+        # Also checks the runtime's settings, so mistakes show up here rather
+        # than when the first server is created.
+        create_backend()
+    except ValueError as e:
+        sys.exit(f"The worker can't start: {e}")
+
+    connection = redis.Redis.from_url(os.environ.get("REDIS_URL") or "redis://redis:6379/0")
+    logger.info(f"Running game servers with {game_runtime()}")
+    # Job descriptions contain the arguments, and with them the games' passwords.
+    worker = Worker([Queue("default", connection=connection)], connection=connection, log_job_description=False)
+    worker.work()
+
 
 if __name__ == '__main__':
-    logger.info("Prints are working")
-    worker = Worker([q], connection=r)
-    worker.work()
+    main()

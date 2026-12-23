@@ -62,6 +62,7 @@ class FakeContainers:
         # run() creates the container, then fails to start it (as Docker does when the port is taken).
         self.start_error: Exception | None = None
         self.get_error: Exception | None = None
+        self.on_run = lambda: None  # something that happens meanwhile
         self.runs: list[dict] = []
 
     def add(self, name, **kwargs) -> FakeContainer:
@@ -78,6 +79,7 @@ class FakeContainers:
 
     def run(self, **kwargs):
         self.runs.append(kwargs)
+        self.on_run()
         self._docker.log.append(("run", kwargs["name"]))
         if self.run_error:
             raise self.run_error

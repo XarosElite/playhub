@@ -2,5 +2,6 @@ redis
 rq
 python-dotenv
 docker
+kubernetes>=37
 sqlalchemy
 psycopg2-binary
