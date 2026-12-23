@@ -60,12 +60,19 @@ setup: |
   tf showLogs off
   # Unset, these have default passwords in the image, which it refuses to start with.
   export SERVER_PASSWORD= ADMIN_PASSWORD=
-  # TEMPORARY DIAGNOSIS
-  sed -i '/^chown .*APP_HOME"$/d' /entrypoint.sh
-  rm -rf /tmp/.X1-lock /tmp/.X11-unix; mkdir -m 1777 /tmp/.X11-unix
-  [ -e /usr/bin/Xvfb.real ] || mv /usr/bin/Xvfb /usr/bin/Xvfb.real
-  printf '#!/bin/sh\nsleep 60\nexec /usr/bin/Xvfb.real "$@"\n' > /usr/bin/Xvfb; chmod 755 /usr/bin/Xvfb
-  sed -i -e 's/^ *Xvfb :1 .*&$/& if [ -e \/tmp\/second ]; then for i in $(seq 120); do [ -S \/tmp\/.X11-unix\/X1 ] \&\& break; sleep 1; done; echo "EXPERIMENT display up after $i s"; fi/' -e '/^function startMain/,/^}/s/^    startServer$/    t=$SECONDS; startServer; echo "EXPERIMENT game ended by itself after $((SECONDS-t)) s, display late, no wait"; ps ax -o pid,etimes,args; pkill -x Xvfb; pkill Xvfb; sleep 5; pkill -f Xvfb; rm -rf \/tmp\/.X11-unix\/X1 \/tmp\/.X1-lock; touch \/tmp\/second; t=$SECONDS; startServer; echo "EXPERIMENT game ended again after $((SECONDS-t)) s, with wait"/' /scripts/servermanager.sh
+  # The image starts the game right after the virtual screen, and it quits if that isn't up yet ("Failed to create
+  # batch mode window"). So the screen is started here. The image leaves one with exactly this command alone.
+  rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1
+  mkdir -p -m 1777 /tmp/.X11-unix
+  gosu steam Xvfb :1 -screen 0 1024x768x24 > /dev/null 2>&1 &
+  for _ in $(seq 120); do [ ! -S /tmp/.X11-unix/X1 ] || break; sleep 1; done
+  # The image would open Wine's settings window for this, and wait for somebody to close it. So would wineboot, with a
+  # question about Mono, without the override.
+  if [ ! -d "$WINEPREFIX/drive_c/windows" ]; then
+      echo "PlayHub: Setting up Wine, which takes a few minutes"
+      chown -R steam:steam "$WINEDATA_PATH"
+      gosu steam sh -c 'mkdir -p "$WINEPREFIX"; HOME=/home/steam WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -i; wineserver -w' > /dev/null 2>&1
+  fi
 common_fields:
   - field: SERVER_NAME
     default: PlayHub The Forest Server

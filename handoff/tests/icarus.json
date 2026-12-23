@@ -2,6 +2,8 @@
  "download_gb": 8.2,
  "runs": [
   [
+   "--unchecked",
+   "game",
    "--restart",
    "--timeout",
    "3600",
@@ -14,6 +16,8 @@
    "ls -la /home/steam/server-files/Icarus/Saved/Logs; grep -iE 'prospect|SteamServerName|session|AsyncTask|error|save' /home/steam/server-files/Icarus/Saved/Logs/Icarus.log | head -80"
   ],
   [
+   "--unchecked",
+   "game",
    "--timeout",
    "3600",
    "--follow",

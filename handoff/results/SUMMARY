@@ -83,3 +83,5 @@ american_truck_simulator b5e246e6f30f9fe4d462dc4e221c8e5f3c517b7d OK runs=[0, 0]
 soldat 4b8baf0f0e3869e68405360136d67d2d53f13704 OK runs=[0, 0] 21:02
 warfork 781091c70aff1b03051cde9fe73adc8f635442aa OK runs=[0, 0] 21:06
 unreal_tournament_2004 57ced3f60337c9d9f3babf2e684970281c5f7b4d OK runs=[0, 0] 21:11
+pavlov_vr 84c4f5ceb791e015ee5fa7778cafd54dff8cdaca OK runs=[0, 0] 21:25
+icarus 5fb86edfccb8eb8fba695f17a7ad273358e08b91 FAILED runs=[1] 21:50

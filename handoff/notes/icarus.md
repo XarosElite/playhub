@@ -31,3 +31,4 @@ Checked with a stand-in exe under the image's own scripts and Wine (scratchpad/i
 - The image adds -ResumeProspect for any value of RESUME_PROSPECT, so setup unsets it (rechecked in the setup test, not under Wine).
 - Not shown: whether the real game saves on Ctrl+C.
 Final report: READY TO TEST. 19 settings, ports 17777/udp and 27015/udp (query, a2s), about 8.2 GB to download. Memory request 6Gi / limit 12Gi are estimates, not measured. First start is slow: chown and the Wine folder took about 7.5 minutes here with a busy disk, in every new container.
+Real run (12-23): started and answered the status with name and 8 places. The game port is never opened: "SteamNetDriver bound to port ..." means Steam's network, only the query port listens. The test skips that port now.
