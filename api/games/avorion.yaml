@@ -5,15 +5,15 @@ category: Survival & Sandbox
 image: ghcr.io/gameservermanagers/gameserver:av
 note: >-
   Players find the server in the game's server list, by its name. "Join via IP" may not find it, as the game
-  looks for its usual ports there. Leave List Publicly on, and set a password if only friends should join.
-internal_port: 27000
-protocol: both
-port_env: GAME_PORT
+  looks for its usual port there. Leave List Publicly on, and set a password if only friends should join.
+# Players connect through Steam's network, to the server's Steam ID, so the game opens no port for that. It has
+# only these two, for finding the server. Without Steam it would use port 27000, but nobody's Steam ID is checked
+# then, an admin's included, and the server is in no list.
+internal_port: 27003
+protocol: udp
+port_env: QUERY_PORT
 ports:
-  # In this order the query port is three above the game's, as with the game's own ports.
   - {name: Steam query, port: 27020, protocol: udp, env: STEAM_QUERY_PORT}
-  - {name: Steam, port: 27021, protocol: udp, env: STEAM_PORT}
-  - {name: Query, port: 27003, protocol: udp, env: QUERY_PORT}
 status_query: a2s
 status_port: Steam query
 resources:
@@ -22,20 +22,17 @@ resources:
   memory_limit: 6Gi
   storage: 10Gi
 linuxgsm:
-  # LinuxGSM's fix for Avorion creates the galaxy as ${avdatapath}/${selfname}, so the folder above it has the name.
+  # LinuxGSM reads the startparameters= line a second time, so there can be only one.
+  # Its fix for Avorion creates the galaxy as ${avdatapath}/${selfname}, so the folder above it has the name.
   config: |
-    port="${GAME_PORT}"
     queryport="${STEAM_QUERY_PORT}"
-    steamport="${STEAM_PORT}"
     avdatapath="/data/galaxies/$(printf %s "${GALAXY_NAME}" | LC_ALL=C tr -c A-Za-z0-9 _)"
     avgalaxypath="${avdatapath}/${selfname}"
     servercfgdir="${avgalaxypath}"
     servercfgfullpath="${servercfgdir}/${servercfg}"
     mkdir -p "${avdatapath}"
-    startparameters="--galaxy-name ${selfname} --ip ${ip} --datapath ${avdatapath} --query-port ${QUERY_PORT} --steam-query-port ${queryport} --steam-master-port ${steamport}"
-    for adminid in $(printf %s "${ADMIN_STEAM_IDS}" | grep -oE '[0-9]{17}'); do
-      startparameters="${startparameters} --admin ${adminid}"
-    done
+    adminargs="$(printf %s "${ADMIN_STEAM_IDS}" | grep -oE '[0-9]{17}' | sed 's/^/ --admin /' | tr -d '\n')"
+    startparameters="--galaxy-name ${selfname} --ip ${ip} --datapath ${avdatapath} --query-port ${QUERY_PORT} --steam-query-port ${queryport}${adminargs}"
 setup: |
   galaxy="/data/galaxies/$(printf %s "$GALAXY_NAME" | LC_ALL=C tr -c A-Za-z0-9 _)/avserver"
   cfg="$galaxy/server.ini"
@@ -55,7 +52,9 @@ setup: |
     touch "$galaxy/.playhub-created"
   fi
 
-  net port "$GAME_PORT"
+  net useSteam true
+  net forceSteam true  # or it would go on without Steam when that can't be reached
+  net port "$QUERY_PORT"  # not opened, but Steam tells it to players: the usual one could be another server's
   net isMultiplayer true
   net isListed "$PUBLIC_LISTING"
   net vacSecure "$VAC"

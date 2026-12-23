@@ -35,6 +35,9 @@ setup: |
     [ "${file##*/}" = UserCode ] || ln -sfn "$file" "$data/Mods/${file##*/}"
   done
 
+  # Steam checks the players in offline mode. The game's install.sh makes this link, but the image lacks it.
+  ln -sf /app/steamclient.so /usr/lib/steamclient.so
+
   functions='
     def text($name): env[$name] // "";
     def num($name): env[$name] | tonumber;

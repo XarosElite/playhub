@@ -4,7 +4,7 @@
   [
    "--restart",
    "--timeout",
-   "3600",
+   "1500",
    "--follow",
    "--ready",
    "Dedicated server is ready",
@@ -21,7 +21,7 @@
   ],
   [
    "--timeout",
-   "3600",
+   "1500",
    "--follow",
    "--ready",
    "Dedicated server is ready",

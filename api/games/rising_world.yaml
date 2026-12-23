@@ -1,7 +1,8 @@
 # LinuxGSM installs the game into /data. All settings are in serverfiles/server.properties, which the game
 # writes again itself; server.example.properties next to it has every setting of the installed version.
-# The game answers the server list on the TCP port below its own. That can't be changed, and without it the
-# server isn't in the list. PlayHub hands out ports upwards, so the server's first port is the one for the list.
+# The game answers the server list (TCP) and Steam's queries (UDP) on the port below its own. That can't be changed,
+# and without it the server isn't in the list. PlayHub hands out ports upwards, so the first port is that one and
+# players join on the second. The game's documents name TCP for that too, but it only opens UDP.
 name: Rising World
 category: Survival & Sandbox
 note: >-
@@ -9,10 +10,11 @@ note: >-
   second port: one higher than the port shown for the server
 image: ghcr.io/gameservermanagers/gameserver:rw
 internal_port: 4254
-protocol: tcp
+protocol: both
 port_env: LIST_PORT
 ports:
-  - {name: game, port: 4255, protocol: both, env: GAME_PORT}
+  - {name: game, port: 4255, protocol: udp, env: GAME_PORT}
+status_query: a2s
 resources:
   cpu_request: 500m
   memory_request: 2Gi

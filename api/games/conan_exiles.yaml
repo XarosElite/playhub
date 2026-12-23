@@ -112,6 +112,14 @@ setup: |
   hours RestrictPVPTime PVPEnabled PVPTime "$PVP_HOURS"
   hours RestrictPVPBuildingDamageTime PVPBuildingDamageEnabled PVPBuildingDamageTime "$RAID_HOURS"
 
+  # Both lands are one map. Without Siptah the server needs less memory.
+  engine=${ini%/*}/Engine.ini
+  if [ "$SIPTAH" = true ]; then
+    [ ! -f "$engine" ] || sed -i '/^ExcludedRegions=IsleOfSiptah/d' "$engine"
+  else
+    ph_ini "$engine" Regions ExcludedRegions IsleOfSiptah
+  fi
+
   # The name and password are also start options. A " would end them early, as would a comma without quotes.
   option() {
     text="$(printf %s "$1" | tr '"' "'")"
@@ -191,8 +199,15 @@ fields:
   MAX_CLAN_SIZE:
     type: integer
     label: "Max Clan Size"
-    description: "Leave empty for the game's default"
+    default: 30
     min: 1
+  SIPTAH:
+    type: boolean
+    label: "Isle of Siptah"
+    description: "Load this second land too. Players need its DLC to go there, and the server needs more memory"
+    true_value: "true"
+    false_value: "false"
+    default: false
   MAX_PING:
     type: integer
     label: "Max Ping (ms)"
@@ -231,11 +246,12 @@ fields:
     default: 1.0
     min: 0
   OPEN_CONTAINERS:
+    type: boolean
     label: "Anyone Can Open Containers"
     section: PvP & Building
-    description: "Leave empty for the game's default"
-    enum: ["True", "False"]
-    enum_labels: {"True": "Yes", "False": "No"}
+    true_value: "True"
+    false_value: "False"
+    default: true
   BUILD_ANYWHERE:
     type: boolean
     label: "Allow Building Anywhere"
@@ -290,21 +306,24 @@ fields:
     type: integer
     label: "Drop on Death"
     section: World & Survival
-    description: "Leave empty for the game's default"
     enum: [0, 1, 2]
     enum_labels: {0: Nothing, 1: Everything, 2: Backpack Only}
+    default: 1
   LOOT_CORPSES:
+    type: boolean
     label: "Anyone Can Loot Players' Corpses"
     section: World & Survival
-    description: "Leave empty for the game's default"
-    enum: ["True", "False"]
-    enum_labels: {"True": "Yes", "False": "No"}
+    true_value: "True"
+    false_value: "False"
+    default: true
   OFFLINE_BODIES:
+    type: boolean
     label: "Offline Players Stay in the World"
     section: World & Survival
-    description: "Their sleeping bodies can be attacked. Leave empty for the game's default"
-    enum: ["True", "False"]
-    enum_labels: {"True": "Yes", "False": "No"}
+    description: "Their sleeping bodies can be attacked"
+    true_value: "True"
+    false_value: "False"
+    default: true
   SANDSTORM:
     type: boolean
     label: "Sandstorms"

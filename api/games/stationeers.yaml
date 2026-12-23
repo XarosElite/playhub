@@ -3,7 +3,7 @@
 # Its AdminPassword, UpdatePort and UseSteamP2P do nothing on a dedicated server.
 name: Stationeers
 category: Survival & Sandbox
-note: Downloads about 4.6 GB at the first start (5 GB installed). Starting takes a few minutes
+note: Needs about 8 GB of memory. Downloads about 4.6 GB at the first start (5 GB installed)
 image: ghcr.io/gameservermanagers/gameserver:st
 internal_port: 27016
 protocol: udp
@@ -11,8 +11,8 @@ port_env: GAME_PORT
 resources:
   # The game's console thread keeps a core busy, also when nobody plays.
   cpu_request: "1"
-  memory_request: 3Gi
-  memory_limit: 8Gi
+  memory_request: 8Gi
+  memory_limit: 12Gi
   storage: 12Gi
 linuxgsm:
   config: |
@@ -28,6 +28,13 @@ setup: |
   #!/bin/bash
   # Written by PlayHub at every start. Runs the game, and has it save when it is stopped.
   cd /data/serverfiles || exit 1
+  # The game's console calls two functions that only Windows has, and without them it neither prints nor reads
+  # anything. Mono can map them to a harmless one. Here, as a game update puts the file back.
+  mono=rocketstation_DedicatedServer_Data/MonoBleedingEdge/etc/mono/config
+  for name in SetConsoleOutputCP SetConsoleCP; do
+      grep -q "\"$name\"" "$mono" ||
+          sed -i "s|<dllmap dll=\"i:kernel32.dll\">|&<dllentry dll=\"libc.so.6\" name=\"$name\" target=\"abs\"/>|" "$mono"
+  done
   { read -r port; read -r difficulty; mapfile -t options; } < /data/playhub-start.txt
   saves="saves/${options[2]}"
   say() { tmux send-keys -t "$TMUX_PANE" -l "$1" && tmux send-keys -t "$TMUX_PANE" Enter; }
@@ -57,13 +64,13 @@ setup: |
       fi
       sleep 1
   done
-  # LinuxGSM ends all of this after 30 seconds.
+  # LinuxGSM ends all of this after 100 seconds.
   if running && hosting; then
       echo "PlayHub: saving the world and stopping"
       touch /data/.playhub-stopping
       sleep 1
       say save
-      for _ in {1..20}; do
+      for _ in {1..80}; do
           saved && break
           running || break
           sleep 1

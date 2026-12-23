@@ -20,3 +20,8 @@ Status: READY TO TEST (the real game was never started). Image ghcr.io/gameserve
 - LinuxGSM stops waiting after 30 s, so a save over about 20 s is lost and the last autosave is loaded.
 - Left out: RoomControlTickSpeed, MaxQuickSaves, ban list (ban command in the game), Steam beta branch.
 - Decompiled source stays in scratchpad/st/src; the game files were deleted.
+
+## Update 3 (first real run)
+- World loaded and hosted within 1 minute, but the game's console never worked: RocketSystemConsole calls kernel32 SetConsoleOutputCP, which fails on Linux (EntryPointNotFoundException). So no messages in the log and no save on stop. The ready pattern in the test never matched.
+- Fix: the wrapper adds SetConsoleOutputCP/SetConsoleCP to Mono's dllmap (MonoBleedingEdge/etc/mono/config), pointing at libc's abs.
+- Memory 7.3 GB on an empty Moon world, so 8Gi/12Gi. Runs: `python3 scratchpad/st/go.py 0` and `1`, logs in results/stationeers-run1.txt and -run2.txt.

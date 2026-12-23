@@ -8,11 +8,13 @@
    "--exec",
    "awk 'NR>1{split($2,a,\":\"); print a[2]}' /proc/net/udp /proc/net/udp6 | sort -u | while read h; do printf '%d ' 0x$h; done; echo; pgrep -af ConanSandboxServer",
    "--exec",
-   "sleep 60; echo ini, defaults the game wrote itself:; cat /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini",
+   "for i in 1 2 3 4 5 6; do echo \"own memory: $(awk '/^anon /{print int($2/1048576)}' /sys/fs/cgroup/memory.stat) MB\"; sleep 30; done",
    "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer; p=$(sed -n 's/^RconPassword=//p' Game.ini); for k in ContainersIgnoreOwnership DropEquipmentOnDeath EverybodyCanLootCorpse LogoutCharactersRemainInTheWorld clanMaxSize ItemConvertionMultiplier ThrallConversionMultiplier; do echo \"$k: $(rcon -a 127.0.0.1:25575 -p $p \"getserversetting $k\" 2>&1 | tail -1)\"; done",
+   "grep -vE 'PVP(BuildingDamage)?(Time|Enabled)[TWFS]' /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini",
    "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; grep -iE 'Startup report|QueryPort|modlist|AutoStack|ServerSettings|mod.*(mount|load)' ConanSandbox.log | head -40"
+   "cat /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer/Engine.ini",
+   "--exec",
+   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; ls -l; grep -iE 'region|siptah|Startup report|modlist|AutoStack|\\.pak|error|critical' ConanSandbox.log | cut -c1-240 | head -60"
   ],
   [
    "--timeout",
@@ -54,15 +56,13 @@
    "--set",
    "MODS=3856165495",
    "--exec",
-   "awk 'NR>1{split($2,a,\":\"); print a[2]}' /proc/net/udp /proc/net/udp6 | sort -u | while read h; do printf '%d ' 0x$h; done; echo; pgrep -af ConanSandboxServer",
+   "for i in 1 2 3 4 5 6; do echo \"own memory: $(awk '/^anon /{print int($2/1048576)}' /sys/fs/cgroup/memory.stat) MB\"; sleep 30; done",
    "--exec",
-   "sleep 60; echo ini, defaults the game wrote itself:; cat /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini",
-   "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer; p=$(sed -n 's/^RconPassword=//p' Game.ini); for k in $(grep -oE '^[A-Za-z]+=' ServerSettings.ini | tr -d = | grep -vE 'Password|PVP(BuildingDamage)?(Time|Enabled)[MTWFS]'); do echo \"$k: $(rcon -a 127.0.0.1:25575 -p $p \"getserversetting $k\" 2>&1 | tail -1)\"; done",
+   "grep -vE 'PVP(BuildingDamage)?(Time|Enabled)[TWFS]' /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini",
    "--exec",
    "cd /home/steam/server-files/ConanSandbox/Mods; cat modlist.txt; ls -lR . | head -20",
    "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; grep -iE 'Startup report|QueryPort|modlist|AutoStack|ServerSettings|mod.*(mount|load)' ConanSandbox.log | head -40"
+   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; ls -l; grep -iE 'region|siptah|Startup report|modlist|AutoStack|\\.pak|error|critical' ConanSandbox.log | cut -c1-240 | head -60"
   ],
   [
    "--timeout",
@@ -72,9 +72,9 @@
    "--set",
    "SERVER_PASSWORD=p,w)x",
    "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Config/LinuxServer; p=$(sed -n 's/^RconPassword=//p' Game.ini); for k in ContainersIgnoreOwnership DropEquipmentOnDeath EverybodyCanLootCorpse LogoutCharactersRemainInTheWorld clanMaxSize ItemConvertionMultiplier ThrallConversionMultiplier; do echo \"$k: $(rcon -a 127.0.0.1:25575 -p $p \"getserversetting $k\" 2>&1 | tail -1)\"; done",
+   "for i in 1 2 3 4 5 6; do echo \"own memory: $(awk '/^anon /{print int($2/1048576)}' /sys/fs/cgroup/memory.stat) MB\"; sleep 30; done",
    "--exec",
-   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; grep -iE 'Startup report|QueryPort|modlist|AutoStack|ServerSettings|mod.*(mount|load)' ConanSandbox.log | head -40"
+   "cd /home/steam/server-files/ConanSandbox/Saved/Logs; ls -l; grep -iE 'region|siptah|Startup report|modlist|AutoStack|\\.pak|error|critical' ConanSandbox.log | cut -c1-240 | head -60"
   ]
  ]
 }

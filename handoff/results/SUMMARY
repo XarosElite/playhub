@@ -24,3 +24,4 @@ mindustry 5a2f25e253b584b3288b186033e0909499ccf343 OK runs=[0, 0] 14:12
 avorion 3f87be0856a7e72e51e88cccf1299784b7ff0666 FAILED runs=[1] 14:30
 romestead 12777e54ec637f9057b517158d0ab4da93596822 OK runs=[0, 0] 14:35
 rising_world f9ed866348d8cafc9a8e3a4c0c97240a635017ec FAILED runs=[1] 14:53
+stationeers 6b391b1215d1dc238baec24c4e50c95edc8fc495 FAILED runs=[-15] 15:24

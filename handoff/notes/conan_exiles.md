@@ -1,12 +1,21 @@
-# conan_exiles: the agent's final report
+# Conan Exiles Enhanced (`conan_exiles`) handoff
 
-STATUS: READY TO TEST. `api/games/conan_exiles.yaml` is replaced (type `conan_exiles`, name "Conan Exiles Enhanced"), `tests/conan_exiles.json` has a new 3-run plan, and the unused draft is deleted.
-1. **Image:** `indifferentbroccoli/conan-exiles-enhanced-server-docker` (the owner's bOSS image, 405 MB). It runs the native Linux server and updates the game at each start.
-2. **Ports (all UDP):** game 7777 (`PORT`), game+1 (always used by the game), query 27015 (`QUERY_PORT`, a2s status). The image always turns RCON on; its port isn't listed, and setup gives it a random password at each start.
-3. **Settings:** 62 (58 fields + 4 common). **Download:** about 4.3 GB. Memory is 6Gi request / 12Gi limit; the image's README asks for at least 8 GB, and try.py caps this machine at 8Gi.
-4. **Verified without the game:** the dry run passes. Setup ran through the image's real scripts with a fake server program: first start, a CRLF ini with a byte order mark, awkward values in name, passwords and welcome message, the same start twice (identical ini), then values emptied. A real Enhanced mod (3856165495) downloaded and was listed; the list is cleared when mods are removed.
-5. **Your findings 4 to 9:** wrong and doubtful keys replaced, "Lower is faster" dropped, and the suggested settings added, including daily PvP and raid hours. The MULTIHOME point doesn't apply, as this image doesn't use that option.
-6. **Mods:** I kept the image's own download instead of the old steamcmd code, because this image has no steamcmd. Its mod list uses a backslash path (`*ID\name.pak`), so run 2 must show the mod really loads. A failed mod download is only visible as a missing file. Old mod IDs such as 880454836 are for the legacy game.
-7. **Defaults to settle from run 1:** Open Containers, Loot Corpses, Offline Bodies, Drop on Death and Max Clan Size have no default and say "Leave empty for the game's default". Run 1 prints the ini and asks the server over RCON for their real values; send me the log and I'll fill them in. The `getserversetting` RCON command is from memory, so it may fail; the ini then has to show them.
-8. **Runs 2 and 3:** run 2 changes 18 settings and asks the server for each one's value. Run 3 checks a name and password containing commas. How the game reads quotes, commas and spaces in those start options is my assumption until these runs.
-9. **Limits:** a `"` in the server name becomes `'`. A server password containing `"` is set only in the ini, not as a start option. PvP and raid hours are assumed to be UTC. Not every setting key could be confirmed in the server program: the XP, damage, NPC respawn and friendly fire keys rest on Inflexion's documentation.
+Status: FIXING, being retested after the first real run ran out of memory
+
+## Done
+- `api/games/conan_exiles.yaml` (63 settings), test plan `tests/conan_exiles.json` (3 runs). It also replaces the planned `conan_exiles_enhanced`: Steam's public Linux server is Enhanced (UE5), the old game has no Linux build.
+- `setup` tested with the image's real scripts and a fake server: awkward values, twice, emptied again, Siptah switched on and off.
+
+## Findings
+- Image `indifferentbroccoli/conan-exiles-enhanced-server-docker` ("bOSS" = broccoli Open Source Software), 405 MB, plus a 3.8 GB game download.
+- First real run: ready in 75 s, ports and a2s fine. About 3 minutes later the kernel killed the server at the 8 GiB test cap (8.3 GB held, no players). Not a crash, and not caused by `setup` or the image.
+- Exiled Lands and Isle of Siptah are now one map, both loaded by default. `[Regions] ExcludedRegions=IsleOfSiptah` in Engine.ini leaves Siptah out and needs less memory (exiles-enhanced.inflexion.io/servers/regions). Siptah is a paid DLC, so it is off by default.
+- Settings: exiles-enhanced.inflexion.io/servers/settings, and key names found in the server program. The game rewrites ServerSettings.ini at the start and drops optional settings that equal its own default.
+- RCON is always on in this image. Its port isn't published, and `setup` sets a random password.
+
+## Left
+- Retest, then set the memory request and limit from the measured use.
+- Does a mod load? The image writes `*ID\name.pak` to modlist.txt.
+
+## Doubts
+- PvP and raid hours are assumed to be UTC.

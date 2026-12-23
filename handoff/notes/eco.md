@@ -18,3 +18,6 @@ Status: READY TO TEST. `api/games/eco.yaml` and `scratchpad/tests/eco.json` are 
 ## Left
 - Run the test plan. Check memory (3Gi/8Gi is an estimate) and that Medium and Large worlds fit.
 - A real token and a player joining can't be tested without an account.
+
+## First real run failed, cause found
+- Offline mode couldn't load steamclient.so. Eco's install.sh links it into /usr/lib, the image doesn't. `setup` now makes the link. Being tested (scratchpad/eco/run1.sh, run2.sh).
