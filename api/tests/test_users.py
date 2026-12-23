@@ -1,4 +1,4 @@
-"""record_user keeps the Postgres user directory in sync with Firebase sign-ins."""
+"""record_user keeps the Postgres user directory in sync with sign-ins."""
 import threading
 
 import pytest
@@ -9,8 +9,8 @@ from app.internal.auth import AuthUser
 from app.models.users import User, user_to_dict
 
 
-def person(uid="uid-1", email="one@example.com", name="One", picture=None):
-    return AuthUser(uid=uid, email=email, name=name, picture=picture)
+def person(uid="uid-1", email="one@example.com", name="One", picture=None, email_verified=True):
+    return AuthUser(uid=uid, email=email, name=name, picture=picture, email_verified=email_verified)
 
 
 def test_creates_a_profile(SessionLocal, db):
@@ -28,6 +28,20 @@ def test_updates_an_existing_profile(SessionLocal, db, monkeypatch):
     row = db.get(User, "uid-1")
     assert (row.name, row.email) == ("One Renamed", "new@example.com")
     assert db.query(User).count() == 1
+
+
+def test_unverified_emails_are_not_stored(SessionLocal, db):
+    users.record_user(person(email="victim@example.com", email_verified=False))
+    assert db.get(User, "uid-1").email is None
+
+
+def test_unverified_emails_do_not_replace_a_verified_one(SessionLocal, db):
+    users.record_user(person())
+    users._last_recorded.clear()
+    users.record_user(person(name="Changed", email="victim@example.com", email_verified=False))
+    db.expire_all()
+    row = db.get(User, "uid-1")
+    assert (row.name, row.email) == ("Changed", "one@example.com")
 
 
 def test_is_throttled_per_user(SessionLocal, db, monkeypatch):

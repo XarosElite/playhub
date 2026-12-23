@@ -34,7 +34,7 @@ def make_server(db, name="mc1", port=10000, **columns):
 
 class TestSchema:
     def test_tables(self, engine, SessionLocal):
-        assert {"servers", "server_shares", "server_events", "users"} <= set(inspect(engine).get_table_names())
+        assert {"servers", "server_shares", "server_events", "users", "user_identities"} <= set(inspect(engine).get_table_names())
 
     def test_server_columns(self, engine, SessionLocal):
         columns = {c["name"] for c in inspect(engine).get_columns("servers")}
