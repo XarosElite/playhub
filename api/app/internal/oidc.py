@@ -106,6 +106,8 @@ class Provider:
     scopes: str = "openid email profile"
     trust_email: bool = False
     prompt: Optional[str] = None
+    public_url: Optional[str] = None  # where it is offered, if not at PUBLIC_URL
+    allowed_emails: Optional[frozenset[str]] = None  # instead of AUTH_ALLOWED_EMAILS
 
     def __post_init__(self):
         object.__setattr__(self, "_metadata", _Cached(self._discover))

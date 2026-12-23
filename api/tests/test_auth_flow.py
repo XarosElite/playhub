@@ -550,6 +550,74 @@ class TestNext:
         assert sign_in(next=next).headers["location"] == "/"
 
 
+class TestSeveralAddresses:
+    """Google on the internet, Authentik on the LAN."""
+    LAN = "http://playhub.lan.test"
+
+    @pytest.fixture(autouse=True)
+    def two_addresses(self, configure):
+        configure(OIDC_AUTHENTIK_PUBLIC_URL=self.LAN, OIDC_GOOGLE_ALLOWED_EMAILS="Alice@example.com")
+
+    @pytest.fixture
+    def lan(self, app):
+        with TestClient(app, base_url=self.LAN, follow_redirects=False) as client:
+            yield client
+
+    def sign_in_on_lan(self, lan, authentik):
+        start = lan.get("/api/auth/login/authentik")
+        return lan.get("/api/auth/callback/authentik", params=authentik.authorize(start.headers["location"]))
+
+    def test_each_address_offers_its_own_providers(self, browser, lan):
+        def offered(client):
+            return [p["id"] for p in client.get("/api/auth/config").json()["msg"]["providers"]]
+        assert offered(browser) == ["google"]
+        assert offered(lan) == ["authentik"]
+
+    def test_a_provider_only_works_at_its_address(self, browser, lan):
+        for client, provider in ((browser, "authentik"), (lan, "google")):
+            assert client.get(f"/api/auth/login/{provider}").status_code == 404
+            assert client.get(f"/api/auth/callback/{provider}").status_code == 404
+
+    def test_sign_in_at_both(self, browser, lan, sign_in, google, authentik):
+        google.claims.update(email="alice@example.com", email_verified=True)
+        response = sign_in()
+        assert "secure" in cookie_header(response, sessions.SESSION_COOKIE).lower()
+        assert browser.get("/api/auth/me").status_code == 200
+
+        authentik.claims.update(email="bob@example.com", email_verified=False)  # Google's list doesn't apply
+        start = lan.get("/api/auth/login/authentik")
+        redirect = parse_qs(urlsplit(start.headers["location"]).query)["redirect_uri"]
+        assert redirect == [f"{self.LAN}/api/auth/callback/authentik"]
+        response = self.sign_in_on_lan(lan, authentik)
+        assert response.headers["location"] == "/"
+        assert "secure" not in cookie_header(response, sessions.SESSION_COOKIE).lower()
+        assert lan.get("/api/auth/me").status_code == 200
+
+    def test_a_providers_own_allowlist(self, sign_in, google):
+        google.claims.update(email="mallory@example.com", email_verified=True)
+        assert_failed(sign_in(), "not_allowed")
+
+    def test_the_allowlist_is_checked_on_every_request(self, browser, sign_in, google, configure):
+        google.claims.update(email="alice@example.com", email_verified=True)
+        sign_in()
+        configure(OIDC_AUTHENTIK_PUBLIC_URL=self.LAN, OIDC_GOOGLE_ALLOWED_EMAILS="bob@example.com")
+        assert browser.get("/api/auth/me").status_code == 403
+
+    def test_the_addresses_are_foreign_to_each_other(self, browser, lan):
+        for client, own, other in ((browser, PUBLIC_URL, self.LAN), (lan, self.LAN, PUBLIC_URL)):
+            assert client.post("/api/auth/logout", headers={"Origin": own}).status_code == 200
+            assert client.post("/api/auth/logout", headers={"Origin": other}).status_code == 403
+
+    def test_the_general_allowlist_still_covers_the_others(self, lan, authentik, monkeypatch):
+        monkeypatch.setattr(auth, "ALLOWED_EMAILS", {"alice@example.com"})
+        authentik.claims.update(email="bob@example.com", email_verified=True)
+        assert_failed(self.sign_in_on_lan(lan, authentik), "not_allowed")
+
+    def test_mistake_names_the_variable(self):
+        with pytest.raises(auth.AuthConfigError, match="OIDC_AUTHENTIK_PUBLIC_URL must look like"):
+            auth.load_settings({**AUTH_ENV, "OIDC_AUTHENTIK_PUBLIC_URL": "playhub.lan"})
+
+
 class TestSettings:
     def test_defaults(self):
         settings = auth.load_settings({k: v for k, v in AUTH_ENV.items() if k != "OIDC_AUTHENTIK_NAME"})

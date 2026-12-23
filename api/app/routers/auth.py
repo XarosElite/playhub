@@ -33,10 +33,11 @@ def safe_next(path: Optional[str]) -> str:
     return path
 
 
-def get_provider(provider: str, settings: Settings) -> Provider:
-    if provider not in settings.providers:
+def get_provider(provider: str, request: Request, settings: Settings) -> Provider:
+    providers = settings.providers_for(request.headers.get("host"))
+    if provider not in providers:
         raise HTTPException(status_code=404, detail=f"No sign-in provider '{provider}'")
-    return settings.providers[provider]
+    return providers[provider]
 
 
 ProviderParam = Annotated[Provider, Depends(get_provider)]
@@ -46,14 +47,14 @@ def redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
 
 
-def cookie_options(settings: AuthSettings, path: str) -> dict:
-    return {"path": path, "secure": settings.secure_cookies, "httponly": True, "samesite": "lax"}
+def cookie_options(address: str, path: str) -> dict:
+    return {"path": path, "secure": address.startswith("https://"), "httponly": True, "samesite": "lax"}
 
 
 @router.get('/config')
-def get_auth_config():
-    """The providers to show on the sign-in page."""
-    providers = auth.settings.providers.values() if auth.settings else []
+def get_auth_config(request: Request):
+    """The providers to show on the sign-in page, which can differ per address."""
+    providers = auth.settings.providers_for(request.headers.get("host")).values() if auth.settings else []
     return {"msg": {
         "configured": auth.settings is not None,
         "providers": [{"id": p.id, "name": p.name} for p in providers],
@@ -75,7 +76,7 @@ def login(provider: ProviderParam, settings: Settings, next: Optional[str] = Non
         "provider": provider.id, "state": state, "nonce": nonce, "verifier": verifier, "next": safe_next(next),
     }, settings.session_secret, sessions.LOGIN_TTL_SECONDS)
     response.set_cookie(sessions.LOGIN_COOKIE, login_token, max_age=sessions.LOGIN_TTL_SECONDS,
-                        **cookie_options(settings, LOGIN_COOKIE_PATH))
+                        **cookie_options(settings.address_of(provider), LOGIN_COOKIE_PATH))
     return response
 
 
@@ -83,10 +84,12 @@ def login(provider: ProviderParam, settings: Settings, next: Optional[str] = Non
 def callback(request: Request, provider: ProviderParam, settings: Settings,
              code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
     """Where the provider sends the browser back to. Starts the session."""
+    address = settings.address_of(provider)
+
     def finish(url: str) -> RedirectResponse:
         response = redirect(url)
         # Each sign-in attempt gets one callback.
-        response.delete_cookie(sessions.LOGIN_COOKIE, **cookie_options(settings, LOGIN_COOKIE_PATH))
+        response.delete_cookie(sessions.LOGIN_COOKIE, **cookie_options(address, LOGIN_COOKIE_PATH))
         return response
 
     def fail(reason: str, log: str) -> RedirectResponse:
@@ -113,11 +116,11 @@ def callback(request: Request, provider: ProviderParam, settings: Settings,
         return fail("failed", str(e))
 
     # Before anything is stored: people who are kept out don't show up in the user directory.
-    rejection = auth.allowlist_error(identity.email, identity.email_verified)
+    rejection = auth.allowlist_error(provider.id, identity.email, identity.email_verified)
     if rejection:
         if rejection == "email_unverified":
             return fail(rejection, unverified_email_help(provider.id, identity.email))
-        return fail(rejection, f"{identity.email!r} is not in AUTH_ALLOWED_EMAILS")
+        return fail(rejection, f"{identity.email!r} is not on the list of allowed emails")
     try:
         uid = sign_in_user(provider.id, identity)
     except Exception as e:
@@ -125,16 +128,17 @@ def callback(request: Request, provider: ProviderParam, settings: Settings,
 
     response = finish(attempt["next"])
     response.set_cookie(sessions.SESSION_COOKIE, auth.create_session(settings, provider.id, uid, identity),
-                        max_age=settings.session_ttl, **cookie_options(settings, "/"))
+                        max_age=settings.session_ttl, **cookie_options(address, "/"))
     return response
 
 
 @router.post('/logout')
-def logout():
+def logout(request: Request):
     """Ends this browser's session. Works without one, so signing out never fails."""
     response = JSONResponse({"msg": "signed out"})
     if auth.settings:
-        response.delete_cookie(sessions.SESSION_COOKIE, **cookie_options(auth.settings, "/"))
+        address = auth.settings.address_for(request.headers.get("host"))
+        response.delete_cookie(sessions.SESSION_COOKIE, **cookie_options(address, "/"))
     return response
 
 

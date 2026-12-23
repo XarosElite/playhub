@@ -16,6 +16,9 @@ Environment:
         OIDC_<ID>_TRUST_EMAIL    "true" treats all of its emails as verified
         OIDC_<ID>_PROMPT         OIDC "prompt" parameter. Defaults to "select_account"
                                  for "google" (lets people switch accounts), else unset
+        OIDC_<ID>_PUBLIC_URL     Where this provider is offered (default PUBLIC_URL). With
+                                 several addresses, each has its own providers
+        OIDC_<ID>_ALLOWED_EMAILS Replaces AUTH_ALLOWED_EMAILS for this provider
     PUBLIC_URL                Where people open PlayHub, e.g. https://playhub.example.com
     SESSION_SECRET            Signs the cookies; at least 32 characters
     SESSION_TTL_SECONDS       How long a sign-in lasts (default 12 hours)
@@ -66,12 +69,23 @@ class AuthSettings:
     session_secret: str = field(repr=False)
     session_ttl: int = DEFAULT_SESSION_TTL_SECONDS
 
-    @property
-    def secure_cookies(self) -> bool:
-        return self.public_url.startswith("https://")
+    def address_of(self, provider: Provider) -> str:
+        """The origin a provider is offered at."""
+        return provider.public_url or self.public_url
+
+    def address_for(self, host: Optional[str]) -> str:
+        """The origin a request with this Host header was made to. PUBLIC_URL if it isn't one of ours."""
+        for address in map(self.address_of, self.providers.values()):
+            if host and urlsplit(address).netloc == host.lower():
+                return address
+        return self.public_url
+
+    def providers_for(self, host: Optional[str]) -> dict[str, Provider]:
+        address = self.address_for(host)
+        return {i: p for i, p in self.providers.items() if self.address_of(p) == address}
 
 
-def parse_origin(url: str) -> str:
+def parse_origin(url: str, variable: str = "PUBLIC_URL") -> str:
     """Normalises a URL the way browsers write the Origin header."""
     try:
         parts = urlsplit(url)
@@ -80,10 +94,14 @@ def parse_origin(url: str) -> str:
         parts = None
     if (parts is None or parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
             or parts.path not in ("", "/") or parts.query or parts.fragment):
-        raise AuthConfigError(f"PUBLIC_URL must look like https://playhub.example.com, without a path (got '{url}')")
+        raise AuthConfigError(f"{variable} must look like https://playhub.example.com, without a path (got '{url}')")
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     default_port = 443 if parts.scheme == "https" else 80
     return f"{parts.scheme}://{host}" + (f":{port}" if port not in (None, default_port) else "")
+
+
+def parse_emails(emails: str) -> frozenset[str]:
+    return frozenset(normalize_email(email.strip()) for email in emails.split(",") if email.strip())
 
 
 def _load_provider(provider_id: str, env: Mapping[str, str]) -> Provider:
@@ -117,6 +135,8 @@ def _load_provider(provider_id: str, env: Mapping[str, str]) -> Provider:
         trust_email=trust_email in ("true", "1", "yes"),
         # Not every provider supports select_account, so only Google gets it by default.
         prompt=get("PROMPT", "select_account" if provider_id == "google" else "") or None,
+        public_url=parse_origin(get("PUBLIC_URL"), f"{prefix}PUBLIC_URL") if get("PUBLIC_URL") else None,
+        allowed_emails=parse_emails(get("ALLOWED_EMAILS")) or None,
     )
 
 
@@ -147,11 +167,7 @@ def _load_or_none(env: Mapping[str, str]) -> tuple[Optional[AuthSettings], Optio
 
 # None when sign-in isn't (correctly) configured: the API runs, but every authenticated request gets a 503.
 settings, _settings_error = _load_or_none(os.environ)
-ALLOWED_EMAILS = {
-    normalize_email(email.strip())
-    for email in os.environ.get("AUTH_ALLOWED_EMAILS", "").split(",")
-    if email.strip()
-}
+ALLOWED_EMAILS = parse_emails(os.environ.get("AUTH_ALLOWED_EMAILS", ""))
 
 
 def log_auth_config():
@@ -162,15 +178,15 @@ def log_auth_config():
             logging.info(
                 f"Sign-in with {provider.name} ({provider.issuer}); its redirect URI is {redirect_uri(settings, provider)}"
             )
-    if not ALLOWED_EMAILS:
-        logging.warning(
-            "AUTH_ALLOWED_EMAILS is not set – anyone with an account at a sign-in provider "
-            "can sign in and create servers on this host."
-        )
+            if not allowed_emails(provider.id):
+                logging.warning(
+                    f"AUTH_ALLOWED_EMAILS is not set, nor OIDC_{provider.id.upper()}_ALLOWED_EMAILS – anyone "
+                    f"with an account at {provider.name} can sign in and create servers on this host."
+                )
 
 
 def redirect_uri(config: AuthSettings, provider: Provider) -> str:
-    return f"{config.public_url}/api/auth/callback/{provider.id}"
+    return f"{config.address_of(provider)}/api/auth/callback/{provider.id}"
 
 
 # ---------------------------------------------------------------------------
@@ -200,11 +216,18 @@ def require_settings() -> AuthSettings:
     return settings
 
 
-def allowlist_error(email: Optional[str], email_verified: bool) -> Optional[str]:
-    """Why AUTH_ALLOWED_EMAILS keeps someone out ("not_allowed" or "email_unverified"), or None."""
-    if not ALLOWED_EMAILS:
+def allowed_emails(provider_id: str) -> frozenset[str]:
+    """Who may sign in with a provider. Empty: everyone."""
+    provider = settings.providers.get(provider_id) if settings else None
+    return (provider and provider.allowed_emails) or ALLOWED_EMAILS
+
+
+def allowlist_error(provider_id: str, email: Optional[str], email_verified: bool) -> Optional[str]:
+    """Why the provider's allowlist keeps someone out ("not_allowed" or "email_unverified"), or None."""
+    allowed = allowed_emails(provider_id)
+    if not allowed:
         return None
-    if email and normalize_email(email) not in ALLOWED_EMAILS:
+    if email and normalize_email(email) not in allowed:
         return "not_allowed"
     return None if email and email_verified else "email_unverified"
 
@@ -238,7 +261,7 @@ def verify_session(token: Optional[str]) -> AuthUser:
     if claims is None or claims.get("idp") not in settings.providers:
         raise AuthError(status.HTTP_401_UNAUTHORIZED, "Invalid or expired session")
     # Checked every time, not just at sign-in, so removing someone takes effect on restart.
-    if allowlist_error(claims["email"], claims["email_verified"]):
+    if allowlist_error(claims["idp"], claims["email"], claims["email_verified"]):
         raise AuthError(status.HTTP_403_FORBIDDEN, "This account is not allowed to access PlayHub")
     return AuthUser(
         uid=claims["sub"],
@@ -298,9 +321,12 @@ class OriginCheckMiddleware:
         )
         # Without settings nobody can be signed in, so there's nothing to protect.
         if checked and settings is not None:
-            origins = Headers(scope=scope).getlist("origin")
-            if any(origin != settings.public_url for origin in origins):
-                logging.warning(f"Rejected a request to {scope['path']!r} from {origins} (PUBLIC_URL is {settings.public_url})")
+            headers = Headers(scope=scope)
+            origins = headers.getlist("origin")
+            # Our own other addresses are other sites too.
+            address = settings.address_for(headers.get("host"))
+            if any(origin != address for origin in origins):
+                logging.warning(f"Rejected a request to {scope['path']!r} from {origins} (the address is {address})")
                 if scope["type"] == "websocket":
                     await receive()  # websocket.connect
                     await send({"type": "websocket.close", "code": 1008, "reason": ""})  # sent as HTTP 403
