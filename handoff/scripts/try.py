@@ -24,9 +24,16 @@ def change(f):
         fcntl.flock(h,fcntl.LOCK_EX); h.seek(0); d=json.loads(h.read() or "{}")
         d={k:x for k,x in d.items() if os.path.exists(f"/proc/{k}")}
         r=f(d); h.seek(0); h.truncate(); h.write(json.dumps(d)); return r
-me=str(os.getpid())
+me=str(os.getpid()); born=time.time(); need=min(need,6.0); Q=R+"/waiting"; os.makedirs(Q,exist_ok=True); open(f"{Q}/{me}","w").close()
+def first_waiter():
+    times=[time.time()]
+    for x in os.listdir(Q):
+        if os.path.exists(f"/proc/{x}"): times.append(os.path.getmtime(f"{Q}/{x}")+1)
+        else: os.path.exists(f"{Q}/{x}") and os.remove(f"{Q}/{x}")
+    return min(times)
 def claim(d):
     if any(x["game"]==game for x in d.values()): return "busy"
+    if time.time()-first_waiter()>900 and first_waiter()<born: return None  # let a big game that waited long go first
     if sum(x["gb"] for x in d.values())+need>BUDGET or available()<need+SPARE: return None
     if len(d)>=3 or (len(d)>=2 and disk_busy()): return None  # the disk is slow; two may always run
     if any(time.time()-x.get("at",0)<60 for x in d.values()): return None  # one at a time, so the last one's use shows
@@ -34,7 +41,8 @@ def claim(d):
 t=time.time(); told=False
 while not isinstance(r:=change(claim),tuple):
     if not told: print("waiting for RAM or for another run of this game...",flush=True); told=True
-    if time.time()-t>5400: sys.exit("gave up waiting for RAM")
+    if time.time()-t>86400: sys.exit("gave up waiting for RAM")
     time.sleep(5)
+os.remove(f"{Q}/{me}")
 try: sys.exit(run(["--port",str(21000+20*r[1]),*args]))
 finally: change(lambda d:d.pop(me,None))

@@ -61,7 +61,7 @@ def wait_until_ready(container, game, spec, args) -> bool:
             print(log[seen:], end="", flush=True)
             seen = len(log)
         missing = wanted - listening(container)
-        answer = status(game, spec, args.host)
+        answer = "status not checked" if args.no_status else status(game, spec, args.host)
         if not missing and not isinstance(answer, Exception) and (not args.ready or re.search(args.ready, log)):
             print(f"\n--- READY after {time.monotonic() - started:.0f}s. Listens on {sorted(wanted)}. Status: {answer}")
             return True
@@ -82,6 +82,8 @@ def main():
                         help="don't check these ports: the game only opens them when a player joins")
     parser.add_argument("--unchecked", action="append", default=[], metavar="PORT",
                         help="don't check this one of `ports`: the game reserves it without using it")
+    parser.add_argument("--no-status", action="store_true",
+                        help="don't wait for an answer to the status query: it's expected to be silent with these settings")
     parser.add_argument("--exec", action="append", default=[], help="command to run in it once ready, e.g. to show its config")
     parser.add_argument("--restart", action="store_true", help="also check that it comes back after stopping it")
     parser.add_argument("--follow", action="store_true", help="print the whole log")

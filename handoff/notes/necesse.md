@@ -26,5 +26,8 @@ Nothing before the test queue.
 The seed prompts can only be proven by the test queue, since the game must not be started here.
 
 ## Update: READY TO TEST
-Yaml (31 settings) and test plan written. Dry run OK. `setup` tested in the image with a stand-in for java that asks the same questions (twice, awkward values, emptied again, failing creation). Files and arguments read back correctly by the game's own parser classes. The real game was never started. Docker volume removed; `scratchpad/necwork/` (decompiled code) can be deleted.
+Yaml (29 settings) and test plan written. Dry run OK. `setup` tested in the image with a stand-in for java that asks the same questions (twice, awkward values, emptied again, failing creation). Files and arguments read back correctly by the game's own parser classes. The real game was never started. Docker volume removed; `scratchpad/necwork/` (decompiled code) can be deleted.
 Left: the test queue, above all run 2 (seed and no elder's house through the console questions, log line "PlayHub: creating the world").
+
+## Final report
+READY TO TEST. UDP 14159 (GAME_PORT), 29 settings, about 1.4 GB download. Open: the real game was never started; the seed / no elder's house path depends on the wording of the game's console questions; the owner is matched by character name, which others could copy.

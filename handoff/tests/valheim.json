@@ -42,6 +42,7 @@
    "tail -n 40 /valheim/BepInEx/LogOutput.log"
   ],
   [
+   "--no-status",
    "--timeout",
    "600",
    "--follow"

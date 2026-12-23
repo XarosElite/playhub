@@ -10,8 +10,7 @@ port_env: PORT
 ports:
   - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
 data_path: /home/steam/server-files
-status_query: a2s
-status_port: query
+status_query: none
 env:
   PUID: "1000"
   PGID: "1000"

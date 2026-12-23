@@ -22,3 +22,6 @@ Dry run; `setup` in the image: first start, repeated, awkward values, damaged JS
 - Docker stops after 30 s, the image waits up to 75 s for the save.
 - Kubernetes: uid 1000 must be able to write the volume (no fsGroup in shared code).
 - Scratch files (exe, sources, setup test) are in scratchpad/bw, about 200 MB, and can go.
+
+## Final report
+READY TO TEST. 33 settings, UDP ports 7777, 27015, 27265 (public port = container port), about 4.6 GB for image and game. Dry run repeated after the pause: fine. No containers or processes left. The image (2.8 GB) is kept.
