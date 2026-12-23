@@ -14,12 +14,19 @@ import uuid
 import docker
 import pytest
 
-from tasks import dockerjobs as jobs
+from tasks import gamejobs as jobs
+from tasks.docker_backend import DockerBackend, volume_name
 
 pytestmark = pytest.mark.skipif(os.environ.get("RUN_DOCKER_TESTS") != "1", reason="set RUN_DOCKER_TESTS=1 to run")
 
 IMAGE = os.environ.get("DOCKER_TEST_IMAGE", "redis:7")
 PORT_KEY = "6379/tcp"
+SID = 1  # the only row in each test's database
+
+
+def spec(env=None, port=None, image=IMAGE):
+    return {"game_type": "redis", "image": image, "env": env or {}, "port": port, "internal_port": 6379,
+            "protocol": "tcp", "data_path": "/data", "resources": {}}
 
 
 @pytest.fixture(scope="module")
@@ -40,13 +47,13 @@ def real_docker():
 @pytest.fixture
 def name(real_docker, monkeypatch, add_server):
     server = f"playhub-itest-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setattr(jobs, "client", real_docker)
-    add_server(server, state="starting")
+    monkeypatch.setattr(jobs, "_backend", DockerBackend(real_docker))
+    assert add_server(server, state="starting") == SID
     yield server
     for container in real_docker.containers.list(all=True, filters={"name": server}):
         container.remove(force=True, v=True)
     try:
-        real_docker.volumes.get(jobs.volume_name(server)).remove(force=True)
+        real_docker.volumes.get(volume_name(server)).remove(force=True)
     except docker.errors.NotFound:
         pass
 
@@ -86,33 +93,33 @@ def free_port(real_docker):
 
 def test_full_lifecycle_keeps_the_world(real_docker, name, server_row):
     data_path = "/data"
-    jobs.create_server(name, {"PLAYHUB": "1"}, {PORT_KEY: None}, IMAGE, data_path)
+    jobs.create_server(SID, name, spec({"PLAYHUB": "1"}))
     container = real_docker.containers.get(name)
     assert container.status in ("running", "created")
     container.reload()
     assert container.status == "running"
     assert server_row(name)["state"] == "running"
     assert server_row(name)["container_id"] == container.id
-    assert any(m.get("Name") == jobs.volume_name(name) and m["Destination"] == data_path
+    assert any(m.get("Name") == volume_name(name) and m["Destination"] == data_path
                for m in container.attrs["Mounts"])
     assert "PLAYHUB=1" in container.attrs["Config"]["Env"]
     write_marker(container)
 
-    jobs.stop_server(name)
+    jobs.stop_server(SID, name)
     container.reload()
     assert container.status == "exited"
     assert server_row(name)["state"] == "exited"
 
-    jobs.start_server(name)
+    jobs.start_server(SID, name)
     container.reload()
     assert container.status == "running"
     assert read_marker(container) == "world-save-1"
 
-    jobs.restart_server(name)
+    jobs.restart_server(SID, name)
     container.reload()
     assert container.status == "running"
 
-    jobs.recreate_server(name, {"PLAYHUB": "2"}, {PORT_KEY: None}, IMAGE, data_path)
+    jobs.recreate_server(SID, name, spec({"PLAYHUB": "2"}))
     new = real_docker.containers.get(name)
     assert new.id != container.id
     assert "PLAYHUB=2" in new.attrs["Config"]["Env"]
@@ -120,15 +127,15 @@ def test_full_lifecycle_keeps_the_world(real_docker, name, server_row):
     assert server_row(name)["container_id"] == new.id
     assert real_docker.containers.list(all=True, filters={"name": f"{name}-replaced"}) == []
 
-    jobs.delete_server(name)
+    jobs.delete_server(SID, name)
     with pytest.raises(docker.errors.NotFound):
         real_docker.containers.get(name)
     with pytest.raises(docker.errors.NotFound):
-        real_docker.volumes.get(jobs.volume_name(name))
+        real_docker.volumes.get(volume_name(name))
 
 
 def test_publishes_the_requested_host_port(real_docker, name, free_port):
-    jobs.create_server(name, {}, {PORT_KEY: free_port}, IMAGE, "/data")
+    jobs.create_server(SID, name, spec(port=free_port))
     container = real_docker.containers.get(name)
     assert container.attrs["HostConfig"]["PortBindings"][PORT_KEY][0]["HostPort"] == free_port
 
@@ -136,12 +143,12 @@ def test_publishes_the_requested_host_port(real_docker, name, free_port):
 def test_legacy_container_keeps_its_anonymous_volume(real_docker, name, server_row):
     """A server created before named volumes (the image's anonymous /data volume)."""
     legacy = real_docker.containers.run(IMAGE, name=name, detach=True)
-    jobs.update_server_db(name, container_id=legacy.id, state="updating")
+    jobs.update_server_db(SID, container_id=legacy.id, state="updating")
     write_marker(legacy, "legacy-world")
     anonymous = [m["Name"] for m in legacy.attrs["Mounts"]]
-    assert anonymous and jobs.volume_name(name) not in anonymous
+    assert anonymous and volume_name(name) not in anonymous
 
-    jobs.recreate_server(name, {"PLAYHUB": "2"}, {PORT_KEY: None}, IMAGE, "/data")
+    jobs.recreate_server(SID, name, spec({"PLAYHUB": "2"}))
     new = real_docker.containers.get(name)
     assert read_marker(new) == "legacy-world"
     try:
@@ -152,12 +159,12 @@ def test_legacy_container_keeps_its_anonymous_volume(real_docker, name, server_r
 
 
 def test_failed_recreate_puts_the_old_server_back(real_docker, name, server_row, busy_port):
-    jobs.create_server(name, {"PLAYHUB": "1"}, {PORT_KEY: None}, IMAGE, "/data")
+    jobs.create_server(SID, name, spec({"PLAYHUB": "1"}))
     old = real_docker.containers.get(name)
     write_marker(old)
 
     with pytest.raises(docker.errors.APIError):
-        jobs.recreate_server(name, {"PLAYHUB": "2"}, {PORT_KEY: busy_port}, IMAGE, "/data")
+        jobs.recreate_server(SID, name, spec({"PLAYHUB": "2"}, port=busy_port))
 
     restored = real_docker.containers.get(name)
     assert restored.id == old.id
@@ -172,7 +179,7 @@ def test_failed_recreate_puts_the_old_server_back(real_docker, name, server_row,
 
 def test_failed_create_marks_the_server_failed(real_docker, name, server_row, busy_port):
     with pytest.raises(docker.errors.APIError):
-        jobs.create_server(name, {}, {PORT_KEY: busy_port}, IMAGE, "/data")
+        jobs.create_server(SID, name, spec(port=busy_port))
     row = server_row(name)
     assert row["state"] == "failed"
     assert row["status_message"].startswith("Failed to create:")
@@ -180,13 +187,13 @@ def test_failed_create_marks_the_server_failed(real_docker, name, server_row, bu
 
 def test_create_after_a_failed_create(real_docker, name, server_row, busy_port):
     with pytest.raises(docker.errors.APIError):
-        jobs.create_server(name, {}, {PORT_KEY: busy_port}, IMAGE, "/data")
-    jobs.create_server(name, {}, {PORT_KEY: None}, IMAGE, "/data")
+        jobs.create_server(SID, name, spec(port=busy_port))
+    jobs.create_server(SID, name, spec())
     assert real_docker.containers.get(name).status in ("running", "created")
     assert server_row(name)["state"] == "running"
 
 
 def test_missing_image(real_docker, name, server_row):
     with pytest.raises(docker.errors.APIError):
-        jobs.create_server(name, {}, {PORT_KEY: None}, "playhub-itest/does-not-exist:never", "/data")
+        jobs.create_server(SID, name, spec(image="playhub-itest/does-not-exist:never"))
     assert server_row(name)["state"] == "failed"

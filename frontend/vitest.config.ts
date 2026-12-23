@@ -11,6 +11,7 @@ export default mergeConfig(viteConfig, defineConfig({
     unstubGlobals: true,
     // Mantine + jsdom is slow to start; keep timeouts generous for CI machines.
     testTimeout: 15000,
+    hookTimeout: 30000,
     css: { modules: { classNameStrategy: 'non-scoped' } },
     coverage: {
       provider: 'v8',

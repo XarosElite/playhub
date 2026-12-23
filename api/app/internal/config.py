@@ -25,6 +25,9 @@ Game keys besides fields:
                    Mounted from a named volume so it survives recreating the
                    container (e.g. when settings change).
     status_query   How to read live status such as player counts: minecraft | none
+    resources      What the game needs on Kubernetes, overriding the KUBE_CPU_* and
+                   KUBE_MEMORY_* defaults: cpu_request, cpu_limit, memory_request
+                   and memory_limit as Kubernetes quantities (e.g. 500m, 2Gi).
 
 A game's ``common_fields`` is a list whose entries are either the name of a
 top-level common field, or a mapping ``{field: NAME, ...overrides}`` where the
@@ -32,6 +35,8 @@ overrides (e.g. ``env``, ``default``, ``max``) are merged over the shared
 definition for that game only.
 """
 import math
+import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +49,7 @@ PROTOCOLS = {"tcp", "udp"}
 STATUS_QUERIES = {"minecraft", "none"}
 FIELD_KEYS = {"type", "default", "enum", "min", "max", "label", "description",
               "placeholder", "required", "env"}
+RESOURCE_KEYS = {"cpu_request", "cpu_limit", "memory_request", "memory_limit"}
 # Keys that are only meaningful to the backend and are not sent to clients.
 PRIVATE_FIELD_KEYS = {"env"}
 
@@ -126,6 +132,51 @@ def _to_env_string(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         return f"{value:.1f}"
     return str(value)
+
+
+# ---------------------------------------------------------------------------
+# Resources
+# ---------------------------------------------------------------------------
+_QUANTITY_FORMAT = re.compile(r"([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(n|u|m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei|)")
+_QUANTITY_UNITS = {
+    "": Decimal(1), "n": Decimal("1e-9"), "u": Decimal("1e-6"), "m": Decimal("1e-3"),
+    **{unit: Decimal(1000) ** power for power, unit in enumerate("kMGTPE", 1)},
+    **{f"{unit}i": Decimal(1024) ** power for power, unit in enumerate("KMGTPE", 1)},
+}
+
+
+def parse_quantity(value: Any) -> Decimal:
+    """The number a Kubernetes quantity such as "500m" or "2Gi" stands for (cores or bytes)."""
+    match = _QUANTITY_FORMAT.fullmatch(str(value))
+    if match is None:
+        raise ValueError(f"'{value}' is not a valid quantity")
+    return Decimal(match[1]) * _QUANTITY_UNITS[match[2]]
+
+
+def _resolve_resources(raw: Any, where: str) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise GameConfigError(f"{where}: 'resources' must be a mapping")
+    unknown = set(raw) - RESOURCE_KEYS
+    if unknown:
+        raise GameConfigError(f"{where}: 'resources' has unknown keys {sorted(unknown, key=str)}")
+
+    amounts = {}
+    for key, value in raw.items():
+        try:
+            amounts[key] = parse_quantity(value)
+        except ValueError as e:
+            raise GameConfigError(f"{where}: resources '{key}': {e}") from None
+        # A bare "2" or "512m" for memory is a forgotten or mistaken unit, not 2 bytes.
+        smallest = 2**20 if key.startswith("memory") else Decimal("0.001")
+        if amounts[key] < smallest:
+            raise GameConfigError(f"{where}: resources '{key}': '{value}' is too small")
+    for kind in ("cpu", "memory"):
+        request, limit = amounts.get(f"{kind}_request"), amounts.get(f"{kind}_limit")
+        if request is not None and limit is not None and request > limit:
+            raise GameConfigError(f"{where}: resources '{kind}_request' is more than '{kind}_limit'")
+    return {key: str(value) for key, value in raw.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -228,13 +279,9 @@ def _resolve_game(game_type: str, raw: Any, common_defs: dict[str, Any]) -> dict
         "status_query": status_query,
         "common_fields": common_fields,
         "fields": fields,
+        "resources": _resolve_resources(raw.get("resources"), where),
         "docker_override": raw.get("docker_override") or {},
     }
-
-
-def container_port_key(game: dict) -> str:
-    """Docker port mapping key for the game's port, e.g. '25565/tcp'."""
-    return f"{game['internal_port']}/{game['protocol']}"
 
 
 def load_games(path: Path = GAMES_YAML_PATH) -> dict[str, dict]:

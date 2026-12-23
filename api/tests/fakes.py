@@ -10,11 +10,12 @@ import docker
 # RQ
 # ---------------------------------------------------------------------------
 class FakeJob:
-    def __init__(self, job_id, func, args, meta):
+    def __init__(self, job_id, func, args, meta, job_timeout=None):
         self.id = job_id
         self.func = func
         self.args = args
         self.meta = meta
+        self.job_timeout = job_timeout
         self.status = "queued"
 
     def get_status(self):
@@ -28,8 +29,8 @@ class FakeQueue:
         self.jobs: dict[str, FakeJob] = {}
         self._ids = itertools.count(1)
 
-    def enqueue(self, func, *args, meta=None):
-        job = FakeJob(f"job-{next(self._ids)}", func, args, meta or {})
+    def enqueue(self, func, *args, meta=None, job_timeout=None):
+        job = FakeJob(f"job-{next(self._ids)}", func, args, meta or {}, job_timeout)
         self.jobs[job.id] = job
         return job
 

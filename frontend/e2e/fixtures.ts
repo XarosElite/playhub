@@ -2,7 +2,7 @@ import { test as base, expect, Page } from '@playwright/test';
 
 import { FakePlayhub, FakeServer } from './fakeBackend';
 
-export const SIGNED_IN = { uid: 'uid-me', email: 'jacob@example.com', displayName: 'Jacob Poling', photoURL: null };
+const BASE_URL = 'http://127.0.0.1:4300';  // as in playwright.config.ts
 
 type Fixtures = {
   backend: FakePlayhub;
@@ -29,8 +29,8 @@ export const test = base.extend<Fixtures>({
     await backend.install(page);
     await use(page);
   },
-  signedInPage: async ({ page }, use) => {
-    await startSignedIn(page);
+  signedInPage: async ({ page, backend }, use) => {
+    await startSignedIn(page, backend);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Servers' })).toBeVisible();
     await use(page);
@@ -39,17 +39,8 @@ export const test = base.extend<Fixtures>({
 
 export { expect };
 
-/**
- * Starts the tab with a signed-in session. Init scripts run on every
- * navigation, so the session is only seeded once per tab (signing out sticks).
- */
-export async function startSignedIn(page: Page) {
-  await page.addInitScript(user => {
-    if (sessionStorage.getItem('playhub-e2e-seeded')) return;
-    sessionStorage.setItem('playhub-e2e-seeded', '1');
-    localStorage.setItem('playhub-e2e-user', JSON.stringify(user));
-  }, SIGNED_IN);
-}
+/** Starts with a signed-in session, as after an earlier visit. */
+export const startSignedIn = (page: Page, backend: FakePlayhub) => backend.signIn(page.context(), BASE_URL);
 
 /** The row for a server in the dashboard table. */
 export const row = (page: Page, name: string) => page.locator('tr[data-row-id]').filter({ has: page.getByText(name, { exact: true }) });

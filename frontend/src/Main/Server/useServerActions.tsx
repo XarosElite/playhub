@@ -29,10 +29,10 @@ export const isBusy = (server: TopLevelServerType) => TRANSITIONAL_STATES.has(se
 export function useServerActions() {
     const serverStore = useContext(ServerStoreContext);
 
-    const run = (server: TopLevelServerType, action: ServerActionType, quiet = false): Promise<boolean> =>
+    const run = (server: TopLevelServerType, action: ServerActionType): Promise<boolean> =>
         serverStore.runAction(server, action)
             .then(success => {
-                if (!success && !quiet) {
+                if (!success) {
                     notifications.show({
                         title: server.Name,
                         message: `Couldn't ${ACTION_LABEL[action]} the server. Hover its status for details.`,
@@ -42,13 +42,11 @@ export function useServerActions() {
                 return success;
             })
             .catch(error => {
-                if (!quiet) {
-                    notifications.show({
-                        title: server.Name,
-                        message: errorDetail(error) ?? `Couldn't ${ACTION_LABEL[action]} the server.`,
-                        color: 'red',
-                    });
-                }
+                notifications.show({
+                    title: server.Name,
+                    message: errorDetail(error) ?? `Couldn't ${ACTION_LABEL[action]} the server.`,
+                    color: 'red',
+                });
                 return false;
             });
 
@@ -57,14 +55,21 @@ export function useServerActions() {
     const restart = (server: TopLevelServerType) => run(server, ServerActionType.RESTART);
     const toggle = (server: TopLevelServerType) => (isRunning(server) ? stop(server) : start(server));
 
-    const deleteNow = (server: TopLevelServerType) =>
+    /** Resolves true if the server was deleted. */
+    const deleteNow = (server: TopLevelServerType): Promise<boolean> =>
         serverStore.deleteServer(server)
-            .then(() => notifications.show({ title: server.Name, message: 'Server deleted.', color: 'green' }))
-            .catch(error => notifications.show({
-                title: server.Name,
-                message: errorDetail(error) ?? 'Unable to delete the server.',
-                color: 'red',
-            }));
+            .then(() => {
+                notifications.show({ title: server.Name, message: 'Server deleted.', color: 'green' });
+                return true;
+            })
+            .catch(error => {
+                notifications.show({
+                    title: server.Name,
+                    message: errorDetail(error) ?? 'Unable to delete the server.',
+                    color: 'red',
+                });
+                return false;
+            });
 
     const confirmDelete = (server: TopLevelServerType, onDeleted?: () => void) => modals.openConfirmModal({
         title: `Delete ${server.Name}?`,
@@ -77,7 +82,7 @@ export function useServerActions() {
                 There is no going back.
             </Text>
         ),
-        onConfirm: () => deleteNow(server).then(() => onDeleted?.()),
+        onConfirm: () => deleteNow(server).then(deleted => { if (deleted) onDeleted?.(); }),
     });
 
     const openShare = (server: TopLevelServerType) => {
@@ -104,12 +109,18 @@ export function useServerActions() {
             return;
         }
         const type = { start: ServerActionType.START, stop: ServerActionType.STOP, restart: ServerActionType.RESTART }[action];
-        const results = await Promise.all(applicable.map(s => run(s, type, true)));
+        // Reasons the API gave for refusing, e.g. that no game runtime is configured.
+        const reasons = new Set<string>();
+        const results = await Promise.all(applicable.map(s => serverStore.runAction(s, type).catch(error => {
+            const detail = errorDetail(error);
+            if (detail) reasons.add(detail);
+            return false;
+        })));
         const failed = results.filter(ok => !ok).length;
         notifications.show({
             title: 'Bulk action',
             message: failed
-                ? `${applicable.length - failed} of ${applicable.length} servers ${action === 'stop' ? 'stopped' : action + 'ed'}; ${failed} failed.`
+                ? `${applicable.length - failed} of ${applicable.length} servers ${action === 'stop' ? 'stopped' : action + 'ed'}; ${failed} failed.${reasons.size ? ` ${[...reasons].join(' ')}` : ''}`
                 : `${applicable.length} server${applicable.length === 1 ? '' : 's'} ${action === 'stop' ? 'stopped' : action + 'ed'}.`,
             color: failed ? 'yellow' : 'green',
         });

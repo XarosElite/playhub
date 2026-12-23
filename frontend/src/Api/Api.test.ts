@@ -1,18 +1,12 @@
 /**
- * The REST client: URLs, payloads, the auth header, error handling and job polling.
+ * The REST client: URLs, payloads, session errors, error handling and job polling.
  * Requests are answered by a fake axios adapter, so the real interceptors run.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 
-const firebase = vi.hoisted(() => ({
-  auth: { currentUser: { uid: 'uid-me' } as unknown, signOut: vi.fn() },
-  getIdToken: vi.fn<() => Promise<string | null>>(),
-}));
-vi.mock('../Auth/firebase', () => ({ auth: firebase.auth, getIdToken: firebase.getIdToken, isFirebaseConfigured: true }));
-
-const notifications = vi.hoisted(() => ({ show: vi.fn() }));
-vi.mock('@mantine/notifications', () => ({ notifications }));
+const session = vi.hoisted(() => ({ reportSessionExpired: vi.fn(), reportForbidden: vi.fn() }));
+vi.mock('../Auth/session', () => session);
 
 import api from './Config/AxiosConfig';
 import { GameServerApi, ServerActionType } from './GameServer';
@@ -44,8 +38,6 @@ beforeEach(() => {
   requests = [];
   replies = [];
   api.defaults.adapter = adapter;
-  firebase.getIdToken.mockResolvedValue('id-token-123');
-  firebase.auth.currentUser = { uid: 'uid-me' };
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -57,54 +49,41 @@ afterEach(() => {
 const last = () => requests[requests.length - 1];
 const body = (config: InternalAxiosRequestConfig) => (typeof config.data === 'string' ? JSON.parse(config.data) : config.data);
 
-describe('auth header', () => {
-  it('sends the Firebase ID token as a bearer token', async () => {
-    await api.get('/servers/');
-    expect(last().headers.Authorization).toBe('Bearer id-token-123');
-    expect(last().baseURL).toBe('/api');
-  });
-
-  it('sends no header when signed out', async () => {
-    firebase.getIdToken.mockResolvedValue(null);
-    await api.get('/servers/');
-    expect(last().headers.Authorization).toBeUndefined();
-  });
-});
-
 describe('error handling', () => {
-  it('signs out on 401', async () => {
-    replies.push({ status: 401, data: { detail: 'Invalid or expired session' } });
+  it('sends no tokens: the browser attaches the session cookie', async () => {
+    await api.get('/servers/');
+    expect(last().baseURL).toBe('/api');
+    expect(last().headers.Authorization).toBeUndefined();
+    expect(session.reportSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it('401 ends the session', async () => {
+    replies.push({ status: 401, data: { detail: 'Not signed in' } });
     await expect(api.get('/servers/')).rejects.toThrow();
-    expect(firebase.auth.signOut).toHaveBeenCalled();
-    expect(notifications.show).not.toHaveBeenCalled();
+    expect(session.reportSessionExpired).toHaveBeenCalledOnce();
+    expect(session.reportForbidden).not.toHaveBeenCalled();
   });
 
-  it('signs out on 403 and explains why', async () => {
-    replies.push({ status: 403, data: { detail: 'This account is not allowed to access PlayHub' } });
-    await expect(api.get('/servers/')).rejects.toThrow();
-    expect(firebase.auth.signOut).toHaveBeenCalled();
-    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'auth-forbidden', title: 'Access denied', message: 'This account is not allowed to access PlayHub', color: 'red',
-    }));
+  it('403 has the account checked, and is passed on for the caller to explain', async () => {
+    replies.push({ status: 403, data: { detail: "Only the server's owner can delete it" } });
+    await expect(api.delete('/servers/mc1')).rejects.toMatchObject({ response: { status: 403 } });
+    expect(session.reportForbidden).toHaveBeenCalledOnce();
+    expect(session.reportSessionExpired).not.toHaveBeenCalled();
   });
 
-  it('403 without a detail gets a generic message', async () => {
-    replies.push({ status: 403, data: {} });
-    await expect(api.get('/servers/')).rejects.toThrow();
-    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: 'This account is not allowed to access PlayHub.' }));
+  it.each([401, 403, 503])('%i from the auth endpoints is left to the caller, so checks never loop', async status => {
+    replies.push({ status }, { status }, { status });
+    await expect(AuthApi.getMe()).rejects.toMatchObject({ response: { status } });
+    await expect(AuthApi.getConfig()).rejects.toMatchObject({ response: { status } });
+    await expect(AuthApi.logout()).rejects.toMatchObject({ response: { status } });
+    expect(session.reportSessionExpired).not.toHaveBeenCalled();
+    expect(session.reportForbidden).not.toHaveBeenCalled();
   });
 
-  it('the login page reports /auth/me 403s itself', async () => {
-    replies.push({ status: 403, data: { detail: 'nope' } });
-    await expect(AuthApi.getMe()).rejects.toThrow();
-    expect(notifications.show).not.toHaveBeenCalled();
-    expect(firebase.auth.signOut).toHaveBeenCalled();
-  });
-
-  it('other errors are passed through without signing out', async () => {
+  it('other errors are passed through without touching the session', async () => {
     replies.push({ status: 409, data: { detail: 'mc1 is busy' } });
     await expect(api.post('/servers/mc1', {})).rejects.toMatchObject({ response: { status: 409 } });
-    expect(firebase.auth.signOut).not.toHaveBeenCalled();
+    expect(session.reportSessionExpired).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalled();
   });
 });
@@ -225,6 +204,21 @@ describe('other APIs', () => {
     replies.push({ data: { msg: { uid: 'uid-me' } } });
     expect(await AuthApi.getMe()).toEqual({ uid: 'uid-me' });
     expect(last().url).toBe('/auth/me');
+  });
+
+  it('AuthApi.getConfig and logout', async () => {
+    const config = { configured: true, providers: [{ id: 'google', name: 'Google' }] };
+    replies.push({ data: { msg: config } }, { data: { msg: 'signed out' } });
+    expect(await AuthApi.getConfig()).toEqual(config);
+    expect(last().url).toBe('/auth/config');
+    await AuthApi.logout();
+    expect([last().method, last().url]).toEqual(['post', '/auth/logout']);
+  });
+
+  it('a web page in place of the API is an error, not a signed-in user', async () => {
+    replies.push({ data: '<!doctype html>' }, { data: '<!doctype html>' });
+    await expect(AuthApi.getMe()).rejects.toThrow('Unexpected response');
+    await expect(AuthApi.getConfig()).rejects.toThrow('Unexpected response');
   });
 
   it('SystemApi', async () => {

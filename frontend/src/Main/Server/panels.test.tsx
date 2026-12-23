@@ -109,6 +109,18 @@ describe('SettingsPanel', () => {
     expect(screen.getByText('Invalid server settings')).toBeInTheDocument();
   });
 
+  it('says why settings were refused', async () => {
+    const user = userEvent.setup();
+    const detail = 'No game runtime is configured (set GAME_RUNTIME)';
+    api.updateSettings.mockRejectedValue({ isAxiosError: true, response: { status: 503, data: { detail } } });
+    renderWithProviders(<SettingsPanel server={server} onSaved={() => {}} />);
+    await user.type(await screen.findByLabelText('World Seed'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply and restart' }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByLabelText('World Seed')).toHaveValue('x'); // can try again
+  });
+
   it('busy servers cannot be reconfigured', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsPanel server={{ ...server, State: 'updating' }} onSaved={() => {}} />);
@@ -156,6 +168,16 @@ describe('SharePanel', () => {
     expect(await screen.findByText('Sam Rivera')).toBeInTheDocument();
     expect(api.getShares).toHaveBeenCalledWith('cid-mc1');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('copes with people who have no name, email or picture', async () => {
+    const nameless = { uid: 'authentik:42', name: null, email: null, picture: null };
+    users.list.mockResolvedValue([nameless, OTHER]);
+    api.getShares.mockResolvedValue([nameless]);
+    renderWithProviders(<SharePanel server={server} />);
+    expect(await screen.findByText('Unknown user')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Shared with' }), 'alex');
+    expect(await screen.findByText('Alex Chen')).toBeInTheDocument();
   });
 
   it('adds someone, found by email', async () => {
@@ -264,6 +286,18 @@ describe('ActivityTimeline', () => {
     api.getActivity.mockResolvedValue([event(1, action as ServerEventType['action'], detail)]);
     renderWithProviders(<ActivityTimeline serverId="mc1" refreshKey="a" />);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['stopped', null, 'The server stopped'],
+    ['stopped', 'Stopped by itself', 'Stopped by itself'],
+    ['failed', null, 'A job failed'],
+    ['failed', "Couldn't start: boom", "Couldn't start: boom"],
+  ])('%s without an actor (%s)', async (action, detail, text) => {
+    api.getActivity.mockResolvedValue([{ ...event(1, action as ServerEventType['action'], detail), actor: null }]);
+    renderWithProviders(<ActivityTimeline serverId="mc1" refreshKey="a" />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText('Unknown user')).not.toBeInTheDocument();
   });
 
   it('empty', async () => {

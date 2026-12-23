@@ -22,6 +22,7 @@ test.describe('dashboard', () => {
   });
 
   test('stopping a server shows progress, then the result', async ({ signedInPage: page, backend }) => {
+    backend.jobDelay = 2500;  // long enough to see the progress on a busy machine
     await row(page, 'survival-world').getByRole('button', { name: 'Stop survival-world' }).click();
     await expect(row(page, 'survival-world').getByRole('button', { name: /survival-world/ }).first()).toBeDisabled();
     await expect(row(page, 'survival-world').getByRole('button', { name: 'Start survival-world' })).toBeEnabled();
@@ -63,6 +64,26 @@ test.describe('dashboard', () => {
     await dialog.getByLabel(/Server Name/).fill('survival-world');
     await dialog.getByRole('button', { name: 'Submit' }).click();
     await expect(page.getByText("The name 'survival-world' is already taken")).toBeVisible();
+    await expect(dialog).toBeVisible();
+  });
+
+  test('without a game runtime, creating and starting servers says so', async ({ signedInPage: page, backend }) => {
+    backend.noRuntime = true;
+    const message = 'No game runtime is configured (set GAME_RUNTIME)';
+    // By CSS: the open dialog hides toasts from role queries (see chooseOption).
+    const toast = (title: string) => page.locator('[role="alert"]').filter({ hasText: title });
+    await row(page, 'creative-build').getByRole('button', { name: 'Start creative-build' }).click();
+    await expect(toast('creative-build')).toContainText(message);
+    // Nothing changed, so it can be started again rather than looking busy.
+    await expect(row(page, 'creative-build').getByRole('button', { name: 'Start creative-build' })).toBeEnabled();
+
+    await page.getByRole('button', { name: 'Add Server' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Game' }).click();
+    await chooseOption(page, 'MINECRAFT');
+    await dialog.getByLabel(/Server Name/).fill('brand-new');
+    await dialog.getByRole('button', { name: 'Submit' }).click();
+    await expect(toast('Server status')).toContainText(message);
     await expect(dialog).toBeVisible();
   });
 
@@ -126,7 +147,7 @@ test.describe('dashboard', () => {
 
   test('falls back to polling when the live socket is unavailable', async ({ page, backend }) => {
     await page.routeWebSocket(/\/api\/servers\/live$/, ws => ws.close({ code: 1011 }));
-    await startSignedIn(page);
+    await startSignedIn(page, backend);
     await page.goto('/');
     await expect(row(page, 'survival-world')).toBeVisible();
     expect(backend.requests.some(r => r.method === 'GET' && r.path === '/servers/')).toBe(true);

@@ -7,7 +7,7 @@ import { render, RenderOptions } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { ModalsProvider } from '@mantine/modals';
 import { Notifications } from '@mantine/notifications';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Location, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 
 import { ServerLiveType, TopLevelServerType, GameCatalogType } from '../Api/GameServer';
@@ -15,7 +15,7 @@ import { UserSummaryType } from '../Api/Users';
 
 interface ProviderOptions extends Omit<RenderOptions, 'wrapper'> {
   /** Initial URL, e.g. "/server/mc1?tab=settings". */
-  route?: string;
+  route?: string | Partial<Location>;
   /** Route pattern the UI is mounted at, e.g. "/server/:serverId". */
   path?: string;
 }

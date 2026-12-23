@@ -1,5 +1,5 @@
 """
-Fixtures for the worker (tasks/dockerjobs.py) tests.
+Fixtures for the worker tests.
 
 The worker talks to Postgres with raw SQL against tables the API creates. The
 tests use the API's own models when the api/ folder is next to this one (the
@@ -10,7 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-import docker
 import pytest
 from sqlalchemy import (
     JSON, Column, DateTime, ForeignKey, Integer, MetaData, String, Table, Text, create_engine, event, text,
@@ -21,12 +20,11 @@ WORKER_DIR = Path(__file__).resolve().parent.parent
 API_DIR = WORKER_DIR.parent / "api"
 sys.path.insert(0, str(WORKER_DIR))
 
-# tasks.dockerjobs connects to Docker at import time; the tests swap the client per test.
-_real_docker_client = docker.DockerClient
-docker.DockerClient = lambda *args, **kwargs: None
-from tasks import dockerjobs  # noqa: E402
-docker.DockerClient = _real_docker_client
+from tasks import db, gamejobs, kubernetes_backend  # noqa: E402
+from tasks.docker_backend import DockerBackend  # noqa: E402
+from tasks.kubernetes_backend import KubernetesBackend, KubernetesSettings  # noqa: E402
 
+from tests.fake_kubernetes import FakeClock, FakeKubernetes  # noqa: E402
 from tests.fakes import FakeDocker  # noqa: E402
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -90,21 +88,39 @@ def engine(schema, monkeypatch):
         engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
     schema.create_all(engine)
-    monkeypatch.setattr(dockerjobs, "db_engine", engine)
+    monkeypatch.setattr(db, "db_engine", engine)
     yield engine
     schema.drop_all(engine)
     engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def no_backend(monkeypatch):
+    """Each test chooses its own backend."""
+    monkeypatch.setattr(gamejobs, "_backend", None)
+
+
 @pytest.fixture
 def add_server(engine):
+    """Adds a server's row and returns its id."""
     def add(name="mc1", state="starting", port=10000, container_id="", status_message=None):
         with engine.begin() as conn:
-            conn.execute(text(
+            return conn.execute(text(
                 "INSERT INTO servers (name, state, port, container_id, game_type, owner_id, status_message) "
-                "VALUES (:name, :state, :port, :cid, 'minecraft', 'uid-alice', :msg)"
-            ), {"name": name, "state": state, "port": port, "cid": container_id, "msg": status_message})
+                "VALUES (:name, :state, :port, :cid, 'minecraft', 'uid-alice', :msg) RETURNING id"
+            ), {"name": name, "state": state, "port": port, "cid": container_id, "msg": status_message}).scalar_one()
     return add
+
+
+@pytest.fixture
+def mark_deleted(engine):
+    """What the API does to a server's row before it queues the delete job."""
+    def mark(server_id):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "UPDATE servers SET state = 'deleted', port = NULL, name = name || ' (deleted)' WHERE id = :id"
+            ), {"id": server_id})
+    return mark
 
 
 @pytest.fixture
@@ -132,5 +148,19 @@ def server_events(engine):
 @pytest.fixture
 def docker_fake(monkeypatch):
     fake = FakeDocker()
-    monkeypatch.setattr(dockerjobs, "client", fake)
+    monkeypatch.setattr(gamejobs, "_backend", DockerBackend(fake))
+    return fake
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(kubernetes_backend, "time", clock)
+    return clock
+
+
+@pytest.fixture
+def kube(monkeypatch, clock):
+    fake = FakeKubernetes(clock)
+    monkeypatch.setattr(gamejobs, "_backend", KubernetesBackend(KubernetesSettings(), core=fake, apps=fake))
     return fake

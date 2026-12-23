@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FakeWebSocket, flushPromises } from '../test/utils';
-
-const getIdToken = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
-vi.mock('../Auth/firebase', () => ({ getIdToken, auth: null, isFirebaseConfigured: false }));
-
+import { FakeWebSocket } from '../test/utils';
+import { setSessionListener } from '../Auth/session';
 import { openAuthedSocket, WS_UNAUTHORIZED } from './Socket';
+
+const onExpired = vi.fn();
 
 beforeEach(() => {
   FakeWebSocket.reset();
   vi.stubGlobal('WebSocket', FakeWebSocket);
-  getIdToken.mockResolvedValue('id-token');
+  onExpired.mockClear();
+  setSessionListener({ onExpired, onForbidden: vi.fn() });
 });
 
 describe('openAuthedSocket', () => {
@@ -19,41 +19,27 @@ describe('openAuthedSocket', () => {
     expect(FakeWebSocket.last.url).toBe(`ws://${window.location.host}/api/servers/live`);
   });
 
-  it('sends the ID token as the first message, then calls onReady', async () => {
+  it('calls onReady once open, and sends nothing itself', () => {
     const onReady = vi.fn((ws: WebSocket) => ws.send('refresh'));
     const ws = openAuthedSocket('/servers/live', onReady);
     const fake = FakeWebSocket.last;
+    expect(onReady).not.toHaveBeenCalled();
     fake.open();
-    await flushPromises();
-    expect(fake.sent).toEqual(['id-token', 'refresh']);
+    expect(fake.sent).toEqual(['refresh']);
     expect(onReady).toHaveBeenCalledWith(ws);
   });
 
-  it('closes without a session', async () => {
-    getIdToken.mockResolvedValue(null);
-    const onReady = vi.fn();
-    openAuthedSocket('/servers/live', onReady);
-    const fake = FakeWebSocket.last;
-    fake.open();
-    await flushPromises();
-    expect(fake.sent).toEqual([]);
-    expect(fake.readyState).toBe(FakeWebSocket.CLOSED);
-    expect(onReady).not.toHaveBeenCalled();
-  });
-
-  it('does not send if the socket closed while fetching the token', async () => {
-    let resolve!: (token: string) => void;
-    getIdToken.mockReturnValue(new Promise(r => { resolve = r; }));
-    openAuthedSocket('/servers/live');
-    const fake = FakeWebSocket.last;
-    fake.open();
-    fake.close();
-    resolve('id-token');
-    await flushPromises();
-    expect(fake.sent).toEqual([]);
-  });
-
-  it('exposes the API close code for expired sessions', () => {
+  it('reports the session as over when the API closes with 4401', () => {
     expect(WS_UNAUTHORIZED).toBe(4401);
+    openAuthedSocket('/servers/live');
+    FakeWebSocket.last.open();
+    FakeWebSocket.last.serverClose(4401);
+    expect(onExpired).toHaveBeenCalledOnce();
+  });
+
+  it.each([1000, 1006, 1011])('other closes (%i) say nothing about the session', code => {
+    openAuthedSocket('/servers/live');
+    FakeWebSocket.last.serverClose(code);
+    expect(onExpired).not.toHaveBeenCalled();
   });
 });

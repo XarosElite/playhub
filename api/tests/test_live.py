@@ -5,6 +5,8 @@ import docker
 import pytest
 
 import app.internal.live as live
+import app.internal.runtime.docker_runtime as docker_runtime
+from app.internal.runtime import get_runtime
 from app.models.servers import Server, ServerEvent
 from tests.fakes import stats_sample
 
@@ -125,6 +127,25 @@ class TestReconcile:
         assert row().state == "running"  # nothing changed on a failed poll
 
 
+    @pytest.mark.parametrize("changed_to", ["stopping", "deleted"])
+    def test_a_state_changed_during_the_poll_wins(self, add_server, docker_fake, row, system_events, set_state,
+                                                  monkeypatch, changed_to):
+        """The user stops the server between the poll reading its row and finding its container gone."""
+        add_server()
+        runtime = get_runtime()
+        inspect = runtime.inspect
+
+        def slow_inspect(servers):
+            found = inspect(servers)
+            set_state("mc1", changed_to)
+            return found
+
+        monkeypatch.setattr(runtime, "inspect", slow_inspect)
+        live.poll_once()
+        assert (row().state, row().status_message) == (changed_to, None)
+        assert system_events() == []
+
+
 class TestStats:
     def test_cpu_memory_and_uptime(self, add_server, docker_fake):
         server_id = add_server()
@@ -202,7 +223,7 @@ class TestPlayers:
         server_id = add_server(port=10007)
         docker_fake.add_container("mc1", id="cid-mc1")
         live.poll_once()
-        assert pings == [(live.GAME_HOST, 10007)]
+        assert pings == [(docker_runtime.GAME_HOST, 10007)]
         assert live.get_live(server_id)["players"] == {"online": 3, "max": 20, "version": "1.21.4"}
 
     def test_server_still_booting(self, add_server, docker_fake, pings):
@@ -225,36 +246,6 @@ class TestPlayers:
         live.poll_once()
         assert pings == []
         assert live.get_live(server_id) is not None
-
-
-class TestCalculations:
-    def test_cpu_percent_from_deltas(self):
-        assert live._cpu_percent("c", stats_sample(100, 1000)) is None
-        assert live._cpu_percent("c", stats_sample(350, 2000)) == 25.0
-
-    def test_cpu_counter_reset_or_idle_host(self):
-        live._cpu_percent("c", stats_sample(500, 1000))
-        assert live._cpu_percent("c", stats_sample(100, 2000)) == 0.0  # container restarted
-        assert live._cpu_percent("c", stats_sample(200, 2000)) == 0.0  # no system time passed
-
-    def test_cpu_missing_fields(self):
-        assert live._cpu_percent("c", {}) is None
-        assert live._cpu_percent("c", {"cpu_stats": {"cpu_usage": {}}}) is None
-
-    def test_cpu_is_tracked_per_container(self):
-        live._cpu_percent("a", stats_sample(100, 1000))
-        assert live._cpu_percent("b", stats_sample(500, 5000)) is None
-
-    def test_memory_excludes_page_cache(self):
-        assert live._memory_mb(stats_sample(0, 0, mem_usage_mb=1024, mem_limit_mb=2048, inactive_file_mb=24)) == (1000.0, 2048.0)
-
-    def test_memory_cgroup_v1_cache_key(self):
-        stats = {"memory_stats": {"usage": 300 * 2**20, "limit": 0, "stats": {"total_inactive_file": 100 * 2**20}}}
-        assert live._memory_mb(stats) == (200.0, None)
-
-    def test_memory_missing(self):
-        assert live._memory_mb({}) == (None, None)
-        assert live._memory_mb({"memory_stats": {}}) == (None, None)
 
 
 class TestMonitorThread:

@@ -4,12 +4,16 @@ import { Sparkline } from "@mantine/charts";
 
 import { ServerLiveType } from "../../../Api/GameServer";
 import AnimatedNumber from "../../../Shared/Components/AnimatedNumber";
-import { formatMemory } from "../../Server/serverUtils";
+import { formatMemory, hasUsage } from "../../Server/serverUtils";
 
-/** CPU sparkline plus current CPU and memory for a running server. */
+/** CPU sparkline plus current CPU and memory for a running server, as far as they're known. */
 const ResourceCell: React.FC<{ live: ServerLiveType | null }> = ({ live }) => {
     if (!live) return <Text size="sm" c="dimmed">—</Text>;
-    const history = (live.history ?? []).map(point => point.cpu_pct ?? 0);
+    const hasCpu = hasUsage(live, 'cpu_pct');
+    const hasMemory = hasUsage(live, 'mem_used_mb');
+    if (!hasCpu && !hasMemory) return <Text size="xs" c="dimmed">Not available</Text>;
+    if (!hasCpu) return <Text size="xs" c="dimmed">{formatMemory(live.mem_used_mb)} memory</Text>;
+    const history = (live.history ?? []).map(point => point.cpu_pct).filter(cpu => cpu !== null);
 
     return (
         <Group gap="sm" wrap="nowrap">
@@ -25,7 +29,7 @@ const ResourceCell: React.FC<{ live: ServerLiveType | null }> = ({ live }) => {
             />
             <Stack gap={0}>
                 <Text size="xs" fw={600}><AnimatedNumber value={live.cpu_pct} decimals={1} suffix="%" /> CPU</Text>
-                <Text size="xs" c="dimmed">{formatMemory(live.mem_used_mb)}</Text>
+                {hasMemory && <Text size="xs" c="dimmed">{formatMemory(live.mem_used_mb)}</Text>}
             </Stack>
         </Group>
     );

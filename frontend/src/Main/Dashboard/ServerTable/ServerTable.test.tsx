@@ -96,6 +96,29 @@ describe('rows', () => {
     expect(within(palsRow).getAllByText('—').length).toBeGreaterThan(0); // no player counts for Palworld
   });
 
+  it('shows only the resource numbers there are', async () => {
+    const none = { cpu_pct: null, history: [] };
+    load([
+      { ...survival, Live: makeLive({ ...none, mem_used_mb: 1536 }) },
+      { ...pals, Live: makeLive({ ...none, mem_used_mb: null, players: null }) },
+    ]);
+    renderWithProviders(<ServerTable />);
+    expect(within(rowFor('survival-world')).getByText('1.5 GB memory')).toBeInTheDocument();
+    expect(within(rowFor('pals-with-sam')).getByText('Not available')).toBeInTheDocument();
+    expect(screen.queryByText(/CPU/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('CPU usage over the last two minutes')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('pals-with-sam', { selector: 'p' }));
+    expect(await screen.findByText('Address · UDP')).toBeInTheDocument();
+    expect(screen.getAllByText('Not available')).toHaveLength(2); // the row and its expansion
+  });
+
+  it('the connect address can use a hostname', () => {
+    runInAction(() => { systemInfoStore.systemIP = 'play.example.com'; });
+    renderWithProviders(<ServerTable />);
+    expect(screen.getByRole('button', { name: `Copy play.example.com:${survival.Ports.primary_port}` })).toBeInTheDocument();
+  });
+
   it('shows the connect address', () => {
     renderWithProviders(<ServerTable />);
     expect(screen.getAllByText(`203.0.113.7:${survival.Ports.primary_port}`).length).toBeGreaterThan(0);
@@ -378,6 +401,18 @@ describe('bulk actions', () => {
     await select(user, 'creative-build');
     await user.click(await screen.findByRole('button', { name: 'Restart' }));
     expect(await screen.findByText('1 of 2 servers restarted; 1 failed.')).toBeInTheDocument();
+  });
+
+  it('says once why every server was refused', async () => {
+    const user = userEvent.setup();
+    load([survival, { ...creative, State: 'running' }, pals]);
+    const detail = 'No game runtime is configured (set GAME_RUNTIME)';
+    api.makeServerAction.mockRejectedValue({ isAxiosError: true, response: { status: 503, data: { detail } } });
+    renderWithProviders(<ServerTable />);
+    await select(user, 'survival-world');
+    await select(user, 'creative-build');
+    await user.click(await screen.findByRole('button', { name: 'Restart' }));
+    expect(await screen.findByText(`0 of 2 servers restarted; 2 failed. ${detail}`)).toBeInTheDocument();
   });
 
   it('bulk delete skips servers you do not own', async () => {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { runInAction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FRIEND, FakeWebSocket, MINECRAFT, OTHER, flushPromises, makeLive, makeServer, renderWithProviders } from '../../test/utils';
+import { FRIEND, FakeWebSocket, MINECRAFT, OTHER, makeLive, makeServer, renderWithProviders } from '../../test/utils';
 import { ServerActionType, TopLevelServerType } from '../../Api/GameServer';
 
 // xterm needs a real canvas; record what would be drawn instead.
@@ -39,8 +39,6 @@ vi.mock('../../Api/Users', async importOriginal => ({
   ...(await importOriginal<typeof import('../../Api/Users')>()),
   UsersApi: { list: async () => [FRIEND, OTHER] },
 }));
-const getIdToken = vi.hoisted(() => vi.fn(async () => 'id-token'));
-vi.mock('../../Auth/firebase', () => ({ getIdToken, auth: null, isFirebaseConfigured: false }));
 
 import ServerPage from './ServerPage';
 import { serverStore } from '../../Store/ServerStore';
@@ -143,6 +141,18 @@ describe('actions', () => {
     expect(api.deleteServer).toHaveBeenCalledWith('cid-mc1');
   });
 
+  it('a refused delete says why and stays on the page', async () => {
+    const user = userEvent.setup();
+    const detail = 'No game runtime is configured (set GAME_RUNTIME)';
+    api.deleteServer.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503, data: { detail } } });
+    open('/server/mc1');
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete server' }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/server/mc1');
+  });
+
   it('Share… opens the sharing tab', async () => {
     const user = userEvent.setup();
     open('/server/mc1');
@@ -162,6 +172,26 @@ describe('tabs', () => {
     expect(screen.getByText('of 8.0 GB')).toBeInTheDocument();
     expect(screen.getByText('2 hours')).toBeInTheDocument();
     expect(screen.getByText('CPU (last 2 minutes)')).toBeInTheDocument();
+  });
+
+  const samples = (cpu_pct: number | null, mem_used_mb: number | null) =>
+    [6000, 3000].map(ago => ({ time: new Date(Date.now() - ago).toISOString(), cpu_pct, mem_used_mb }));
+
+  it('overview without CPU numbers (Kubernetes) shows memory only', () => {
+    load([{ ...mine, Live: makeLive({ cpu_pct: null, history: samples(null, 1500) }) }]);
+    open('/server/mc1');
+    expect(screen.queryByText('CPU (last 2 minutes)')).not.toBeInTheDocument();
+    expect(screen.getByText('Memory (last 2 minutes)')).toBeInTheDocument();
+    expect(screen.getByText('Not available')).toBeInTheDocument();
+    expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
+  });
+
+  it('overview without any resource numbers', () => {
+    load([{ ...mine, Live: makeLive({ cpu_pct: null, mem_used_mb: null, history: samples(null, null) }) }]);
+    open('/server/mc1');
+    expect(screen.queryByText(/last 2 minutes/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Not available')).toHaveLength(2);
+    expect(screen.getByText("Resource usage isn't available for this server.")).toBeInTheDocument();
   });
 
   it('overview for a stopped server', () => {
@@ -220,14 +250,13 @@ describe('tabs', () => {
 });
 
 describe('console', () => {
-  it('streams the server log over an authenticated socket', async () => {
+  it('streams the server log over a socket', async () => {
     open('/server/mc1?tab=console');
     await act(async () => { await new Promise(r => setTimeout(r, 5)); });
     const ws = FakeWebSocket.last;
     expect(ws.url).toBe(`ws://${window.location.host}/api/servers/mc1/logs`);
-    ws.open();
-    await act(flushPromises);
-    expect(ws.sent).toEqual(['id-token']);
+    act(() => ws.open());
+    expect(ws.sent).toEqual([]);
     expect(screen.getByText('Live')).toBeInTheDocument();
     ws.receive('[Server] Done (3.2s)!\n');
     expect(terminals.all[0].output).toContain('[Server] Done (3.2s)!\n');
@@ -265,32 +294,20 @@ describe('console', () => {
 });
 
 describe('terminal', () => {
-  it('connects, authenticates, then relays keystrokes', async () => {
+  it('connects, then relays keystrokes', async () => {
     open('/server/mc1?tab=terminal');
     await act(async () => { await new Promise(r => setTimeout(r, 5)); });
     const ws = FakeWebSocket.last;
     expect(ws.url).toBe(`ws://${window.location.host}/api/servers/mc1/terminal`);
     const term = terminals.all[0];
-    term.onDataHandler!('ignored before auth');
-    ws.readyState = FakeWebSocket.OPEN;
-    await act(async () => { await ws.onopen!(new Event('open')); });
-    expect(ws.sent).toEqual(['id-token']);
+    term.onDataHandler!('ignored before connecting');
+    act(() => ws.open());
+    expect(ws.sent).toEqual([]);
     expect(screen.getByText('Connected')).toBeInTheDocument();
     term.onDataHandler!('ls\r');
-    expect(ws.sent).toEqual(['id-token', 'ls\r']);
+    expect(ws.sent).toEqual(['ls\r']);
     ws.receive('file.txt\r\n');
     expect(term.output).toContain('file.txt\r\n');
-  });
-
-  it('closes without a session', async () => {
-    getIdToken.mockResolvedValueOnce(null as unknown as string);
-    open('/server/mc1?tab=terminal');
-    await act(async () => { await new Promise(r => setTimeout(r, 5)); });
-    const ws = FakeWebSocket.last;
-    ws.readyState = FakeWebSocket.OPEN;
-    await act(async () => { await ws.onopen!(new Event('open')); });
-    expect(ws.sent).toEqual([]);
-    expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
   it('reports a closed or failed session', async () => {
@@ -298,7 +315,7 @@ describe('terminal', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 5)); });
     const ws = FakeWebSocket.last;
     act(() => ws.onerror!(new Event('error')));
-    act(() => ws.onclose!({ code: 4401 } as CloseEvent));
+    act(() => ws.serverClose(4401));  // the API sends no text of its own first
     const output = terminals.all[0].output.join('');
     expect(output).toContain('WebSocket Connection Error');
     expect(output).toContain('Not authorized');

@@ -2,9 +2,12 @@
  * A stateful, in-memory PlayHub API for browser tests. It answers the app's
  * REST calls and WebSockets (via Playwright routing), and simulates the
  * worker: jobs settle after a short delay and every change is pushed to open
- * /servers/live sockets, like the real API.
+ * /servers/live sockets, like the real API. Signing in goes through a fake
+ * provider page and sets the same HttpOnly session cookie.
  */
-import type { Page, Route, WebSocketRoute } from '@playwright/test';
+import type { BrowserContext, Page, Route, WebSocketRoute } from '@playwright/test';
+
+const SESSION_COOKIE = 'playhub_session';
 
 export interface FakeUser { uid: string; name: string | null; email: string | null; picture: string | null }
 export interface FakeServer {
@@ -69,9 +72,19 @@ export class FakePlayhub {
   servers: FakeServer[];
   users: FakeUser[] = [SAM, ALEX];
   events: Record<string, Array<{ id: number; action: string; detail: string | null; created: string; actor: FakeUser | null }>> = {};
-  requests: Array<{ method: string; path: string; body: unknown; auth: string | null }> = [];
+  requests: Array<{ method: string; path: string; body: unknown; auth: string | null; signedIn: boolean }> = [];
   /** How long simulated jobs take, in ms. */
   jobDelay = 600;
+  authConfig = { configured: true, providers: [{ id: 'google', name: 'Google' }, { id: 'authentik', name: 'Home SSO' }] };
+  /** Simulates the API being down: every request gets a proxy error. */
+  down = false;
+  /** Set to make creating and controlling servers fail, as with GAME_RUNTIME unset. */
+  noRuntime = false;
+  publicHost = '203.0.113.7';
+  /** Live sockets opened so far. */
+  liveConnections = 0;
+  private sessions = new Set<string>();
+  private nextSessionId = 1;
   private sockets = new Set<WebSocketRoute>();
   private nextEventId = 1;
   private nextPort = 10010;
@@ -93,22 +106,40 @@ export class FakePlayhub {
     return this.servers.find(s => s.ID === id || s.Name === id);
   }
 
+  /** Gives the browser a signed-in session. */
+  async signIn(context: BrowserContext, url: string) {
+    const value = `e2e-session-${this.nextSessionId++}`;
+    this.sessions.add(value);
+    await context.addCookies([{ name: SESSION_COOKIE, value, url, httpOnly: true, sameSite: 'Lax' }]);
+  }
+
+  /** Ends every session without telling the browser, and closes open sockets like the API does. */
+  expireSessions() {
+    this.sessions.clear();
+    for (const ws of this.sockets) ws.close({ code: 4401, reason: 'Session expired' });
+    this.sockets.clear();
+  }
+
+  private async signedIn(context: BrowserContext) {
+    return (await context.cookies()).some(c => c.name === SESSION_COOKIE && this.sessions.has(c.value));
+  }
+
   async install(page: Page) {
+    /** Runs `serve` if signed in; otherwise closes with 4401, like the API. */
+    const authed = (serve: (ws: WebSocketRoute) => void) => async (ws: WebSocketRoute) => {
+      if (await this.signedIn(page.context())) serve(ws);
+      else ws.close({ code: 4401, reason: 'Not signed in' });
+    };
     await page.route('**/api/**', route => this.handle(route));
-    await page.routeWebSocket(/\/api\/servers\/live$/, ws => this.liveSocket(ws));
-    await page.routeWebSocket(/\/api\/servers\/[^/]+\/logs$/, ws => {
-      ws.onMessage(() => {
-        ws.send('[Server] Starting minecraft server version 1.21.4\r\n');
-        ws.send('[Server] Done (3.2s)! For help, type "help"\r\n');
-      });
-    });
-    await page.routeWebSocket(/\/api\/servers\/[^/]+\/terminal$/, ws => {
-      let authed = false;
-      ws.onMessage(message => {
-        if (!authed) { authed = true; ws.send('/data # '); return; }
-        ws.send(String(message));
-      });
-    });
+    await page.routeWebSocket(/\/api\/servers\/live$/, authed(ws => this.liveSocket(ws)));
+    await page.routeWebSocket(/\/api\/servers\/[^/]+\/logs$/, authed(ws => {
+      ws.send('[Server] Starting minecraft server version 1.21.4\r\n');
+      ws.send('[Server] Done (3.2s)! For help, type "help"\r\n');
+    }));
+    await page.routeWebSocket(/\/api\/servers\/[^/]+\/terminal$/, authed(ws => {
+      ws.send('/data # ');
+      ws.onMessage(message => ws.send(String(message)));
+    }));
   }
 
   /** Push the current list to every open live socket (the API does this every 2s when it changes). */
@@ -129,15 +160,10 @@ export class FakePlayhub {
   }
 
   private liveSocket(ws: WebSocketRoute) {
-    let authed = false;
-    ws.onMessage(message => {
-      if (!authed) {
-        authed = String(message).startsWith('e2e-token-');
-        if (!authed) { ws.close({ code: 4401, reason: 'Invalid or expired session' }); return; }
-        this.sockets.add(ws);
-      }
-      ws.send(this.livePayload());
-    });
+    this.liveConnections++;
+    this.sockets.add(ws);
+    ws.send(this.livePayload());
+    ws.onMessage(() => ws.send(this.livePayload()));  // "refresh"
     ws.onClose(() => this.sockets.delete(ws));
   }
 
@@ -153,6 +179,30 @@ export class FakePlayhub {
     }, this.jobDelay);
   }
 
+  /**
+   * The API's sign-in endpoints. The provider's page is served in place of the
+   * redirect to it, and pages rather than 302s lead back, as Playwright
+   * doesn't route redirected requests.
+   */
+  private async handleAuth(route: Route, url: URL, path: string) {
+    const html = (body: string) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Provider</title>${body}` });
+    const redirect = (to: string) => html(`<script>location.replace(${JSON.stringify(to)})</script>`);
+    let match: RegExpMatchArray | null;
+
+    if ((match = path.match(/^\/auth\/login\/(\w+)$/))) {
+      const next = encodeURIComponent(url.searchParams.get('next') ?? '/');
+      const callback = `/api/auth/callback/${match[1]}?next=${next}`;
+      return html(`<h1>${match[1]} account</h1><a href="${callback}&code=ok">Continue as Jacob</a> <a href="${callback}&error=access_denied">Cancel</a> <a href="${callback}&error=not_allowed">Use another account</a>`);
+    }
+    if (path.startsWith('/auth/callback/')) {
+      const error = url.searchParams.get('error');
+      if (error) return redirect(`/login?error=${error}`);
+      await this.signIn(route.request().frame().page().context(), url.origin);
+      return redirect(url.searchParams.get('next')!);
+    }
+    return null;
+  }
+
   private async handle(route: Route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -160,22 +210,35 @@ export class FakePlayhub {
     const method = request.method();
     const body = request.postData() ? JSON.parse(request.postData()!) : null;
     const auth = (await request.allHeaders())['authorization'] ?? null;
-    this.requests.push({ method, path, body, auth });
+    const context = request.frame().page().context();
+    const signedIn = await this.signedIn(context);
+    this.requests.push({ method, path, body, auth, signedIn });
 
     const json = (data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
-    if (!auth?.startsWith('Bearer e2e-token-')) return json({ detail: 'Not signed in' }, 401);
+    if (this.down) return json({}, 502);
+    if (path === '/auth/config') return json({ msg: this.authConfig });
+    if (/^\/auth\/(login|callback)\//.test(path)) return this.handleAuth(route, url, path);
+    if (path === '/auth/logout') {
+      this.sessions.clear();
+      await context.clearCookies({ name: SESSION_COOKIE });
+      return json({ msg: 'signed out' });
+    }
+    if (!signedIn) return json({ detail: 'Not signed in' }, 401);
 
     let match: RegExpMatchArray | null;
     if (path === '/auth/me') return json({ msg: { uid: ME.uid, name: ME.name, email: ME.email, picture: null } });
     if (path === '/sys/info') {
       return json({ msg: { sys_info: { cpu_usage: 23.4, total_ram_gb: 31.2, used_ram_gb: 12.8, used_ram_pct: 41.0, time: new Date().toISOString() } } });
     }
-    if (path === '/sys/ip') return json({ msg: { ip: '203.0.113.7' } });
+    if (path === '/sys/ip') return json({ msg: { ip: this.publicHost } });
     if (path === '/users/') return json({ msg: this.users });
     if (path === '/servers/games') return json({ msg: GAMES });
     if ((match = path.match(/^\/job\/(.+)$/))) return json({ msg: { status: 3 } });
     if (path === '/servers/' && method === 'GET') return json({ msg: JSON.parse(this.livePayload()).servers });
 
+    if (this.noRuntime && method !== 'GET' && /^\/servers\/[^/]+(\/settings)?$/.test(path)) {
+      return json({ detail: 'No game runtime is configured (set GAME_RUNTIME)' }, 503);
+    }
     if (path === '/servers/create' && method === 'POST') {
       if (this.find(body.name)) return json({ detail: `The name '${body.name}' is already taken` }, 409);
       const game = GAMES.find(g => g.game_type === body.game_type)!;

@@ -3,15 +3,15 @@ import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.routers import all_routers
 from app.internal import setup_logger
-from app.internal.auth import log_auth_config
+from app.internal.auth import OriginCheckMiddleware, log_auth_config
 from app.internal.live import start_monitor, stop_monitor
+from app.internal.runtime import validate_runtime_config
 from app.models.servers import Server, ServerShare, ServerEvent, release_name_and_port  # noqa: F401 – registers tables
-from app.models.users import User  # noqa: F401 – registers tables
+from app.models.users import User, UserIdentity  # noqa: F401 – registers tables
 from app.database import Base, engine
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import OperationalError
@@ -74,6 +74,7 @@ def release_deleted_servers():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logger()
+    validate_runtime_config()
     log_auth_config()
     init_database()
     start_monitor()
@@ -83,13 +84,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Playhub Api", root_path="/api", lifespan=lifespan)
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app.add_middleware(OriginCheckMiddleware)
 
     app.include_router(all_routers)
 

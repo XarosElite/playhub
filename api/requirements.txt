@@ -8,5 +8,6 @@ asyncpg
 psycopg2-binary
 psutil
 docker
+kubernetes>=37
 pyyaml
-google-auth
+PyJWT[crypto]

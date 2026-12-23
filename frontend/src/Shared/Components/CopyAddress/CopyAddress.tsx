@@ -17,7 +17,7 @@ const CopyAddress: React.FC<CopyAddressProps> = ({ address, size = 'sm', withTex
     <CopyButton value={address} timeout={1500}>
         {({ copied, copy }) => (
             <Group gap={4} wrap="nowrap" onClick={e => e.stopPropagation()}>
-                {withText && <Text size={size} ff="monospace">{address}</Text>}
+                {withText && <Text size={size} ff="monospace" style={{ overflowWrap: 'anywhere' }}>{address}</Text>}
                 <Tooltip label={copied ? 'Copied!' : 'Copy address'} withArrow>
                     <ActionIcon
                         variant="subtle"
