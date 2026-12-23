@@ -1,6 +1,6 @@
 # Necesse (`necesse`) handoff
 
-Status: research done, yaml not written yet. Files: `api/games/necesse.yaml`, test plan `scratchpad/tests/necesse.json`.
+Status: yaml written, setup not tested yet; see "Left"
 
 ## Done
 - Image `ghcr.io/gameservermanagers/gameserver:nec` (1.04 GB) pulled. Steam app 1169370 downloads anonymously, 291 MB, brings its own Java.

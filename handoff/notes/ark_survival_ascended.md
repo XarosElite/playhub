@@ -13,7 +13,9 @@
 **Checked with a fake start_server (no game):** ini files with awkward values, twice, then emptied again; start options; uid; both RCON commands arrive.
 
 **Left / doubts**
-- The stub's stop took 10 to 30 s with the machine at load 18 to 25, though DoExit arrived within 1 to 2 s. Being checked. Docker's limit is 30 s, Kubernetes' is 60 s.
+- Stop time: the fake server and wrapper ended 2 s after the signal; the 10 to 30 s seen around it was Docker on a loaded machine. How long the real game takes to save is unknown. Docker's limit is 30 s, Kubernetes' is 60 s.
 - Real runs are capped at 8 GB here, so The Island may run out of memory.
 - Unproven until a real run: the game reads SessionName and passwords from the ini, and its RCON answers the wrapper.
 - `vm.max_map_count` is 1048576 on this machine. Nodes with a low value may crash the game (not verified).
+
+**Report:** READY TO TEST. 55 settings, UDP 7777, about 12 GB download. Next step: run the test plan from the queue, then check that the ini values survive the game's own rewrite of the files.

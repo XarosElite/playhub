@@ -23,3 +23,4 @@ yaml, dry run, setup test in the image, tests/vintage_story.json, final report.
 
 ## Doubts
 - `latest` follows new game versions; a future one may need a newer .NET image.
+- yaml written (first version), dry run done or in progress

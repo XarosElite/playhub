@@ -1,0 +1,515 @@
+# The image only sets the name, password, port and player count, so `setup` writes the
+# rest to serverconfig.json. World rules in that file only count for a new world; for an
+# existing one the server runs StartupCommands, which set the same rules in the world.
+# Rule names and values are those of the game's own "customize world" screen.
+name: Vintage Story
+category: Survival & Sandbox
+note: Players need the same game version as the server. Changed world rules may need one more restart before an existing world follows all of them
+image: indifferentbroccoli/vintage-story-server-docker:latest
+internal_port: 42420
+protocol: both
+port_env: DEFAULT_PORT
+data_path: /home/vintagestory/server-data
+status_query: none
+env:
+  PUID: "1000"
+  PGID: "1000"
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 10Gi
+entrypoint: [/home/vintagestory/scripts/init.sh]
+setup: |
+  home=/home/vintagestory
+  data=$home/server-data
+  cfg=$data/serverconfig.json
+  mods=$data/Mods
+  mkdir -p "$data/game" "$mods"
+
+  # Keep the downloaded game in the volume.
+  [ -L "$home/server-files" ] || { rm -rf "$home/server-files" && ln -s "$data/game" "$home/server-files"; }
+  installed=$(cat "$data/game/.vs_version" 2>/dev/null)
+  VS_VERSION=$(printf %s "${GAME_VERSION:-latest}" | tr -cd 'A-Za-z0-9.-')
+  if [ "$VS_VERSION" = latest ]; then
+    VS_VERSION=$(curl -sf --max-time 60 https://api.vintagestory.at/stable.json |
+      jq -r 'first(to_entries[] | select(.value.linuxserver.latest == 1) | .key)')
+  fi
+  case "$VS_VERSION" in *-*) VS_BRANCH=unstable ;; *) VS_BRANCH=stable ;; esac
+  if [ "$VS_VERSION" != "$installed" ]; then
+    if [ -n "$VS_VERSION" ] && curl -sfIL --max-time 60 -o /dev/null \
+        "https://cdn.vintagestory.at/gamefiles/$VS_BRANCH/vs_server_linux-x64_$VS_VERSION.tar.gz"; then
+      # The server refuses to start if files of another version are left.
+      rm -rf "$data/game" && mkdir -p "$data/game"
+    elif [ -n "$installed" ]; then
+      echo "PlayHub: game version ${VS_VERSION:-latest} can't be downloaded. Staying on $installed."
+      VS_VERSION=$installed
+    fi
+  fi
+  export VS_VERSION="${VS_VERSION:-latest}" VS_BRANCH
+
+  # Mods from this list are named playhub-*, others in the folder are left alone.
+  # Without a version: the newest for this minor version of the game, stable ones first.
+  keep=" "
+  for mod in $(printf %s "$MODS" | tr ',;' '  ' | tr -cd 'A-Za-z0-9_.@ \n-'); do
+    id=${mod%%@*} version=
+    case "$mod" in *@*) version=${mod#*@} ;; esac
+    found=$(curl -sf --max-time 60 "https://mods.vintagestory.at/api/mod/$id" | jq -r --arg v "$version" '
+      (env.VS_VERSION | split(".")[:2] | join(".") + ".") as $minor
+      | [.mod.releases[]? | select(if $v != "" then .modversion == $v else any(.tags[]?; startswith($minor)) end)]
+      | (map(select(.modversion | contains("-") | not)) + .)[0] // empty
+      | "\(.modversion) \(.mainfile)"')
+    file=
+    if [ -n "$found" ]; then
+      file="playhub-$id@$(printf %s "${found%% *}" | tr -cd 'A-Za-z0-9_.+-').zip"
+      if [ ! -s "$mods/$file" ]; then
+        echo "PlayHub: downloading mod $id ${found%% *}"
+        curl -sfL --max-time 600 -o "$data/mod.part" "${found#* }" && mv "$data/mod.part" "$mods/$file" || file=
+        rm -f "$data/mod.part"
+      fi
+    fi
+    if [ -z "$file" ]; then
+      echo "PlayHub: mod $mod was not found for game version $VS_VERSION or could not be downloaded."
+      for old in "$mods/playhub-$id@"*; do [ ! -e "$old" ] || file=${old##*/}; done
+    fi
+    keep="$keep$file "
+  done
+  for old in "$mods"/playhub-*; do
+    case "$keep" in *" ${old##*/} "*) ;; *) rm -f "$old" ;; esac
+  done
+
+  # Players that were ever on a list, so that they can be taken off again.
+  names() { printf %s "$1" | tr ',;' '  ' | tr -d '[]"\\/' | tr -s ' \t\r\n' '\n' | sed '/^$/d'; }
+  for list in ADMINS WHITELIST_PLAYERS; do
+    eval "value=\$$list"
+    { cat "$data/.playhub-$list" 2>/dev/null; names "$value"; } | sort -u > "$data/.playhub-$list.new"
+    mv "$data/.playhub-$list.new" "$data/.playhub-$list"
+  done
+
+  if [ -s "$cfg" ] && ! jq -e 'type == "object"' "$cfg" > /dev/null 2>&1; then
+    echo "PlayHub: serverconfig.json was damaged. It is now serverconfig.json.damaged."
+    mv "$cfg" "$cfg.damaged"
+  fi
+  example=$home/scripts/example_serverconfig.json
+  [ -s "$cfg" ] || cp "$example" "$cfg"
+  export PH_UUID="$(cat /proc/sys/kernel/random/uuid)"
+  jq --slurpfile example "$example" --rawfile admins "$data/.playhub-ADMINS" \
+    --rawfile whitelist "$data/.playhub-WHITELIST_PLAYERS" --arg now_admins "$(names "$ADMINS")" \
+    --arg now_whitelist "$(names "$WHITELIST_PLAYERS")" '
+    def lines: split("\n") | map(select(. != ""));
+    def number($name): env[$name] | tonumber;
+    {
+      gameMode: env.GAME_MODE, playerlives: env.PLAYER_LIVES, spawnRadius: env.SPAWN_RADIUS,
+      deathPunishment: env.DEATH_PUNISHMENT, droppedItemsTimer: env.DROPPED_ITEMS_TIMER,
+      seasons: env.SEASONS, daysPerMonth: env.DAYS_PER_MONTH, harshWinters: env.HARSH_WINTERS,
+      blockGravity: env.BLOCK_GRAVITY, caveIns: env.CAVE_INS, allowFireSpread: env.FIRE_SPREAD,
+      lightningFires: env.LIGHTNING_FIRES, allowUndergroundFarming: env.UNDERGROUND_FARMING,
+      playerHealthPoints: env.PLAYER_HEALTH, playerHealthRegenSpeed: env.HEALTH_REGEN,
+      playerHungerSpeed: env.HUNGER_SPEED, playerMoveSpeed: env.MOVE_SPEED,
+      bodyTemperatureResistance: env.COLD_RESISTANCE, creatureHostility: env.CREATURE_HOSTILITY,
+      creatureStrength: env.CREATURE_STRENGTH, foodSpoilSpeed: env.FOOD_SPOIL_SPEED,
+      saplingGrowthRate: env.SAPLING_GROWTH, toolDurability: env.TOOL_DURABILITY,
+      toolMiningSpeed: env.MINING_SPEED, propickNodeSearchRadius: env.PROPICK_RADIUS,
+      microblockChiseling: env.CHISELING, allowCoordinateHud: env.COORDINATES, allowMap: env.WORLD_MAP,
+      temporalStability: env.TEMPORAL_STABILITY, temporalStorms: env.TEMPORAL_STORMS,
+      temporalRifts: env.TEMPORAL_RIFTS, temporalGearRespawnUses: env.GEAR_RESPAWN_USES,
+      temporalStormSleeping: env.STORM_SLEEPING, allowLandClaiming: env.LAND_CLAIMING,
+      classExclusiveRecipes: env.CLASS_RECIPES
+    } as $rules
+    | {
+      startingClimate: env.STARTING_CLIMATE, graceTimer: env.GRACE_TIMER, worldClimate: env.WORLD_CLIMATE,
+      worldWidth: env.WORLD_SIZE, worldLength: env.WORLD_SIZE, polarEquatorDistance: env.POLAR_EQUATOR_DISTANCE,
+      landcover: env.LAND_COVER, globalForestation: env.FORESTATION, globalTemperature: env.GLOBAL_TEMPERATURE,
+      globalPrecipitation: env.GLOBAL_PRECIPITATION
+    } as $new_world
+    | .ServerDescription = (env.SERVER_DESCRIPTION // "")
+    | .WelcomeMessage = (env.WELCOME_MESSAGE // "")
+    | .AdvertiseServer = (env.ADVERTISE == "true")
+    | .WhitelistMode = (if env.WHITELIST == "true" then 2 else 1 end)
+    | .DefaultRoleCode = env.DEFAULT_ROLE
+    | .ServerLanguage = env.SERVER_LANGUAGE
+    | .MaxClientsInQueue = number("QUEUE_SIZE")
+    | .KickClientsAfterAfkSeconds = number("AFK_KICK_MINUTES") * 60
+    | .WarnClientsAfterAfkSeconds = ([number("AFK_KICK_MINUTES") - 1, 0] | max * 60)
+    | .PassTimeWhenEmpty = (env.PASS_TIME_WHEN_EMPTY == "true")
+    | .MaxChunkRadius = number("VIEW_DISTANCE")
+    | .SpawnCapPlayerScaling = number("SPAWN_SCALING")
+    | .AllowPvP = (env.PVP == "true")
+    | .Upnp = false
+    | .MapSizeY = number("WORLD_HEIGHT")
+    # The example has an http address, and one id for every server made from it.
+    | .MasterserverUrl |= ((. // "https://masterserver.vintagestory.at/api/v1/servers/") | sub("^http:"; "https:"))
+    | .ServerIdentifier |= (if . == null or . == $example[0].ServerIdentifier then env.PH_UUID else . end)
+    | .WorldConfig.Seed = (env.WORLD_SEED // "" | if . == "" then null else . end)
+    | .WorldConfig.WorldConfiguration += $rules + $new_world
+    | .StartupCommands = ([
+        ($rules | to_entries[] | "/worldconfig \(.key) \(.value)"),
+        (($admins | lines) - ($now_admins | lines) | .[] | "/player \(.) role \(env.DEFAULT_ROLE)"),
+        ($now_admins | lines[] | "/op \(.)"),
+        (($whitelist | lines) - ($now_whitelist | lines) | .[] | "/whitelist remove \(.)"),
+        ($now_whitelist | lines[] | "/whitelist add \(.)")
+      ] | join("\n"))
+  ' "$cfg" > "$cfg.playhub" && mv "$cfg.playhub" "$cfg" || echo "PlayHub: could not write the settings."
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Vintage Story Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+fields:
+  GAME_VERSION:
+    label: Game Version
+    description: For example 1.22.8. "latest" updates to the newest stable version at each start. Needs 1.22 or newer. A world can't go back to an older version
+    default: latest
+  WELCOME_MESSAGE:
+    description: "{playername} is replaced by the player's name"
+    default: Welcome {playername}, may you survive well and prosper
+  ADVERTISE:
+    type: boolean
+    label: Show in Server List
+    section: Access
+    default: false
+  ADMINS:
+    label: Admins
+    section: Access
+    description: Player names, separated by commas. Players taken off this list lose it at the next start
+  WHITELIST:
+    type: boolean
+    label: Whitelist Only
+    section: Access
+    description: Only players on the whitelist can join
+    default: false
+  WHITELIST_PLAYERS:
+    label: Whitelisted Players
+    section: Access
+    description: Player names, separated by commas. Admins need to be listed too
+  DEFAULT_ROLE:
+    label: New Players Are
+    section: Access
+    description: Players who have joined before keep their role
+    enum: [suplayer, limitedsuplayer, suvisitor, crplayer]
+    enum_labels:
+      suplayer: Survival players
+      limitedsuplayer: Survival players who only build where allowed
+      suvisitor: Visitors who can only look around and chat
+      crplayer: Creative players
+    default: suplayer
+  QUEUE_SIZE:
+    type: integer
+    label: Join Queue Size
+    section: Access
+    description: Players who can wait for a free slot. 0 for no queue
+    default: 0
+    min: 0
+    max: 100
+  AFK_KICK_MINUTES:
+    type: integer
+    label: Kick Inactive Players After (minutes)
+    section: Access
+    description: 0 to never kick
+    default: 0
+    min: 0
+    max: 1440
+  MODS:
+    label: Mods
+    section: Mods
+    description: Mod IDs from mods.vintagestory.at, separated by commas, for example carryon or carryon@1.14.3 for one version. List the mods they need as well
+  VIEW_DISTANCE:
+    type: integer
+    label: Max View Distance (chunks)
+    section: Performance
+    description: A chunk is 32 blocks. Higher needs more memory
+    default: 12
+    min: 4
+    max: 32
+  SPAWN_SCALING:
+    type: number
+    label: Extra Creatures per Player
+    section: Performance
+    description: How much each further player raises the limit of creatures. 0 for not at all
+    default: 0.5
+    min: 0
+    max: 2
+  SERVER_LANGUAGE:
+    section: Performance
+    label: Server Language
+    description: Language of the server's own messages
+    enum: [en, ar, be, cs, da, de, es-es, es-419, fi, fr, hu, it, ja, ko, nl, "no", pl, pt-br, pt-pt, ro, ru, sk, sv-se, th, tr, uk, vi, zh-cn, zh-tw]
+    default: en
+  PVP:
+    type: boolean
+    label: PvP
+    section: Rules
+    default: true
+  PASS_TIME_WHEN_EMPTY:
+    type: boolean
+    label: Time Passes While Nobody Is Online
+    section: Rules
+    default: false
+  LAND_CLAIMING:
+    type: boolean
+    section: Rules
+    description: Players can protect their land from others
+    default: true
+  WORLD_MAP:
+    type: boolean
+    label: World Map
+    section: Rules
+    default: true
+  COORDINATES:
+    type: boolean
+    label: Show Coordinates
+    section: Rules
+    default: true
+  CLASS_RECIPES:
+    type: boolean
+    label: Class Exclusive Recipes
+    section: Rules
+    description: Some recipes only work for certain character classes
+    default: true
+  CHISELING:
+    label: Chiseling
+    section: Rules
+    enum: ["off", stonewood, all]
+    enum_labels: {"off": "Off", stonewood: Stone and wood, all: Most blocks}
+    default: stonewood
+  PROPICK_RADIUS:
+    label: Prospecting Pick Node Search
+    section: Rules
+    enum: ["0", "2", "4", "6", "8"]
+    enum_labels: {"0": "Off", "2": 2 blocks, "4": 4 blocks, "6": 6 blocks, "8": 8 blocks}
+    default: "6"
+  DEATH_PUNISHMENT:
+    label: On Death
+    section: Players
+    enum: [drop, keep]
+    enum_labels: {drop: Drop the inventory, keep: Keep the inventory}
+    default: drop
+  DROPPED_ITEMS_TIMER:
+    label: Dropped Items Stay For
+    section: Players
+    description: After a death
+    enum: ["300", "600", "1200", "1800", "3600"]
+    enum_labels: {"300": 5 minutes, "600": 10 minutes, "1200": 20 minutes, "1800": 30 minutes, "3600": 1 hour}
+    default: "600"
+  PLAYER_LIVES:
+    label: Lives
+    section: Players
+    enum: ["-1", "1", "2", "3", "4", "5", "10", "20"]
+    enum_labels: {"-1": Unlimited}
+    default: "-1"
+  SPAWN_RADIUS:
+    label: Random Respawn Radius (blocks)
+    section: Players
+    enum: ["0", "25", "50", "100", "250", "500", "1000", "2500", "5000", "10000"]
+    default: "50"
+  GEAR_RESPAWN_USES:
+    label: Respawns per Temporal Gear
+    section: Players
+    description: How often a respawn point set with a temporal gear works
+    enum: ["-1", "20", "10", "5", "4", "3", "2", "1"]
+    enum_labels: {"-1": Unlimited}
+    default: "20"
+  PLAYER_HEALTH:
+    label: Health Points
+    section: Players
+    enum: ["5", "10", "15", "20", "25", "30", "35"]
+    default: "15"
+  HEALTH_REGEN:
+    label: Health Regeneration
+    section: Players
+    enum: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "0.75": 75%, "1": 100%, "1.25": 125%, "1.5": 150%, "2": 200%}
+    default: "1"
+  HUNGER_SPEED:
+    label: Hunger Rate
+    section: Players
+    enum: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "0.75": 75%, "1": 100%, "1.25": 125%, "1.5": 150%, "2": 200%}
+    default: "1"
+  MOVE_SPEED:
+    label: Walk Speed
+    section: Players
+    enum: ["0.75", "1", "1.25", "1.5", "1.75", "2"]
+    enum_labels: {"0.75": Much slower, "1": Slower, "1.25": Slightly slower, "1.5": Normal, "1.75": Slightly faster, "2": Fast}
+    default: "1.5"
+  COLD_RESISTANCE:
+    label: Cold Resistance (°C)
+    section: Players
+    description: Temperature players withstand without clothes. Lower is easier
+    enum: ["-40", "-30", "-25", "-20", "-15", "-10", "-5", "0", "5", "10", "15", "20"]
+    default: "0"
+  CREATURE_HOSTILITY:
+    label: Creatures
+    section: Difficulty
+    enum: [aggressive, passive, "off"]
+    enum_labels: {aggressive: Aggressive, passive: Only fight back, "off": Never hostile}
+    default: aggressive
+  CREATURE_STRENGTH:
+    label: Creature Damage
+    section: Difficulty
+    enum: ["0.25", "0.5", "1", "1.5", "2", "4"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "1": 100%, "1.5": 150%, "2": 200%, "4": 400%}
+    default: "1"
+  FOOD_SPOIL_SPEED:
+    label: Food Spoilage Rate
+    section: Difficulty
+    enum: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "0.75": 75%, "1": 100%, "1.25": 125%, "1.5": 150%, "2": 200%, "3": 300%, "4": 400%}
+    default: "1"
+  TOOL_DURABILITY:
+    label: Tool Durability
+    section: Difficulty
+    enum: ["0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4"]
+    enum_labels: {"0.5": 50%, "0.75": 75%, "1": 100%, "1.25": 125%, "1.5": 150%, "2": 200%, "3": 300%, "4": 400%}
+    default: "1"
+  MINING_SPEED:
+    label: Tool Mining Speed
+    section: Difficulty
+    enum: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "0.75": 75%, "1": 100%, "1.25": 125%, "1.5": 150%, "2": 200%, "3": 300%}
+    default: "1"
+  SAPLING_GROWTH:
+    label: Sapling Growth Time
+    section: Difficulty
+    enum: ["0.25", "0.5", "0.75", "1", "1.5", "2", "4", "8", "16"]
+    enum_labels: {"0.25": 25%, "0.5": 50%, "0.75": 75%, "1": 100%, "1.5": 150%, "2": 200%, "4": 400%, "8": 800%, "16": 1600%}
+    default: "1"
+  BLOCK_GRAVITY:
+    label: Falling Blocks
+    section: Difficulty
+    enum: [sandgravel, sandgravelsoil]
+    enum_labels: {sandgravel: Sand and gravel, sandgravelsoil: "Sand, gravel and soil"}
+    default: sandgravel
+  CAVE_INS:
+    type: boolean
+    label: Cave-ins
+    section: Difficulty
+    true_value: "on"
+    false_value: "off"
+    default: false
+  FIRE_SPREAD:
+    type: boolean
+    label: Fire Spreads
+    section: Difficulty
+    default: true
+  LIGHTNING_FIRES:
+    type: boolean
+    label: Lightning Starts Fires
+    section: Difficulty
+    default: false
+  UNDERGROUND_FARMING:
+    type: boolean
+    label: Underground Farming
+    section: Difficulty
+    description: Crops grow with artificial light at any depth
+    default: false
+  SEASONS:
+    label: Seasons
+    section: Seasons
+    enum: [enabled, spring, summer, fall, winter]
+    enum_labels: {enabled: "On", spring: Always spring, summer: Always summer, fall: Always fall, winter: Always winter}
+    default: enabled
+  DAYS_PER_MONTH:
+    label: Days per Month
+    section: Seasons
+    description: A year has 12 months. A game day takes 48 minutes
+    enum: ["3", "6", "9", "12", "20", "30"]
+    default: "9"
+  HARSH_WINTERS:
+    type: boolean
+    label: Harsh Winters
+    section: Seasons
+    description: Cold damages crops, and there are fewer animals in winter
+    default: true
+  TEMPORAL_STABILITY:
+    type: boolean
+    label: Temporal Stability
+    section: Temporal Stability
+    default: true
+  TEMPORAL_STORMS:
+    label: Temporal Storms
+    section: Temporal Stability
+    enum: ["off", veryrare, rare, sometimes, often, veryoften]
+    enum_labels: {"off": "Off", veryrare: Every 30 to 40 days, rare: Every 20 to 30 days, sometimes: Every 10 to 20 days, often: Every 5 to 10 days, veryoften: Every 3 to 6 days}
+    default: sometimes
+  STORM_SLEEPING:
+    type: boolean
+    label: Sleep Through Temporal Storms
+    section: Temporal Stability
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TEMPORAL_RIFTS:
+    label: Temporal Rifts
+    section: Temporal Stability
+    enum: [visible, invisible, "off"]
+    enum_labels: {visible: Visible, invisible: Invisible, "off": "Off"}
+    default: visible
+  GAME_MODE:
+    label: Game Mode
+    section: New World
+    description: Only for players who join for the first time
+    enum: [survival, creative]
+    default: survival
+  WORLD_SEED:
+    section: New World
+    description: Everything below only counts when the world is created. Leave empty for a random one
+  WORLD_SIZE:
+    label: World Size (blocks)
+    section: New World
+    enum: ["5120", "10240", "25600", "51200", "102400", "256000", "512000", "1024000", "2048000", "4096000", "8192000"]
+    default: "1024000"
+  WORLD_HEIGHT:
+    type: integer
+    label: World Height (blocks)
+    section: New World
+    enum: [128, 192, 256, 320, 384, 448, 512]
+    default: 256
+  STARTING_CLIMATE:
+    label: Starting Climate
+    section: New World
+    enum: [hot, warm, temperate, cool, icy]
+    default: temperate
+  WORLD_CLIMATE:
+    label: Climate Zones
+    section: New World
+    enum: [realistic, patchy]
+    enum_labels: {realistic: Cold in the north and hot in the south, patchy: Random patches}
+    default: realistic
+  POLAR_EQUATOR_DISTANCE:
+    label: Distance from Pole to Equator (blocks)
+    section: New World
+    enum: ["5000", "10000", "15000", "25000", "50000", "100000", "200000", "400000", "800000"]
+    default: "100000"
+  GRACE_TIMER:
+    label: Days Before Monsters Appear
+    section: New World
+    enum: ["0", "1", "2", "3", "4", "5", "10"]
+    default: "0"
+  LAND_COVER:
+    label: Land Cover
+    section: New World
+    description: The rest is ocean
+    enum: ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "0.95", "0.975", "1"]
+    enum_labels: {"0.1": 10%, "0.2": 20%, "0.3": 30%, "0.4": 40%, "0.5": 50%, "0.6": 60%, "0.7": 70%, "0.8": 80%, "0.9": 90%, "0.95": 95%, "0.975": 97.5%, "1": 100%}
+    default: "0.975"
+  FORESTATION:
+    label: Forests
+    section: New World
+    enum: ["-1", "-0.75", "-0.5", "-0.25", "0", "0.25", "0.5", "0.75", "1"]
+    enum_labels: {"-1": No trees, "-0.75": Much less, "-0.5": Less, "-0.25": Slightly less, "0": Normal, "0.25": Slightly more, "0.5": More, "0.75": Much more, "1": Forest world}
+    default: "0"
+  GLOBAL_TEMPERATURE:
+    label: Temperature
+    section: New World
+    enum: ["0.25", "0.5", "0.75", "1", "1.5", "2", "4"]
+    enum_labels: {"0.25": Snowball earth, "0.5": Very cold, "0.75": Cold, "1": Normal, "1.5": Hot, "2": Very hot, "4": Scorching hot}
+    default: "1"
+  GLOBAL_PRECIPITATION:
+    label: Rain
+    section: New World
+    enum: ["0.1", "0.25", "0.5", "1", "1.5", "2", "4"]
+    enum_labels: {"0.1": Hyperarid, "0.25": Arid, "0.5": Semi-arid, "1": Normal, "1.5": Humid, "2": Very humid, "4": Super humid}
+    default: "1"
