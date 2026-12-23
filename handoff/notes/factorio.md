@@ -1,16 +1,21 @@
-# factorio: notes (work in progress)
+# factorio: the agent's final report
 
-Image: factoriotools/factorio:stable (2.1.28 on 2026-12-21, auto-updated, 30M pulls, 133 MB download, 402 MB on disk). Source: https://github.com/factoriotools/factorio-docker. didstopia/factorio-server exists but was not compared in depth.
-Entrypoint /docker-entrypoint.sh, runs as root, chowns /factorio, drops to uid 845 with setpriv. jq, awk, curl are in the image.
+STATUS: READY TO TEST. The game itself was never started.
+Image: factoriotools/factorio:stable (2.1.28, updated 2026-12-21, 30M pulls, scripts at github.com/factoriotools/factorio-docker). 133 MB download, 402 MB on disk, game included. didstopia/factorio-server exists but was not looked into.
+Ports: 34197/udp (PORT, listens on the public port). RCON listens on 27015/tcp in the container with a random password (the image always does this); not published. No status query, so no player count.
+Files: api/games/factorio.yaml, scratchpad tests/factorio.json (3 runs).
+Verified: dry runs; `setup` plus the image's docker-dlc.sh ran in the image with defaults, awkward values twice, emptied values, every preset but one and a broken settings file. JSON was right each time. Setting names come from the image's example files, preset values from its map-gen-presets.lua.
 
-Findings (from the image's scripts and data/*.example.json)
-- PORT env sets the UDP port. RCON always listens in the container with a random password; the health check uses it. Don't publish it.
-- server-settings.json, server-adminlist.json, server-whitelist.json in /factorio/config: written by `setup` with jq.
-- Public listing without username and token stops the server, so setup must only turn it on with both.
-- The whitelist flag is always passed. Plan: remove the whitelist file when the form's list is empty.
-- `find $SAVES` = 0 saves: the image creates a world from map-gen-settings.json and map-settings.json. The game always loads the newest file in /factorio/saves.
-- Plan for several worlds: /factorio/saves is a symlink to /factorio/worlds/<name>.
-- Plan for presets: setup writes the preset's values (data/base/prototypes/map-gen-presets.lua) to the two json files, not PRESET, as it is unclear how PRESET mixes with other settings.
-- Mods: names go in mods/mod-list.json, UPDATE_MODS_ON_START=true downloads them (needs USERNAME and TOKEN), not their dependencies. update-mods.sh forgets to skip the built-in "recycler": set UPDATE_IGNORE=recycler.
+How it works
+- /factorio/saves is a link to /factorio/worlds/<world name>. The game loads the newest save there, autosaves included.
+- World settings only count when a world is created. The presets are copied into `setup` instead of using the image's PRESET, because it is unclear how that combines with other settings. A later game version may change them.
+- Admins and whitelist: names added in the game stay, names removed from the form go. With an empty list the whitelist file is removed.
+- UPDATE_IGNORE=recycler, because the image's mod updater doesn't know that built-in mod.
 
-Left: yaml, setup test without the game, test plan tests/factorio.json.
+For the test to show
+- That the game loads and saves through the link, and comes back with the same world after a restart.
+- That a missing whitelist file means nobody is blocked (the image always passes --use-server-whitelist).
+- That the map values (printed over RCON) match the form, e.g. run 2: height 128, width 2000, richness 3, seed 12345. The /config option names in the test are partly guesses; an error there is not a fault of the game.
+- Memory: request 1Gi and limit 4Gi are estimates.
+
+Not testable here: mods and the public list (need a Factorio account). Required mods of a mod are not found automatically.

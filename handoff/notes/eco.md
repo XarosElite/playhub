@@ -1,32 +1,20 @@
 # Eco (`eco`): handoff notes
 
-Status: in progress. No yaml or test plan yet.
+Status: READY TO TEST. `api/games/eco.yaml` and `scratchpad/tests/eco.json` are done. The game itself has not been started yet.
 
-## Findings
-- `indifferentbroccoli/eco-server-docker` doesn't exist (checked Docker Hub and their GitHub organisation).
-- Use the developer's own `strangeloopgames/eco-game-server:latest` (850k pulls, updated 2026-12-21, about 260 MB compressed, 715 MB unpacked). The game is in the image, nothing to download. Runs as root, has jq. WORKDIR /app, CMD `./EcoServer --nogui`, VOLUME /app/Storage.
-- Ports in Configs/Network.eco: game 3000/udp, web 3001/tcp (needed by the client), RCON 3002 and Steam 3003 (don't expose).
-- Settings are JSON in /app/Configs/<Name>.eco. The image only ships <Name>.eco.template. Holiday isn't valid JSON (`new Date(...)`), don't pass it to jq.
-- The server needs a login: `-userToken=<token>` (made on play.eco), or `-offline`. Source: strings in the EcoServer binary.
-- Env vars seen in the binary, not checked yet: ECO_REMOTE_ADDRESS, ECO_GAME_SERVER_PORT, ECO_WEB_SERVER_PORT, ECO_RCON_SERVER_PORT, ECO_STEAM_SERVER_PORT, ECO_ADMIN, ECO_SERVER_ID, ECO_STORAGE_TYPE.
-- mod.io mods: ids go in ModKit.eco `SubscribedMods`, `ModUpdateMode: Install`; they load after one more restart. Source: /app/Mods/README.md.
+## Choices and findings
+- Image `strangeloopgames/eco-game-server:latest` (the developer's own, about 260 MB, game included). `indifferentbroccoli/eco-server-docker` doesn't exist.
+- Findings come from the image's files and its decompiled server (scratchpad/eco/src, made with ilspycmd).
+- Login: `-userToken=` from play.eco/account, otherwise `-offline`. Players who are online in Eco are refused by an offline server (Client.AuthenticateOnline), so real use needs a token.
+- Settings are in /app/Storage/Configs (`-configDir`), changed with jq before each start. Other settings, in-game admins and the server's ID are kept.
+- Ports: game udp and web tcp, both listening on their public ports. RCON is off because its password is always empty.
+- GameSpeed, CollaborationLevel and SimulationLevel do nothing when only written to the file, so the multipliers are offered instead. The structural integrity presets copy the game's own table (StructuralIntegrityPresets.cs).
+- World size and seed are only written when Storage/<world>.eco doesn't exist.
+- Mods: /app/Mods links to the volume, and the game's own mod files there are links back to the image.
 
-## Plan
-- data_path /app/Storage; make /app/Configs and /app/Mods/UserCode links into it; write settings with jq in `setup`, starting from the templates.
+## Verified without the game
+- Dry run; setup with default, awkward and emptied values, an admin added in the game, a broken settings file, an existing world. .NET follows the linked mod folders.
 
 ## Left
-- Check keys, enums and env vars in the decompiled code (scratchpad/eco/src, made with ilspycmd), then yaml, dry run, setup test, scratchpad/tests/eco.json.
-
-## Doubts
-- What works without a token (`-offline`) is unknown.
-- Whether the server follows the links to Configs and UserCode must be tested.
-
-## Update 1 (from decompiled code, scratchpad/eco/src)
-- `-configDir=/app/Storage/Configs` moves the settings into the volume; templates are still read from /app/Configs, and keys missing in a file get the template's values.
-- ECO_GAME_SERVER_PORT and ECO_WEB_SERVER_PORT set the ports, so they can be the `env` of the two ports.
-- Token: `-userToken=...`; without one `-offline` starts the server unlisted, with Steam used to check players. `-offline` wins if both are given.
-- RCON only starts with a password; keep RconPassword empty. Switch UPnP off.
-- Network.eco also gets the server's ID and Passport: edit it, never replace it.
-- The presets GameSpeed, CollaborationLevel, SimulationLevel and StructuralIntegrityPreset do nothing when only written to Difficulty.eco (the GUI calculates the multipliers from them). Offer the multipliers (AdvancedGameSettings) instead.
-- World size and seed are in WorldGenerator.eco and only used when Storage/<SaveName>.eco doesn't exist.
-- .NET follows linked folders (tested), so /app/Mods can link to the volume, with __core__ linked back to the image's copy.
+- Run the test plan. Check memory (3Gi/8Gi is an estimate) and that Medium and Large worlds fit.
+- A real token and a player joining can't be tested without an account.

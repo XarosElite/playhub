@@ -1,0 +1,51 @@
+{
+ "download_gb": 8.2,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--follow",
+   "--exec",
+   "ps -eo args | grep '^[A-Z]:.*Shipping'; find / -name ServerSettings.ini -not -path '/proc/*' 2>/dev/null",
+   "--exec",
+   "cat /home/steam/server-files/Icarus/Saved/Config/WindowsServer/ServerSettings.ini /home/steam/server-files/Icarus/Saved/Config/WindowsServer/Engine.ini; ls -laR /home/steam/server-files/Icarus/Saved/PlayerData | head -40",
+   "--exec",
+   "ls -la /home/steam/server-files/Icarus/Saved/Logs; grep -iE 'prospect|SteamServerName|session|AsyncTask|error|save' /home/steam/server-files/Icarus/Saved/Logs/Icarus.log | head -80"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--follow",
+   "--restart",
+   "--set",
+   "SERVER_NAME=Bob's \"Test\", $HOME & Co /x",
+   "--set",
+   "SERVER_PASSWORD=itest-pass-1",
+   "--set",
+   "ADMIN_PASSWORD=itest&admin",
+   "--set",
+   "MAX_PLAYERS=12",
+   "--set",
+   "PROSPECT=OpenWorld_Styx",
+   "--set",
+   "PROSPECT_NAME=ItestWorld",
+   "--set",
+   "DIFFICULTY=3",
+   "--set",
+   "EMPTY_SECONDS=-1",
+   "--set",
+   "NOT_JOINED_SECONDS=-1",
+   "--set",
+   "SAVE_MINUTES=1",
+   "--set",
+   "FIBER_RESPAWN=false",
+   "--exec",
+   "ps -eo args | grep '^[A-Z]:.*Shipping'; find / -name ServerSettings.ini -not -path '/proc/*' 2>/dev/null",
+   "--exec",
+   "sleep 150; cat /home/steam/server-files/Icarus/Saved/Config/WindowsServer/ServerSettings.ini /home/steam/server-files/Icarus/Saved/Config/WindowsServer/Engine.ini; ls -laR /home/steam/server-files/Icarus/Saved/PlayerData | head -40",
+   "--exec",
+   "ls -la /home/steam/server-files/Icarus/Saved/Logs; grep -iE 'prospect|SteamServerName|session|AsyncTask|error|save' /home/steam/server-files/Icarus/Saved/Logs/Icarus.log | head -80"
+  ]
+ ]
+}

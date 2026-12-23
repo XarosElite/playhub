@@ -24,3 +24,5 @@ Check the arguments in the official README in serverfiles; write yaml; test setu
 - Not in the JSON: -activatecontent, -activateallcontent, -allowonlyplatform.
 - The first player to join becomes owner while the admin list file is empty; offer admin Steam IDs.
 - Server is 0.6 GB.
+
+## Update 3: yaml written (api/games/core_keeper.yaml). Left: test setup in the image, tests json, clean-up (volume, containers, image sdk:8.0). Query port = game port + 1 (SteamPlatform.cs InitializeServer).

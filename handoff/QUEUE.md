@@ -5,7 +5,7 @@ Status: [ ] waiting, [~] running, [x] done (with result)
 [x] quake3 (done by main, RUN OK)
 [t] minecraft [t] minecraft_bedrock [t] valheim [t] palworld [t] seven_days_to_die [t] project_zomboid [t] ark_survival_evolved [t] ark_survival_ascended [t] rust [t] conan_exiles
 [dup of conan_exiles] conan_exiles_enhanced (bOSS images/C) [t] the_forest C [t] sons_of_the_forest C [n] dont_starve_together L:dst [t] humanitz IB [t] v_rising IB:vrising [t] enshrouded IB [t] soulmask IB [~] icarus IB [t] vintage_story IB:vintagestory
-[t] necesse L:nec [t] unturned L:unt [t] hurtworld L:hw [t] craftopia L:ct [~] core_keeper L:ck [~] eco IB [t] bellwright IB (bOSS = Indifferent Broccoli) [~] windrose IB [~] factorio C/didstopia [~] satisfactory IB
+[t] necesse L:nec [t] unturned L:unt [t] hurtworld L:hw [t] craftopia L:ct [~] core_keeper L:ck [t] eco IB [t] bellwright IB (bOSS = Indifferent Broccoli) [~] windrose IB [~] factorio C/didstopia [~] satisfactory IB
 [~] terraria IB [~] starbound L:sb [ ] stationeers L:st [ ] colony_survival L:col [ ] mindustry C [ ] openra L:orar [ ] luanti L:luanti [ ] wurm_unlimited L:wurm [ ] rising_world L:rw [ ] avorion L:av
 [ ] star_rupture IB (bOSS = Indifferent Broccoli) [ ] romestead IB (bOSS = Indifferent Broccoli) [ ] counter_strike_2 joedwards32/cs2 [ ] counter_strike_16 L:cs [ ] counter_strike_source L:css [ ] team_fortress_2 L:tf2 [ ] left_4_dead L:l4d [ ] left_4_dead_2 L:l4d2 [ ] insurgency L:ins [ ] insurgency_sandstorm L:inss
 [ ] squad L:squad [ ] squad_44 L:squad44 [ ] arma_3 L:arma3 [ ] arma_reforger L:armar [ ] dayz L:dayz [ ] scp_secret_laboratory IB:scpsl [ ] garrys_mod L:gmod [ ] no_more_room_in_hell L:nmrih [ ] killing_floor L:kf [ ] killing_floor_2 L:kf2
@@ -25,3 +25,5 @@ AFTER ALL: review yamls, fix tests listed by minecraft/palworld agents, run all 
 - dont_starve_together: needs Klei token; when the queue is quiet run: python3 dst/try_offline.py (offline test, two runs)
 - v_rising (and others running as uid 1000): need volume writable by uid 1000 on k8s; maybe fsGroup: 1000 in kubernetes_backend
 - ark_survival_ascended: on HOLD, needs ~13 GB RAM (cap here 8Gi); try last, alone, or report as not testable here
+- ark_survival_evolved run 1 passed. HOLD: the_forest, humanitz, sons_of_the_forest are being fixed by their agents; take out when reported. Stop timeout now 120 s everywhere. Memory requests: compare with measured use before merge (palworld used 1.3 GB, asks 8)
+- eco: real use needs the owner's play.eco server token; tests run offline -> TELL USER
