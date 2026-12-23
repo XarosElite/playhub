@@ -1,7 +1,7 @@
 # AssettoServer, an open replacement for the game's own server, which can only be downloaded with a Steam account
 # that has the game. This one needs no files of the game. The names of the settings are from its source, version 0.0.54.
 name: Assetto Corsa
-category: Racing
+category: Racing & Vehicles
 note: Players join with Content Manager or a link from it. They need the cars and the track
 image: compujuckel/assettoserver:latest
 internal_port: 9600

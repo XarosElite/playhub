@@ -3,7 +3,7 @@
 # from the game: which DLCs and mods there are, and the roads. Without an address for them it gets those of the
 # plain map from an open project (github.com/LsHallo/ets2-dedicated-convoy-server).
 name: Euro Truck Simulator 2
-category: Building & Simulation
+category: Racing & Vehicles
 note: For convoys of up to 8 players. The first start downloads about 1.2 GB
 image: ghcr.io/gameservermanagers/gameserver:ets2
 internal_port: 27015

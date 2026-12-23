@@ -2,7 +2,7 @@
 # that sets up each race from a list; PlayHub writes that list (lua_config/sms_rotate_config.json). The names of the
 # settings are from the sample files and scripts that come with the server.
 name: Project CARS 2
-category: Racing
+category: Racing & Vehicles
 note: The game is no longer sold, but still works for those who have it. Needs a Steam login with Steam Guard turned off, so better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins
 image: ghcr.io/gameservermanagers/gameserver:pc2
 internal_port: 27015

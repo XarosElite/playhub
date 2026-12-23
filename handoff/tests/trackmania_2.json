@@ -1,0 +1,32 @@
+{
+ "download_gb": 0.3,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "900",
+   "--exec",
+   "sleep 5; awk '{print $2,$4}' /proc/net/udp /proc/net/tcp; ls -la UserData/Maps/ManiaExchange UserData/Packs; cat UserData/Maps/MatchSettings/playhub.txt; ps | grep Mania"
+  ],
+  [
+   "--timeout",
+   "900",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "SERVER_PASSWORD=a b$c",
+   "--set",
+   "MAX_PLAYERS=4",
+   "--set",
+   "TITLE=TMCanyon@nadeo",
+   "--set",
+   "TRACKS=22, https://tm.mania.exchange/maps/3/x, 999999999",
+   "--set",
+   "GAME_MODE=Cup",
+   "--set",
+   "WINNERS=2",
+   "--exec",
+   "sleep 5; awk '{print $2,$4}' /proc/net/udp /proc/net/tcp; ls -la UserData/Maps/ManiaExchange UserData/Packs; cat UserData/Maps/MatchSettings/playhub.txt; ps | grep Mania"
+  ]
+ ]
+}

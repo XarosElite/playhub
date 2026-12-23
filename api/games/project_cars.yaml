@@ -1,7 +1,7 @@
 # LinuxGSM installs the server into /data. It comes with a script that sets up each race from a list; PlayHub writes that
 # list (lua_config/sms_rotate_config.json). The names of tracks, car classes and settings are the server's own answers.
 name: Project CARS
-category: Racing
+category: Racing & Vehicles
 note: The game is no longer sold, but still works for those who have it
 image: ghcr.io/gameservermanagers/gameserver:pc
 internal_port: 27015

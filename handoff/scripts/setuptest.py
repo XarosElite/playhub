@@ -23,5 +23,5 @@ sums() { find "$@" -type f | sort | xargs -d '\\n' md5sum | md5sum; }
 ''')
 w("plan.sh",". /t/lib.sh\n"+text)
 a=[] if "--in" not in sys.argv else ["-v",os.path.abspath(sys.argv[sys.argv.index("--in")+1])+":/in:ro"]
-r=subprocess.call(["docker","run","--rm","--name",f"playhub-itest-{t}-setup","--memory","1g","--tmpfs","/data:exec","--tmpfs","/tmp:exec","-v",d+":/t",*a,"--entrypoint","bash",src["image"],"/t/plan.sh"])
+r=subprocess.call(["docker","run","--rm","--name",f"playhub-itest-{t}-setup","--memory","1g","--tmpfs","/data:exec","--tmpfs","/tmp:exec","-v",d+":/t",*a,"--user","0","--entrypoint",os.environ.get("SETUP_SH","bash"),src["image"],"/t/plan.sh"])
 subprocess.call(["rm","-rf",d]); sys.exit(r)
