@@ -61,10 +61,11 @@ setup: |
   # Unset, these have default passwords in the image, which it refuses to start with.
   export SERVER_PASSWORD= ADMIN_PASSWORD=
   # TEMPORARY DIAGNOSIS
-  sed -i '1a set -x' /scripts/servermanager.sh
   sed -i '/^chown .*APP_HOME"$/d' /entrypoint.sh
+  rm -rf /tmp/.X1-lock /tmp/.X11-unix; mkdir -m 1777 /tmp/.X11-unix
   [ -e /usr/bin/Xvfb.real ] || mv /usr/bin/Xvfb /usr/bin/Xvfb.real
   printf '#!/bin/sh\nsleep 60\nexec /usr/bin/Xvfb.real "$@"\n' > /usr/bin/Xvfb; chmod 755 /usr/bin/Xvfb
+  sed -i -e 's/^ *Xvfb :1 .*&$/& if [ -e \/tmp\/second ]; then for i in $(seq 120); do [ -S \/tmp\/.X11-unix\/X1 ] \&\& break; sleep 1; done; echo "EXPERIMENT display up after $i s"; fi/' -e '/^function startMain/,/^}/s/^    startServer$/    t=$SECONDS; startServer; echo "EXPERIMENT game ended by itself after $((SECONDS-t)) s, display late, no wait"; ps ax -o pid,etimes,args; pkill -x Xvfb; pkill Xvfb; sleep 5; pkill -f Xvfb; rm -rf \/tmp\/.X11-unix\/X1 \/tmp\/.X1-lock; touch \/tmp\/second; t=$SECONDS; startServer; echo "EXPERIMENT game ended again after $((SECONDS-t)) s, with wait"/' /scripts/servermanager.sh
 common_fields:
   - field: SERVER_NAME
     default: PlayHub The Forest Server
