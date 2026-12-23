@@ -1,0 +1,7 @@
+{
+ "download_gb": 0.9,
+ "runs": [
+  ["--restart", "--timeout", "1800", "--exec", "sleep 10; grep -v password /data/serverfiles/basewf/playhub.cfg; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/wfserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -20 | cut -c1-160"],
+  ["--timeout", "1800", "--set", "SERVER_NAME=Bob's \"x\" $HOME & y", "--set", "SERVER_PASSWORD=a b", "--set", "GAME_MODE=ctf", "--set", "MAPS=wfctf5, wfctf1", "--set", "BOTS=4", "--exec", "sleep 10; grep -v password /data/serverfiles/basewf/playhub.cfg; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/wfserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -20 | cut -c1-160"]
+ ]
+}

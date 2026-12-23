@@ -113,6 +113,8 @@ setup: |
   trap stop TERM INT
   if [ ! -f "$WINEPREFIX/system.reg" ]; then
       echo "PlayHub: Setting up Wine, which takes a minute"
+      # Wine only makes this folder itself if the one above it has the same owner.
+      mkdir -p "$WINEPREFIX"
       wineboot --init > /dev/null 2>&1
       wineserver -w
   fi
@@ -126,6 +128,7 @@ setup: |
   while kill -0 $server 2> /dev/null; do wait $server; done
   sleep 1
   kill %1 2> /dev/null
+  [ -s log.txt ] || tail -n 5 /tmp/playhub/wine.log
   wineserver -k
   exit $code
   EOF
