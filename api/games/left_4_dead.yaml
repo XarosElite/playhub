@@ -1,8 +1,9 @@
 # LinuxGSM installs the game into /data. It runs left4dead/cfg/server.cfg at every map, and that runs
 # playhub.cfg, which is written here. What players can vote on or a lobby brings along (map, mode,
 # difficulty) is only set at the start, or every new chapter would undo it. The game drops the mode from a +map
-# option, so a file does it. Without -nodefaultmap, srcds_run adds its own +map, which would win. Many settings known from guides (survivor_limit, sv_allow_votes, ammo_*) aren't here,
-# as the game hides them from its console ("Unknown command"), and it has no other way to set them.
+# option, so a file does it. Without -nodefaultmap, srcds_run adds its own +map, which would win.
+# Many settings known from guides (survivor_limit, sv_allow_votes, ammo_*) aren't here, as the game hides them from
+# its console ("Unknown command"), and it has no other way to set them.
 # The player limit is fixed by the game: 4, or 8 in Versus. -maxplayers does nothing.
 name: Left 4 Dead
 category: Shooters
