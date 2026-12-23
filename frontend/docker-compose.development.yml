@@ -1,6 +1,8 @@
 name: "frontend"
 services:
   frontend:
+    ports:
+      - "${FRONTEND_PORT:-4201}:4201"
     develop:
       watch:
         - action: rebuild
