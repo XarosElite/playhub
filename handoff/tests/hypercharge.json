@@ -1,0 +1,7 @@
+{
+ "download_gb": 0.3,
+ "runs": [
+  ["--restart", "--timeout", "1800", "--exec", "sleep 10; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/hcuserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | grep -E 'Browse|Presence|listening' | cut -c1-260; tr '\\0' ' ' < /proc/$(pgrep -f 'UnboxedServer-Linux' | tail -1)/cmdline"],
+  ["--timeout", "1800", "--set", "SERVER_NAME=Bob's \"x\" $HOME & y", "--set", "GAME_MODE=TDM", "--set", "MAP_LIST=Shed, Kitchen", "--set", "TIME_LIMIT=5", "--exec", "sleep 10; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/hcuserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | grep -E 'Browse|Presence|listening' | cut -c1-260; tr '\\0' ' ' < /proc/$(pgrep -f 'UnboxedServer-Linux' | tail -1)/cmdline"]
+ ]
+}
