@@ -1,5 +1,5 @@
 # Arma 3 (`arma_3`) handoff notes
-Status: research done, yaml in progress. Can't be tested here (needs a Steam login).
+Status: written. Setup tested in the image (defaults, odd values, emptied values, failed mission download) with setuptest.py. The game itself can't run here (needs a Steam login).
 
 ## Findings
 - Tested with steamcmd in the image, 2026-12-23: app 233780 with an anonymous login gives "No subscription"; Workshop item 450814997 (app 107410) gives "Failure".
