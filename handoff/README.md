@@ -25,9 +25,7 @@ Then go on with `[ ]`, run the test queue, and send failures back to be fixed.
 
 **Before merging**
 1. Every game: `OK` in `results/SUMMARY`, or clearly listed for the owner as not tested, and why.
-2. Fix tests: `test_servers.py::TestCreate::test_saves_the_server_then_queues_the_container` (Minecraft has more env now),
-   `test_palworld_maps_its_udp_port_and_env_names`, `test_palworld_settings_keep_the_udp_port_and_env_mapping`
-   (Palworld's port is now the public one).
+2. Done 12-23: the API suite passes in full on Postgres (1029 tests).
 3. Run every suite: API (SQLite and Postgres), worker (also with real Docker and k3s), frontend, Playwright, nginx, lint.
 4. Deployment repo: NetworkPolicy must allow the port range TCP and UDP plus each game's internal ports; storage and
    memory limits are too small for the big games. Volumes are on NFS: check that `chown` works and that uid 1000 can

@@ -69,8 +69,9 @@ class TestShippedCatalog:
     @pytest.mark.parametrize("game_type", sorted(g for g, game in config.GAMES.items() if game["command"]))
     def test_every_setup_script_is_valid_shell(self, game_type):
         env = config.GAMES[game_type]["env"]
-        for script in (env["PLAYHUB_SETUP"], env.get("PLAYHUB_LGSM_CONFIG", "")):
-            checked = subprocess.run(["sh", "-n"], input=script, capture_output=True, text=True)
+        # LinuxGSM reads its settings with bash.
+        for shell, script in (("sh", env["PLAYHUB_SETUP"]), ("bash", env.get("PLAYHUB_LGSM_CONFIG", ""))):
+            checked = subprocess.run([shell, "-n"], input=script, capture_output=True, text=True)
             assert checked.returncode == 0, checked.stderr
 
     def test_minecraft(self):

@@ -160,7 +160,7 @@ class TestStartup:
         yield
         # Some tests replace tables with hand-made legacy versions.
         with engine.begin() as conn:
-            for table in ("server_events", "server_shares", "servers"):
+            for table in ("server_events", "server_shares", "server_ports", "servers"):
                 conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
         type(Base.metadata).create_all(Base.metadata, engine)  # unpatched
 
