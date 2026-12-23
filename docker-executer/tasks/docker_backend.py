@@ -29,7 +29,10 @@ def _run_kwargs(name, spec):
     for entry in [spec, *spec.get("ports", [])]:
         for protocol in protocols(entry):
             published[f"{entry['internal_port']}/{protocol}"] = str(entry["port"]) if entry["port"] else None
-    kwargs = dict(image=spec["image"], name=name, environment=spec["env"], detach=True, ports=published)
+    kwargs = dict(image=spec["image"], name=name, environment=spec["env"], detach=True, ports=published,
+                  # PlayHub doesn't use the images' health checks, and LinuxGSM's can start a second copy of a game
+                  # that is still starting. Kubernetes ignores them too.
+                  healthcheck={"test": ["NONE"]})
     if spec.get("command"):
         kwargs.update(entrypoint=spec["command"], command=[])
     return kwargs

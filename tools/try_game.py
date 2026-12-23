@@ -45,7 +45,9 @@ def status(game, spec, host):
 
 
 def wait_until_ready(container, game, spec, args) -> bool:
-    wanted = {(protocol, entry["internal_port"]) for entry in [spec, *spec["ports"]] for protocol in protocols(entry)}
+    wanted = {(protocol, entry["internal_port"]) for entry in [spec, *spec["ports"]] for protocol in protocols(entry)
+              if entry.get("name") not in args.unchecked}
+    wanted = {(protocol, port) for protocol, port in wanted if protocol not in args.on_demand}
     started = time.monotonic()
     seen, missing, answer = 0, wanted, None
     while time.monotonic() - started < args.timeout:
@@ -76,6 +78,10 @@ def main():
     parser.add_argument("--port", type=int, default=21000, help="first public port")
     parser.add_argument("--timeout", type=int, default=900, help="seconds until it must be ready")
     parser.add_argument("--ready", help="regex its log must also match")
+    parser.add_argument("--on-demand", action="append", default=[], choices=["tcp", "udp"],
+                        help="don't check these ports: the game only opens them when a player joins")
+    parser.add_argument("--unchecked", action="append", default=[], metavar="PORT",
+                        help="don't check this one of `ports`: the game reserves it without using it")
     parser.add_argument("--exec", action="append", default=[], help="command to run in it once ready, e.g. to show its config")
     parser.add_argument("--restart", action="store_true", help="also check that it comes back after stopping it")
     parser.add_argument("--follow", action="store_true", help="print the whole log")
@@ -97,10 +103,10 @@ def main():
     client = docker.from_env(timeout=600)
     backend = DockerBackend(client)
     limit = int(parse_quantity(args.memory or game["resources"].get("memory_limit", "4Gi")))
-    # Give it the memory it would have on Kubernetes. (`client.containers` is a new object each time.)
+    # Give it the memory it would have on Kubernetes, and let it be the first to go if this machine runs out. (`client.containers` is a new object each time.)
     collection = client.containers
     run = collection.run
-    collection.run = lambda **kwargs: run(mem_limit=limit, memswap_limit=limit, **kwargs)
+    collection.run = lambda **kwargs: run(mem_limit=limit, memswap_limit=limit, oom_score_adj=1000, **kwargs)
     type(client).containers = property(lambda self: collection)
     ok = False
     container = None

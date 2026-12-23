@@ -63,6 +63,7 @@ class TestCreate:
         assert run == {
             "image": IMAGE, "name": "mc1", "ports": PORTS, "environment": ENV,
             "volumes": {"playhub-mc1-data": {"bind": "/data", "mode": "rw"}}, "detach": True,
+            "healthcheck": {"test": ["NONE"]},
         }
         row = server_row()
         assert row["state"] == "running"

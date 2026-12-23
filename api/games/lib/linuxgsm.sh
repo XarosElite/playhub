@@ -3,8 +3,15 @@
 # settings file; common.cfg is PlayHub's, <game>server.cfg is left to the owner.
 ph_lgsm_dir="/data/config-lgsm/$GAMESERVER"
 mkdir -p "$ph_lgsm_dir"
-printf '# Written by PlayHub at every start. Put your own settings in %s.cfg.\n%s\n' \
-    "$GAMESERVER" "$PLAYHUB_LGSM_CONFIG" > "$ph_lgsm_dir/common.cfg"
+{
+    printf '# Written by PlayHub at every start. Put your own settings in %s.cfg.\n' "$GAMESERVER"
+    # LinuxGSM's hourly update runs from cron, which doesn't have the container's env. It may restart the
+    # game, so the values the settings refer to go in here as well.
+    for ph_name in $(printf '%s' "$PLAYHUB_LGSM_CONFIG" | grep -oE '\$\{?[A-Z][A-Z0-9_]*' | tr -d '${' | sort -u); do
+        bash -c '[ -z "${!1+x}" ] || printf "%s=%q\n" "$1" "${!1}"' playhub "$ph_name"
+    done
+    printf '%s\n' "$PLAYHUB_LGSM_CONFIG"
+} > "$ph_lgsm_dir/common.cfg"
 unset PLAYHUB_LGSM_CONFIG
 # xz would unpack on every core of the machine at once, which takes more memory than small games get.
 export XZ_DEFAULTS=-T1
