@@ -1,0 +1,26 @@
+{
+ "download_gb": 0.05,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "300",
+   "--exec",
+   "sleep 5; cat /data/teeworlds/playhub.cfg | grep -v rcon; ls -A /data"
+  ],
+  [
+   "--timeout",
+   "300",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "GAME_MODE=lts",
+   "--set",
+   "SERVER_PASSWORD=a b",
+   "--set",
+   "MAPS=dm2, ctf1",
+   "--exec",
+   "sleep 5; cat /data/teeworlds/playhub.cfg | grep -v rcon; ls -A /data"
+  ]
+ ]
+}

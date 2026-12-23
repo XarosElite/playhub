@@ -6,7 +6,7 @@ category: Roleplay & Social
 note: Free mod for GTA San Andreas, for the clients of SA-MP and open.mp
 image: ghcr.io/gameservermanagers/gameserver:samp
 internal_port: 7777
-protocol: both
+protocol: udp
 port_env: GAME_PORT
 status_query: none
 data_path: /data

@@ -2,6 +2,8 @@
  "download_gb": 0.1,
  "runs": [
   [
+   "--unchecked",
+   "game",
    "--restart",
    "--timeout",
    "1200",
@@ -9,6 +11,8 @@
    "sleep 5; awk '{print $2}' /proc/net/udp; tail -16 /data/serverfiles/pcserver.cfg; cat /data/serverfiles/lua_config/sms_rotate_config.json; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/*-console.log | grep -v 'public IP' | cut -c1-200 | tail -40"
   ],
   [
+   "--unchecked",
+   "game",
    "--timeout",
    "1200",
    "--set",

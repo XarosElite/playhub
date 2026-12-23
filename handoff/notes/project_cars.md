@@ -5,3 +5,4 @@ Status: READY TO TEST through PlayHub. Started by hand in the image with our set
 - The server comes with race rotation in Lua (sms_rotate); PlayHub writes its config at every start, and only the marked lines of pcserver.cfg.
 - It uses 11 MB of memory. The game port only opens while a session runs.
 - The server escapes nothing in names, so " and \ are removed.
+- The game port is only opened once a player starts a session, so the test skips it.
