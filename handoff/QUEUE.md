@@ -36,5 +36,4 @@ AFTER ALL: review yamls, fix tests listed by minecraft/palworld agents, run all 
 - counter_strike_2: test last (60 GB download, 72 GB disk; there is room): needs a run in its plan. tell user: free Steam login token needed for internet players
 - 15:35 resumed too: conan_exiles, eco, stationeers. Left to resume: sons_of_the_forest, humanitz, soulmask
 - squad_44: big, test at the end with suggested_runs from its plan
-- icarus: on HOLD, an orphaned container playhub-try-icarus of the interrupted run still exists; remove it, then test
 - 12-23 16:20: tests moved to ports 22000+, because the orphaned icarus container holds 21000-21001
