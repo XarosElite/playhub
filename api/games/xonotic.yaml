@@ -1,0 +1,266 @@
+# LinuxGSM installs the game into /data. Its server.cfg gets one line that runs playhub.cfg, which is written again
+# at every start. Names and defaults are from the game's own xonotic-server.cfg, gametypes-server.cfg, mutators.cfg
+# and commands.cfg. The game has no password for joining a server.
+name: Xonotic
+category: Shooters
+note: Free game. The first start downloads about 1.2 GB. A server can't have a password
+image: ghcr.io/gameservermanagers/gameserver:xnt
+internal_port: 26000
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+setup: |
+  dir=/data/serverfiles/xntserver/data
+  ph_line "$dir/server.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  # In a quoted value the game reads $ as the start of a variable's name.
+  xnt() { printf '%s "%s"\n' "$1" "$(ph_escape_quotes "$(printf %s "$2" | tr -d '\r\n')" | sed 's/\$/$$/g')"; }
+  own() { [ -z "$2" ] || xnt "$1" "$2"; }
+  maps=$(printf '%s\n' "$MAPS" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_-' | sed '/^$/d' | paste -sd ' ' -)
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in server.cfg, below its exec line."
+      # This has to come first, as it changes many of the others.
+      [ "$OVERKILL" != 1 ] || echo "exec ruleset-overkill.cfg"
+      xnt port "$GAME_PORT"
+      xnt rcon_password ""
+      # LinuxGSM's server.cfg would send statistics about weapons to the makers.
+      xnt sv_weaponstats_file ""
+      xnt hostname "$SERVER_NAME"
+      # The game writes \n for a new line.
+      printf 'sv_motd "%s"\n' "$(ph_escape_quotes "$(printf %s "$MOTD" | tr -d '\r')" | sed 's/\$/$$/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')"
+      xnt sv_public "$PUBLIC"
+      xnt maxplayers "$MAX_PLAYERS"
+      xnt gametype "$GAME_MODE"
+      xnt g_maplist "$maps"
+      xnt g_maplist_shuffle "$SHUFFLE_MAPS"
+      xnt g_maplist_votable "$VOTE_MAPS"
+      xnt sv_vote_gametype "$VOTE_MODE"
+      xnt sv_vote_call "$ALLOW_VOTES"
+      xnt timelimit_override "${TIME_LIMIT:--1}"
+      xnt fraglimit_override "${SCORE_LIMIT:--1}"
+      xnt capturelimit_override "${CAPTURE_LIMIT:--1}"
+      xnt g_warmup "$WARMUP"
+      xnt minplayers "$BOTS_FILL"
+      xnt minplayers_per_team "$BOTS_FILL_TEAM"
+      xnt skill "$BOT_SKILL"
+      xnt teamplay_mode "$TEAM_DAMAGE"
+      xnt g_balance_teams "$BALANCE_TEAMS"
+      xnt sv_maxidle "$IDLE_KICK"
+      xnt g_powerups "$POWERUPS"
+      xnt g_instagib "$INSTAGIB"
+      xnt g_nix "$NIX"
+      xnt g_grappling_hook "$GRAPPLING_HOOK"
+      xnt g_jetpack "$JETPACK"
+      xnt g_dodging "$DODGING"
+      xnt g_vampire "$VAMPIRE"
+      xnt g_midair "$MIDAIR"
+      xnt g_cloaked "$CLOAKED"
+      own sv_gravity "$GRAVITY"
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Xonotic Server
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+    description: Spectators count as well
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+  PUBLIC: &switch
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server list
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [dm, tdm, duel, ctf, ca, ft, kh, ka, dom, lms, ons, as, nb, rc, cts, inv]
+    enum_labels:
+      dm: Deathmatch
+      tdm: Team Deathmatch
+      duel: Duel
+      ctf: Capture the Flag
+      ca: Clan Arena
+      ft: Freeze Tag
+      kh: Key Hunt
+      ka: Keepaway
+      dom: Domination
+      lms: Last Man Standing
+      ons: Onslaught
+      as: Assault
+      nb: Nexball
+      rc: Race
+      cts: Race CTS
+      inv: Invasion
+    default: dm
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: Leave empty for the map's own, 0 for no limit
+    min: 0
+    max: 1000
+  SCORE_LIMIT:
+    type: integer
+    label: Score to Win
+    section: Game
+    description: Leave empty for the map's own, 0 for no limit
+    min: 0
+    max: 10000
+  CAPTURE_LIMIT:
+    type: integer
+    label: Flags to Win
+    section: Game
+    description: Only for Capture the Flag. Leave empty for the map's own, 0 for no limit
+    min: 0
+    max: 1000
+  WARMUP:
+    <<: *switch
+    label: Warmup
+    section: Game
+    description: The match starts when most players are ready, or after 3 minutes
+  TEAM_DAMAGE:
+    label: Friendly Fire
+    section: Game
+    enum: ["4", "1", "2"]
+    enum_labels: {"4": Only pushes teammates, "1": "Off", "2": Full damage}
+    default: "4"
+  BALANCE_TEAMS:
+    <<: *switch
+    label: Balance Teams
+    section: Game
+    description: Puts new players in the smaller team instead of asking them
+    default: true
+  POWERUPS:
+    section: Game
+    description: Items that make players stronger for a while
+    enum: ["-1", "1", "0"]
+    enum_labels: {"-1": Set by the mode, "1": "On", "0": "Off"}
+    default: "-1"
+
+  BOTS_FILL:
+    type: integer
+    label: Fill Up with Bots To
+    section: Bots
+    description: Bots join until there are this many players, in modes without teams
+    default: 0
+    min: 0
+    max: 64
+  BOTS_FILL_TEAM:
+    type: integer
+    label: Fill Up Each Team with Bots To
+    section: Bots
+    description: The same in modes with teams
+    default: 0
+    min: 0
+    max: 32
+  BOT_SKILL:
+    type: integer
+    label: Bot Skill
+    section: Bots
+    default: 8
+    min: 0
+    max: 10
+
+  MAPS:
+    section: Maps
+    description: Map names separated by commas. Leave empty for all of the game's maps that fit the mode
+    placeholder: stormkeep, solarium, silentsiege
+  SHUFFLE_MAPS:
+    <<: *switch
+    label: Random Order
+    section: Maps
+    description: Otherwise in the order above
+    default: true
+  VOTE_MAPS:
+    type: integer
+    label: Maps to Vote On
+    section: Maps
+    description: How many are shown at the end of a match. 0 for no vote
+    default: 6
+    min: 0
+    max: 30
+  VOTE_MODE:
+    <<: *switch
+    label: Vote for the Mode
+    section: Maps
+    description: Players also choose the next game mode
+
+  INSTAGIB:
+    <<: *switch
+    label: InstaGib
+    section: Changed Rules
+    description: Everyone has a rifle that kills with one shot
+  OVERKILL:
+    <<: *switch
+    label: Overkill
+    section: Changed Rules
+    description: Strong weapons from the start and faster fights
+  NIX:
+    <<: *switch
+    label: No Items Xonotic
+    section: Changed Rules
+    description: Everyone has the same weapon, which changes now and then
+  GRAPPLING_HOOK:
+    <<: *switch
+    label: Grappling Hook
+    section: Changed Rules
+    description: Lets players pull themselves along
+  JETPACK:
+    <<: *switch
+    label: Jetpack
+    section: Changed Rules
+    description: Lets players fly
+  DODGING:
+    <<: *switch
+    label: Dodging
+    section: Changed Rules
+    description: A quick jump to the side
+  VAMPIRE:
+    <<: *switch
+    label: Vampire
+    section: Changed Rules
+    description: Damage to others is added to your own health
+  MIDAIR:
+    <<: *switch
+    label: Midair
+    section: Changed Rules
+    description: Only players in the air can be hurt
+  CLOAKED:
+    <<: *switch
+    label: Cloaked
+    section: Changed Rules
+    description: Players are almost invisible
+  GRAVITY:
+    type: integer
+    section: Changed Rules
+    description: Lower means higher jumps. Leave empty for the usual 800
+    min: 1
+    max: 5000
+
+  ALLOW_VOTES:
+    <<: *switch
+    label: Allow Votes
+    section: Players
+    description: Players can vote to kick someone, change the map and more
+    default: true
+  IDLE_KICK:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Players
+    description: 0 for never
+    default: 0
+    min: 0
+    max: 86400
