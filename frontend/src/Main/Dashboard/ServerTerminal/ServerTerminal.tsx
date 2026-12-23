@@ -4,7 +4,7 @@ import { IconMaximize, IconMinimize, IconTrash, IconTerminal } from "@tabler/ico
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
-import { getIdToken } from "../../../Auth/firebase";
+import { openAuthedSocket, WS_UNAUTHORIZED } from "../../../Api/Socket";
 
 import "@xterm/xterm/css/xterm.css";
 import classes from "./ServerTerminal.module.scss";
@@ -51,27 +51,11 @@ const ServerTerminal: React.FC<ServerTerminalProps> = ({ serverId, serverName })
 
     term.writeln(`\x1b[33mConnecting to interactive terminal for ${serverName}...\x1b[0m`);
 
-    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${wsProtocol}//${window.location.host}/api/servers/${encodeURIComponent(serverId)}/terminal`;
-
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-    // Keystrokes are only forwarded once the auth token has been sent.
-    let authenticated = false;
-
-    ws.onopen = async () => {
-      // Browsers can't set headers on websockets, so the API expects the
-      // Firebase ID token as the first message.
-      const token = await getIdToken();
-      if (!token || ws.readyState !== WebSocket.OPEN) {
-        ws.close();
-        return;
-      }
-      ws.send(token);
-      authenticated = true;
+    const ws = openAuthedSocket(`/servers/${encodeURIComponent(serverId)}/terminal`, () => {
       setConnected(true);
       term.writeln("\x1b[32mConnected to container session. Spawning interactive shell...\x1b[0m\r\n");
-    };
+    });
+    wsRef.current = ws;
 
     ws.onmessage = (event) => {
       term.write(event.data);
@@ -83,7 +67,7 @@ const ServerTerminal: React.FC<ServerTerminalProps> = ({ serverId, serverName })
     };
 
     ws.onclose = (event) => {
-      if (event.code === 4401) {
+      if (event.code === WS_UNAUTHORIZED) {
         term.writeln("\r\n\x1b[31m[Not authorized – sign in again]\x1b[0m");
       }
       term.writeln("\r\n\x1b[33m[Terminal session closed]\x1b[0m");
@@ -91,7 +75,7 @@ const ServerTerminal: React.FC<ServerTerminalProps> = ({ serverId, serverName })
     };
 
     const dataListener = term.onData((data) => {
-      if (authenticated && ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === WebSocket.OPEN) {
         ws.send(data);
       }
     });

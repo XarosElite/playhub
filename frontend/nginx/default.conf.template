@@ -1,0 +1,68 @@
+# Rendered at container start by the nginx image's entrypoint, which fills in
+# ${API_UPSTREAM} and ${NGINX_LOCAL_RESOLVERS} (from /etc/resolv.conf).
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
+# Behind another proxy (e.g. one that handles HTTPS), keep what it saw.
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ''      $scheme;
+}
+map $http_x_forwarded_host $forwarded_host {
+    default $http_x_forwarded_host;
+    ''      $http_host;
+}
+
+# A trailing slash here would replace the request's path.
+map "${API_UPSTREAM}" $api_upstream {
+    ~^(?<upstream>.*[^/])/*$ $upstream;
+}
+
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    # Client-side routes (/login, /server/<name>) are all index.html, which
+    # must not be cached: it names the current build's assets.
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    # Built files have a content hash in their name.
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+    }
+
+    location /api/ {
+        # Using a variable makes nginx look the API up per request rather than
+        # at startup, so it starts without the API and follows it when it moves.
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+        proxy_pass $api_upstream;
+        proxy_redirect off;
+
+        # Host and Origin reach the API as the browser sent them.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+
+        # Websockets (live updates, logs, terminals) can be quiet for a long time.
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+
+        # Sign-in responses carry cookies that can outgrow the 4k default.
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+    }
+}

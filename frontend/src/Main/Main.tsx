@@ -44,8 +44,16 @@ const Main = observer(() => {
     const authStore = useContext(AuthContext);
     const serverStore = useContext(ServerStoreContext);
     const user = authStore.user;
-    const displayName = user?.displayName || user?.email || "Account";
+    const displayName = user?.name || user?.email || "Account";
     
+    const signOut = () => {
+      authStore.signOut().catch(() => notifications.show({
+        title: 'Still signed in',
+        message: "Couldn't reach the PlayHub server to sign you out. Please try again.",
+        color: 'red',
+      }));
+    };
+
     // Navbar links
     const links = navLinks.map((item) => (
       <NavLink
@@ -102,7 +110,7 @@ const Main = observer(() => {
               <Menu.Target>
                 <UnstyledButton className={classes.userButton} aria-label="Account menu">
                   <Group gap="xs" wrap="nowrap">
-                    <Avatar src={user?.photoURL} alt={displayName} radius="xl" size="sm" color="green">
+                    <Avatar src={user?.picture} alt={displayName} radius="xl" size="sm" color="green">
                       {displayName.charAt(0).toUpperCase()}
                     </Avatar>
                     <Text size="sm" fw={600} visibleFrom="sm" truncate maw="12rem">{displayName}</Text>
@@ -112,9 +120,9 @@ const Main = observer(() => {
               </Menu.Target>
               <Menu.Dropdown>
                 <Menu.Label>Signed in as</Menu.Label>
-                <Text size="sm" px="sm" pb="xs" truncate>{user?.email}</Text>
+                <Text size="sm" px="sm" pb="xs" truncate>{user?.email || displayName}</Text>
                 <Menu.Divider />
-                <Menu.Item leftSection={<IconLogout size={16} stroke={1.5} />} onClick={authStore.signOut}>
+                <Menu.Item leftSection={<IconLogout size={16} stroke={1.5} />} onClick={signOut}>
                   Sign out
                 </Menu.Item>
               </Menu.Dropdown>

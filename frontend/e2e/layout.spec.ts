@@ -33,7 +33,7 @@ test.describe('layout', () => {
 
   test('works with reduced motion', async ({ page, backend }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await startSignedIn(page);
+    await startSignedIn(page, backend);
     await page.goto('/');
     await expect(page.locator('tr[data-row-id]')).toHaveCount(2);
     backend.servers = backend.servers.slice(1);

@@ -36,20 +36,21 @@ CMD ["npm", "run", "dev"]
 
 # ========================= production build =========================
 from base as prodbuild
-# Vite inlines VITE_* variables at build time (passed from .env by docker-compose).
-ARG VITE_FIREBASE_API_KEY
-ARG VITE_FIREBASE_AUTH_DOMAIN
-ARG VITE_FIREBASE_PROJECT_ID
-ARG VITE_FIREBASE_APP_ID
 COPY . .
 RUN npm run build
 
 # ========================= production =========================
 from nginx:alpine as production
 
+# Where /api is proxied to. Unused where something in front routes /api itself.
+ENV API_UPSTREAM=http://api:8000
+# Have the image's entrypoint fill in nginx/default.conf.template: the DNS
+# server from /etc/resolv.conf, and no variables other than these two.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+ENV NGINX_ENVSUBST_FILTER=^(API_UPSTREAM|NGINX_LOCAL_RESOLVERS)$
+
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=prodbuild /frontend/dist /usr/share/nginx/html
 
 EXPOSE 80
-# Change to build for prod
 CMD ["nginx", "-g", "daemon off;"]
-
