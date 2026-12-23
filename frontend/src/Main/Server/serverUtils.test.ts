@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_FILTERS, filterServers, formatMemory, isFiltered, serverAddress, serverPath, sortServers } from './serverUtils';
+import { DEFAULT_FILTERS, filterServers, formatMemory, hasUsage, isFiltered, serverAddress, serverPath, sortServers } from './serverUtils';
 import { FRIEND, makeLive, makeServer } from '../../test/utils';
 import { ServerState } from '../../Api/GameServer';
 
 describe('serverAddress / serverPath', () => {
   it('joins the host IP and the server port', () => {
     expect(serverAddress(makeServer({ Ports: { primary_port: 10007 } }), '203.0.113.7')).toBe('203.0.113.7:10007');
+    expect(serverAddress(makeServer({ Ports: { primary_port: 30007 } }), 'play.example.com')).toBe('play.example.com:30007');
   });
 
   it('routes by name, encoded', () => {
@@ -113,6 +114,12 @@ describe('sortServers', () => {
     expect(names(sortServers([a, b, c], 'Resources', 'desc'))).toEqual(['Bravo', 'charlie', 'alpha']);
   });
 
+  it('by memory when there are no CPU numbers', () => {
+    const noCpu = (server: typeof a, mem: number | null) => ({ ...server, Live: makeLive({ cpu_pct: null, mem_used_mb: mem }) });
+    expect(names(sortServers([noCpu(a, null), noCpu(b, 900), noCpu(c, 4000)], 'Resources', 'desc'))).toEqual(['charlie', 'Bravo', 'alpha']);
+    expect(names(sortServers([noCpu(b, 900000), c], 'Resources', 'desc'))).toEqual(['charlie', 'Bravo']);
+  });
+
   it('ties break by name', () => {
     expect(names(sortServers([c, b], 'GameType', 'asc'))).toEqual(['Bravo', 'charlie']);
     expect(names(sortServers([c, b], 'GameType', 'desc'))).toEqual(['Bravo', 'charlie']);
@@ -134,5 +141,18 @@ describe('formatMemory', () => {
     [null, '—'], [undefined, '—'], [0, '0 MB'], [512.4, '512 MB'], [1023, '1023 MB'], [1024, '1.0 GB'], [1536, '1.5 GB'], [8192, '8.0 GB'],
   ])('%s → %s', (value, expected) => {
     expect(formatMemory(value)).toBe(expected);
+  });
+});
+
+describe('hasUsage', () => {
+  const time = '2026-01-01T00:00:00Z';
+  it.each([
+    ['not running', null, false],
+    ['a current value', makeLive({ cpu_pct: 0, history: [] }), true],
+    ['only past values', makeLive({ cpu_pct: null, history: [{ time, cpu_pct: 3, mem_used_mb: null }] }), true],
+    ['never any', makeLive({ cpu_pct: null, history: [{ time, cpu_pct: null, mem_used_mb: 5 }] }), false],
+    ['no history', makeLive({ cpu_pct: null, history: undefined }), false],
+  ])('%s', (_name, live, expected) => {
+    expect(hasUsage(live, 'cpu_pct')).toBe(expected);
   });
 });

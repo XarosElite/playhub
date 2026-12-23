@@ -10,7 +10,7 @@ import { TopLevelServerType } from "../../Api/GameServer";
 import AnimatedNumber from "../../Shared/Components/AnimatedNumber";
 import RelativeTime from "../../Shared/Components/RelativeTime";
 import { fadeUp, stagger } from "../../Shared/motion";
-import { formatMemory } from "./serverUtils";
+import { formatMemory, hasUsage } from "./serverUtils";
 
 const StatCard: React.FC<{ icon: React.ReactNode; label: string; children: React.ReactNode; hint?: React.ReactNode }> =
     ({ icon, label, children, hint }) => (
@@ -34,9 +34,13 @@ const OverviewPanel: React.FC<{ server: TopLevelServerType }> = observer(({ serv
     const running = server.State === 'running';
     const history = (live?.history ?? []).map(point => ({
         time: format(new Date(point.time), 'h:mm:ss a'),
-        cpu: point.cpu_pct ?? 0,
-        memory: point.mem_used_mb ?? 0,
+        cpu: point.cpu_pct,
+        memory: point.mem_used_mb,
     }));
+    const hasCpu = hasUsage(live, 'cpu_pct');
+    const hasMemory = hasUsage(live, 'mem_used_mb');
+    // Before there's any history, the numbers may just not have arrived yet.
+    const collected = running && history.length > 1;
 
     return (
         <Stack gap="lg">
@@ -57,10 +61,10 @@ const OverviewPanel: React.FC<{ server: TopLevelServerType }> = observer(({ serv
                             ? <><AnimatedNumber value={live.players.online} /> <Text span c="dimmed" size="md">/ {live.players.max}</Text></>
                             : '—'}
                     </StatCard>
-                    <StatCard icon={<IconCpu size={20} />} label="CPU" hint="of the host">
+                    <StatCard icon={<IconCpu size={20} />} label="CPU" hint={collected && !hasCpu ? 'Not available' : 'of the host'}>
                         <AnimatedNumber value={running ? live?.cpu_pct : null} decimals={1} suffix="%" />
                     </StatCard>
-                    <StatCard icon={<IconDatabase size={20} />} label="Memory" hint={live?.mem_limit_mb ? `of ${formatMemory(live.mem_limit_mb)}` : undefined}>
+                    <StatCard icon={<IconDatabase size={20} />} label="Memory" hint={collected && !hasMemory ? 'Not available' : live?.mem_limit_mb ? `of ${formatMemory(live.mem_limit_mb)}` : undefined}>
                         {running && live ? formatMemory(live.mem_used_mb) : '—'}
                     </StatCard>
                     <StatCard icon={<IconClock size={20} />} label="Uptime">
@@ -69,22 +73,22 @@ const OverviewPanel: React.FC<{ server: TopLevelServerType }> = observer(({ serv
                 </SimpleGrid>
             </motion.div>
 
-            {running && history.length > 1 ? (
-                <SimpleGrid cols={{ base: 1, md: 2 }}>
-                    <Card withBorder radius="md" padding="md">
+            {collected && (hasCpu || hasMemory) ? (
+                <SimpleGrid cols={{ base: 1, md: hasCpu && hasMemory ? 2 : 1 }}>
+                    {hasCpu && <Card withBorder radius="md" padding="md">
                         <Text fw={600} mb="sm">CPU (last 2 minutes)</Text>
                         <AreaChart h={180} data={history} dataKey="time" series={[{ name: 'cpu', label: 'CPU %', color: 'green.5' }]}
                             withXAxis={false} withDots={false} curveType="monotone" yAxisProps={{ domain: [0, 'auto'] }} unit="%" />
-                    </Card>
-                    <Card withBorder radius="md" padding="md">
+                    </Card>}
+                    {hasMemory && <Card withBorder radius="md" padding="md">
                         <Text fw={600} mb="sm">Memory (last 2 minutes)</Text>
                         <AreaChart h={180} data={history} dataKey="time" series={[{ name: 'memory', label: 'Memory MB', color: 'teal.6' }]}
                             withXAxis={false} withDots={false} curveType="monotone" unit=" MB" />
-                    </Card>
+                    </Card>}
                 </SimpleGrid>
             ) : (
                 <Text size="sm" c="dimmed">
-                    {running ? 'Collecting resource history…' : 'Start the server to see live resource usage.'}
+                    {collected ? 'Resource usage isn\'t available for this server.' : running ? 'Collecting resource history…' : 'Start the server to see live resource usage.'}
                 </Text>
             )}
         </Stack>

@@ -141,6 +141,18 @@ describe('actions', () => {
     expect(api.deleteServer).toHaveBeenCalledWith('cid-mc1');
   });
 
+  it('a refused delete says why and stays on the page', async () => {
+    const user = userEvent.setup();
+    const detail = 'No game runtime is configured (set GAME_RUNTIME)';
+    api.deleteServer.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503, data: { detail } } });
+    open('/server/mc1');
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete server' }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/server/mc1');
+  });
+
   it('Share… opens the sharing tab', async () => {
     const user = userEvent.setup();
     open('/server/mc1');
@@ -160,6 +172,26 @@ describe('tabs', () => {
     expect(screen.getByText('of 8.0 GB')).toBeInTheDocument();
     expect(screen.getByText('2 hours')).toBeInTheDocument();
     expect(screen.getByText('CPU (last 2 minutes)')).toBeInTheDocument();
+  });
+
+  const samples = (cpu_pct: number | null, mem_used_mb: number | null) =>
+    [6000, 3000].map(ago => ({ time: new Date(Date.now() - ago).toISOString(), cpu_pct, mem_used_mb }));
+
+  it('overview without CPU numbers (Kubernetes) shows memory only', () => {
+    load([{ ...mine, Live: makeLive({ cpu_pct: null, history: samples(null, 1500) }) }]);
+    open('/server/mc1');
+    expect(screen.queryByText('CPU (last 2 minutes)')).not.toBeInTheDocument();
+    expect(screen.getByText('Memory (last 2 minutes)')).toBeInTheDocument();
+    expect(screen.getByText('Not available')).toBeInTheDocument();
+    expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
+  });
+
+  it('overview without any resource numbers', () => {
+    load([{ ...mine, Live: makeLive({ cpu_pct: null, mem_used_mb: null, history: samples(null, null) }) }]);
+    open('/server/mc1');
+    expect(screen.queryByText(/last 2 minutes/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Not available')).toHaveLength(2);
+    expect(screen.getByText("Resource usage isn't available for this server.")).toBeInTheDocument();
   });
 
   it('overview for a stopped server', () => {

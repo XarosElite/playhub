@@ -8,7 +8,7 @@ import { displayUserName } from "../../../Api/Users";
 import CopyAddress from "../../../Shared/Components/CopyAddress";
 import RelativeTime from "../../../Shared/Components/RelativeTime";
 import AnimatedNumber from "../../../Shared/Components/AnimatedNumber";
-import { formatMemory, serverAddress, serverPath } from "../../Server/serverUtils";
+import { formatMemory, hasUsage, serverAddress, serverPath } from "../../Server/serverUtils";
 import { isBusy, isRunning, useServerActions } from "../../Server/useServerActions";
 
 import classes from './ServerTable.module.scss';
@@ -21,7 +21,7 @@ const Detail: React.FC<{ label: string; children: React.ReactNode }> = ({ label,
 );
 
 /** Summary shown when a row is expanded. */
-const ServerExpansion: React.FC<{ server: TopLevelServerType; hostIp: string }> = ({ server, hostIp }) => {
+const ServerExpansion: React.FC<{ server: TopLevelServerType; host: string }> = ({ server, host }) => {
     const actions = useServerActions();
     const navigate = useNavigate();
     const running = isRunning(server);
@@ -41,7 +41,7 @@ const ServerExpansion: React.FC<{ server: TopLevelServerType; hostIp: string }> 
             )}
             <SimpleGrid cols={{ base: 2, sm: 3, xl: 6 }} spacing="lg">
                 <Detail label={`Address · ${server.Protocol.toUpperCase()}`}>
-                    <CopyAddress address={serverAddress(server, hostIp)} />
+                    <CopyAddress address={serverAddress(server, host)} />
                 </Detail>
                 <Detail label="Players">
                     <Text size="sm">
@@ -56,7 +56,9 @@ const ServerExpansion: React.FC<{ server: TopLevelServerType; hostIp: string }> 
                         : <Text size="sm">—</Text>}
                 </Detail>
                 <Detail label="Memory">
-                    <Text size="sm">{live ? `${formatMemory(live.mem_used_mb)} / ${formatMemory(live.mem_limit_mb)}` : '—'}</Text>
+                    <Text size="sm">{!live ? '—'
+                        : !hasUsage(live, 'mem_used_mb') ? 'Not available'
+                        : [live.mem_used_mb, live.mem_limit_mb].filter(mb => mb !== null).map(formatMemory).join(' / ')}</Text>
                 </Detail>
                 <Detail label="Created">
                     <RelativeTime date={server.Created} size="sm" />

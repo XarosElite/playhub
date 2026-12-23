@@ -80,6 +80,7 @@ export class FakePlayhub {
   down = false;
   /** Set to make creating and controlling servers fail, as with GAME_RUNTIME unset. */
   noRuntime = false;
+  publicHost = '203.0.113.7';
   /** Live sockets opened so far. */
   liveConnections = 0;
   private sessions = new Set<string>();
@@ -229,7 +230,7 @@ export class FakePlayhub {
     if (path === '/sys/info') {
       return json({ msg: { sys_info: { cpu_usage: 23.4, total_ram_gb: 31.2, used_ram_gb: 12.8, used_ram_pct: 41.0, time: new Date().toISOString() } } });
     }
-    if (path === '/sys/ip') return json({ msg: { ip: '203.0.113.7' } });
+    if (path === '/sys/ip') return json({ msg: { ip: this.publicHost } });
     if (path === '/users/') return json({ msg: this.users });
     if (path === '/servers/games') return json({ msg: GAMES });
     if ((match = path.match(/^\/job\/(.+)$/))) return json({ msg: { status: 3 } });

@@ -11,11 +11,12 @@ import { displayUserName } from "../../Api/Users";
 import RelativeTime from "../../Shared/Components/RelativeTime";
 import { fadeUp, stagger } from "../../Shared/motion";
 
-const EVENT: Record<ServerEventAction, { icon: React.ReactNode; color: string; text: (detail: string | null) => string }> = {
+const EVENT: Record<ServerEventAction, { icon: React.ReactNode; color: string; text: (detail: string | null) => string; systemText?: string }> = {
+    // systemText: when nobody did it, e.g. a game server that shut itself down.
     created: { icon: <IconCirclePlus size={14} />, color: 'green', text: () => 'created the server' },
-    started: { icon: <IconPlayerPlay size={14} />, color: 'green', text: () => 'started the server' },
-    stopped: { icon: <IconPlayerStop size={14} />, color: 'gray', text: () => 'stopped the server' },
-    restarted: { icon: <IconRestore size={14} />, color: 'blue', text: () => 'restarted the server' },
+    started: { icon: <IconPlayerPlay size={14} />, color: 'green', text: () => 'started the server', systemText: 'The server started' },
+    stopped: { icon: <IconPlayerStop size={14} />, color: 'gray', text: () => 'stopped the server', systemText: 'The server stopped' },
+    restarted: { icon: <IconRestore size={14} />, color: 'blue', text: () => 'restarted the server', systemText: 'The server restarted' },
     settings_updated: { icon: <IconSettings size={14} />, color: 'blue', text: d => `changed ${d ?? 'settings'}` },
     shared: { icon: <IconShare size={14} />, color: 'violet', text: d => `shared it with ${d}` },
     unshared: { icon: <IconUserMinus size={14} />, color: 'gray', text: d => `stopped sharing with ${d}` },
@@ -44,7 +45,7 @@ const ActivityTimeline: React.FC<{ serverId: string; refreshKey: string }> = ({ 
         <motion.div variants={stagger(0.04)} initial="hidden" animate="visible">
             <Timeline bulletSize={26} lineWidth={2}>
                 {events.map(event => {
-                    const meta = EVENT[event.action] ?? { icon: <IconBolt size={14} />, color: 'gray', text: () => event.action };
+                    const meta = EVENT[event.action] ?? { icon: <IconBolt size={14} />, color: 'gray', text: () => event.action, systemText: undefined };
                     const system = event.actor === null;
                     return (
                         <Timeline.Item
@@ -60,7 +61,7 @@ const ActivityTimeline: React.FC<{ serverId: string; refreshKey: string }> = ({ 
                                     )}
                                     <Text size="sm">
                                         {!system && <Text span fw={600}>{displayUserName(event.actor)} </Text>}
-                                        {meta.text(event.detail)}
+                                        {system && meta.systemText ? event.detail ?? meta.systemText : meta.text(event.detail)}
                                     </Text>
                                 </Group>
                                 <RelativeTime date={event.created} size="xs" c="dimmed" />

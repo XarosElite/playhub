@@ -247,7 +247,7 @@ const ServerTable = observer(() => {
                         allowMultiple: true,
                         expanded: { recordIds: expandedIds, onRecordIdsChange: setExpandedIds },
                         collapseProps: { transitionDuration: 220, transitionTimingFunction: 'ease' },
-                        content: ({ record }) => <ServerExpansion server={record} hostIp={systemInfoStore.systemIP} />,
+                        content: ({ record }) => <ServerExpansion server={record} host={systemInfoStore.systemIP} />,
                     }}
                 />
                 </div>

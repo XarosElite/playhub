@@ -1,8 +1,8 @@
-import { ServerState, TopLevelServerType } from "../../Api/GameServer";
+import { ServerLiveType, ServerState, TopLevelServerType } from "../../Api/GameServer";
 
-/** Address players connect to, e.g. 203.0.113.7:10000. */
-export function serverAddress(server: TopLevelServerType, hostIp: string): string {
-    return `${hostIp}:${server.Ports.primary_port}`;
+/** Address players connect to, e.g. 203.0.113.7:10000. The host may also be a name, like play.example.com. */
+export function serverAddress(server: TopLevelServerType, host: string): string {
+    return `${host}:${server.Ports.primary_port}`;
 }
 
 /** Route for a server's page. Names are unique and stable (IDs change once the container exists). */
@@ -63,7 +63,8 @@ const SORT_VALUE: Record<SortKey, (s: TopLevelServerType) => string | number> = 
     GameType: s => s.GameType,
     State: s => STATE_ORDER[s.State] ?? 9,
     Players: s => s.Live?.players?.online ?? -1,
-    Resources: s => s.Live?.cpu_pct ?? -1,
+    // By CPU; servers without CPU numbers come after those, by memory.
+    Resources: s => s.Live?.cpu_pct ?? (s.Live?.mem_used_mb ?? 0) / 1e9 - 1,
     Created: s => new Date(s.Created).getTime(),
 };
 
@@ -76,6 +77,15 @@ export function sortServers(servers: TopLevelServerType[], key: SortKey, directi
         if (av > bv) return sign;
         return a.Name.localeCompare(b.Name);
     });
+}
+
+/**
+ * Whether there are any numbers for a resource. Not every game runtime can
+ * measure everything: on Kubernetes there is no CPU usage, and no memory
+ * either without metrics-server.
+ */
+export function hasUsage(live: ServerLiveType | null, key: 'cpu_pct' | 'mem_used_mb'): boolean {
+    return !!live && (live[key] !== null || (live.history ?? []).some(point => point[key] !== null));
 }
 
 export function formatMemory(mb: number | null | undefined): string {
