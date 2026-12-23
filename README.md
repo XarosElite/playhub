@@ -147,6 +147,8 @@ PlayHub signs people in with OpenID Connect. List the providers you want in `OID
 | `OIDC_<ID>_NAME` | Text on the sign-in button. Default: the id, capitalised |
 | `OIDC_<ID>_SCOPES` | Default `openid email profile` |
 | `OIDC_<ID>_PROMPT` | What the provider should ask, e.g. `select_account` or `login`. Default: `select_account` for the id `google`, otherwise up to the provider |
+| `OIDC_<ID>_PUBLIC_URL` | Offer this provider at another address than `PUBLIC_URL`, see [Several addresses](#several-addresses) |
+| `OIDC_<ID>_ALLOWED_EMAILS` | Replaces `AUTH_ALLOWED_EMAILS` for this provider |
 | `OIDC_<ID>_TRUST_EMAIL` | `true` treats every email from this provider as verified. Default `false` |
 
 All providers also need:
@@ -200,6 +202,19 @@ OIDC_KEYCLOAK_ISSUER=https://keycloak.example.com/realms/home
 OIDC_KEYCLOAK_CLIENT_ID=playhub
 OIDC_KEYCLOAK_CLIENT_SECRET=...
 ```
+
+### Several addresses
+
+PlayHub can be open at more than one address, each with its own providers. For example, Google on the internet and Authentik at home:
+
+```bash
+PUBLIC_URL=https://playhub.example.com
+OIDC_PROVIDERS=google,authentik
+OIDC_GOOGLE_ALLOWED_EMAILS=you@gmail.com,friend@gmail.com
+OIDC_AUTHENTIK_PUBLIC_URL=http://playhub.lan
+```
+
+A provider only works at its own address, and its redirect URI is there too, here `http://playhub.lan/api/auth/callback/authentik`. Someone who uses both gets two accounts, unless both providers give the same verified email address.
 
 ### Moving from Firebase
 
