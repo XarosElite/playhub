@@ -1,0 +1,32 @@
+{
+ "download_gb": 1.5,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--exec",
+   "sleep 20; S=$(ls /tmp/tmux-* | head -3); sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/qlserver-console.log | tr -d '\\r' | cut -c1-200 | head -150; cat /data/serverfiles/baseq3/access.txt; awk '{print $2,$4}' /proc/net/udp /proc/net/tcp; ls -a /data /data/.quakelive 2>/dev/null"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "SERVER_PASSWORD=pw_1",
+   "--set",
+   "MAX_PLAYERS=8",
+   "--set",
+   "GAME_MODE=ca",
+   "--set",
+   "MAPS=campgrounds, asylum",
+   "--set",
+   "ADMINS=76561198000000001",
+   "--set",
+   "VOTE_MODE=false",
+   "--exec",
+   "sleep 20; S=$(ls /tmp/tmux-* | head -3); sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/qlserver-console.log | tr -d '\\r' | cut -c1-200 | head -150; cat /data/serverfiles/baseq3/access.txt; awk '{print $2,$4}' /proc/net/udp /proc/net/tcp; ls -a /data /data/.quakelive 2>/dev/null"
+  ]
+ ]
+}

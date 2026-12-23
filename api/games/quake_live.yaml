@@ -1,0 +1,207 @@
+# LinuxGSM installs the game into /data. baseq3/qlserver.cfg gets one line that runs playhub.cfg, which is written
+# again at every start. The rules of a match (time limit and such) belong to the game's modes, which overwrite what
+# a config says, so there are no fields for them. All of this is explained in the game's own server_readme.txt.
+name: Quake Live
+category: Shooters
+note: The first start downloads about 1 GB
+image: ghcr.io/gameservermanagers/gameserver:ql
+internal_port: 27960
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+setup: |
+  dir=/data/serverfiles/baseq3
+  ph_line "$dir/qlserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  ql() { printf 'set %s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  list() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+
+  # One "map|mode" per line. The game comes with a list for most modes, the others are in the list of everything.
+  pool=$dir/playhub_mappool.txt
+  case "$GAME_MODE" in
+      all) mode= first=ffa ;;
+      *) mode=$GAME_MODE first=$GAME_MODE ;;
+  esac
+  if [ -n "$(list "$MAPS" 'A-Za-z0-9_|-')" ]; then
+      list "$MAPS" 'A-Za-z0-9_|-' | sed "/|/!s/\$/|$first/" > "$pool"
+  elif [ -f "$dir/mappool_$mode.txt" ]; then
+      tr -d '\r' < "$dir/mappool_$mode.txt" > "$pool"
+  else
+      tr -d '\r' < "$dir/mappool.txt" | grep "|$mode" | grep -v '^#' > "$pool"
+  fi
+  # 8 stops votes for a mode that isn't in the list.
+  votes=0
+  [ "$VOTE_MODE" = 1 ] || votes=$((votes + 8))
+  [ "$VOTE_MAP" = 1 ] || votes=$((votes + 1 + 4))
+  [ "$VOTE_KICK" = 1 ] || votes=$((votes + 16))
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in qlserver.cfg, below its exec line."
+      ql net_ip ""
+      ql net_port "$GAME_PORT"
+      ql net_strict 1
+      # Remote control and live statistics need TCP ports that aren't open.
+      ql zmq_rcon_enable 0
+      ql zmq_rcon_password ""
+      ql zmq_stats_enable 0
+      ql sv_hostname "$SERVER_NAME"
+      ql g_password "$SERVER_PASSWORD"
+      ql sv_maxClients "$MAX_PLAYERS"
+      ql sv_privateClients "$RESERVED_SLOTS"
+      ql sv_privatePassword "$RESERVED_PASSWORD"
+      ql sv_tags "$TAGS"
+      ql sv_mapPoolFile playhub_mappool.txt
+      ql g_accessFile access.txt
+      ql g_allowVote "$ALLOW_VOTES"
+      ql g_voteFlags "$votes"
+      ql g_voteLimit "$VOTE_LIMIT"
+      ql g_allowVoteMidGame "$VOTE_MID_GAME"
+      ql g_allowSpecVote "$SPECTATOR_VOTES"
+      ql sv_warmupReadyPercentage "$READY_SHARE"
+      ql g_warmupDelay "$WARMUP_DELAY"
+      ql g_warmupReadyDelay "$READY_DELAY"
+      ql g_inactivity "$IDLE_KICK"
+      ql g_alltalk "$ALL_TALK"
+      ql serverstartup startRandomMap
+  } > "$dir/playhub.cfg"
+
+  # The game writes admins made in the game to the same file, so only those from the form are changed.
+  access=$dir/access.txt mine=$dir/.playhub-access
+  touch "$access" "$mine"
+  { list "$ADMINS" 0-9 | sed 's/$/|admin/'; list "$MODERATORS" 0-9 | sed 's/$/|mod/'; } > "$mine.new"
+  { grep -vxFf "$mine" "$access" | grep -vxFf "$mine.new"; cat "$mine.new"; } > "$access.playhub"
+  cat "$access.playhub" > "$access"
+  mv "$mine.new" "$mine"
+  rm -f "$access.playhub"
+
+  # The game downloads these at every start.
+  { echo "# Written by PlayHub at every start."; list "$WORKSHOP_ITEMS" 0-9; } > "$dir/workshop.txt"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Quake Live Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+fields:
+  TAGS:
+    label: Search Tags
+    description: Separated by commas. Players can search for them in the server list
+  ADMINS:
+    label: Admin Steam IDs
+    description: 64-bit Steam IDs separated by commas. They can use /kick, /ban and the like
+    placeholder: "76561198000000000"
+  MODERATORS:
+    label: Moderator Steam IDs
+    description: 64-bit Steam IDs separated by commas
+
+  GAME_MODE:
+    label: Game Mode
+    section: Maps
+    enum: [all, ffa, duel, tdm, ca, ctf, ft, dom, race]
+    enum_labels: {all: Mixed, ffa: Free for All, duel: Duel, tdm: Team Deathmatch, ca: Clan Arena, ctf: Capture the Flag, ft: Freeze Tag, dom: Domination, race: Race}
+    default: ffa
+  MAPS:
+    section: Maps
+    description: Map names separated by commas, instead of all maps of the mode. Write map|mode for another mode
+    placeholder: campgrounds, bloodrun, asylum|ca
+  WORKSHOP_ITEMS:
+    label: Workshop Items
+    section: Maps
+    description: Steam Workshop numbers separated by commas. Add new maps to the list above as well
+
+  ALLOW_VOTES: &switch
+    type: boolean
+    label: Allow Votes
+    section: Votes
+    description: Players can vote on what happens
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_MAP:
+    <<: *switch
+    label: Vote for a Map
+    description: Also on the next map
+  VOTE_MODE:
+    <<: *switch
+    label: Vote for Another Mode
+    description: Turn it off to stay with the mode above
+  VOTE_KICK:
+    <<: *switch
+    label: Vote to Kick
+    description: Players can vote someone out
+  VOTE_LIMIT:
+    type: integer
+    label: Votes per Player and Map
+    section: Votes
+    description: 0 for no limit
+    default: 0
+    min: 0
+    max: 100
+  VOTE_MID_GAME:
+    <<: *switch
+    label: Votes During a Match
+    description: Otherwise only before and after
+    default: false
+  SPECTATOR_VOTES:
+    <<: *switch
+    label: Spectators Can Start Votes
+    description: Otherwise only players
+    default: false
+
+  READY_SHARE:
+    type: number
+    label: Players That Must Be Ready
+    section: Players
+    description: Share of the players, from 0 to 1, before a match starts
+    default: 0.51
+    min: 0
+    max: 1
+  WARMUP_DELAY:
+    type: integer
+    label: Wait for Players (seconds)
+    section: Players
+    description: Shortest time before a match starts
+    default: 15
+    min: 0
+    max: 600
+  READY_DELAY:
+    type: integer
+    label: Start Anyway After (seconds)
+    section: Players
+    description: Counted from the first player who is ready. 0 for never
+    default: 0
+    min: 0
+    max: 3600
+  IDLE_KICK:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Players
+    description: 0 for never
+    default: 0
+    min: 0
+    max: 86400
+  ALL_TALK:
+    <<: *switch
+    label: Voice Chat Between Teams
+    section: Players
+    description: Otherwise only your own team hears you during a match
+    default: false
+  RESERVED_SLOTS:
+    type: integer
+    label: Reserved Slots
+    section: Players
+    description: Places that need the password below
+    default: 0
+    min: 0
+    max: 64
+  RESERVED_PASSWORD:
+    type: password
+    label: Password for Reserved Slots
+    section: Players
