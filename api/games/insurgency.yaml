@@ -1,6 +1,7 @@
 # LinuxGSM installs the game into /data. Every map runs insurgency/cfg/insserver.cfg, and that runs
-# playhub.cfg, which is written here. When a game starts on the map, it runs cfg/server_<mode>.cfg, or its own default_server_<mode>.cfg if there is none. Those set
-# round times, supply and bots, so such settings only last if they are written there.
+# playhub.cfg, which is written here. When a game starts on the map, it runs cfg/server_<mode>.cfg, or its
+# own default_server_<mode>.cfg if there is none. Those set round times, supply and bots, so such settings
+# only last if they are written there.
 name: Insurgency (2014)
 category: Shooters
 note: The first start downloads about 5 GB. This is the game from 2014, not Insurgency Sandstorm
