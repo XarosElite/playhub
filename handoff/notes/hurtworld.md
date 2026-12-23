@@ -42,3 +42,8 @@ The lists under Left and Doubts below are from the start and are done, except th
 - All commands in setup exist in the decompiled ConsoleManager.cs. Download 1.3 GB (steamcmd.net), 3.7 GB installed.
 - Only the real test can show: `-logfile /dev/stdout`, saving within the 30 s Docker and LinuxGSM allow, Workshop mods, memory (3Gi/8Gi is a guess).
 - Decompiled source stays in scratchpad/hw/src for fixes; the game files were deleted.
+
+## Update 3: real run 2 failed (results/hurtworld.txt)
+- Cause: WORKSHOP_MODS. The game's own download of 2015422570 ended in k_EResultTimeout. The game then hangs for good before hosting
+  (ModManagerCommon.AddWorkshopModAsync calls Disconnect instead of Quit). No restart loop, no other setting involved.
+- Run 1: RSS 2.2 GB, stop took 58 s. Working on: downloading mods with SteamCMD before the start, and not starting without them.

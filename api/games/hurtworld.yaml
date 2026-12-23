@@ -51,6 +51,12 @@ setup: |
           echo "PlayHub: saving the world and stopping"
           tell quit
       fi
+      # The game hangs for good when it can't update a mod. PlayHub starts it again within a minute.
+      if [ "$SECONDS" -lt 900 ] && [ $((SECONDS % 10)) = 0 ] &&
+          grep -qaE 'Failed to download mod!|Downloading mod [0-9]+ timed out' /data/log/console/hwserver-console.log 2> /dev/null; then
+          echo "PlayHub: the game could not download a mod, starting it again"
+          kill -KILL "$game"
+      fi
       sleep 1
   done
   rm -f runtimeexec.cfg
@@ -61,6 +67,26 @@ setup: |
   text() { printf '%s' "$1" | tr '\r\n\t;"' "   ,'"; }
   flag() { [ "$2" = true ] && echo "$1 1" || echo "$1 0"; }
   ids() { printf '%s' "$2" | grep -oE '[0-9]+' | awk -v command="$1" '!seen[$0]++ { print command, $0 }'; }
+
+  # The game's own downloads of mods and maps often time out, so SteamCMD gets them, and the updates.
+  map=$(printf '%s' "$MAP" | tr -cd 'A-Za-z0-9_-' | tr 'A-Z' 'a-z')
+  case "$map" in w-*) items=$(ids '' "$WORKSHOP_MODS $map") ;; *) items=$(ids '' "$WORKSHOP_MODS") ;; esac
+  missing() { for id in $items; do ls "$dir/steamapps/workshop/content/393420/$id"/*.win64.m?? > /dev/null 2>&1 || echo "$id"; done; }
+  if [ -n "$items" ]; then
+      for try in 1 2 3; do
+          set -- +force_install_dir "$dir" +login anonymous
+          for id in $items; do set -- "$@" +workshop_download_item 393420 "$id"; done
+          HOME=/data timeout 1200 steamcmd "$@" +quit < /dev/null
+          [ -n "$(missing)" ] || break
+          sleep 5
+      done
+      if [ -n "$(missing)" ]; then
+          echo "PlayHub: these Steam Workshop items could not be downloaded:" $(missing)
+          echo "PlayHub: check their numbers in the settings, they must be for Hurtworld. Trying again in a minute."
+          sleep 60
+          exit 1
+      fi
+  fi
 
   # PlayHub's settings are a block at the top, the owner's own lines go below it.
   begin='// PlayHub begin. Rewritten at every start, put your own commands below the end.'
@@ -104,7 +130,6 @@ setup: |
       flag chatconnectionmessagesenabled "$CHAT_JOIN_MESSAGES"
       flag chatdeathmessagesenabled "$CHAT_DEATH_MESSAGES"
       echo "autobackupinterval $((BACKUP_INTERVAL_HOURS * 3600))"
-      map=$(printf '%s' "$MAP" | tr -cd 'A-Za-z0-9_-')
       echo "host $GAME_PORT ${map:-nullius}"
       echo "$end"
       cat "$cfg.own"
@@ -154,7 +179,7 @@ fields:
   WORKSHOP_MODS:
     label: Workshop Mods
     section: World
-    description: Steam Workshop numbers, separated by commas. A world doesn't load any more without the mods it was saved with
+    description: Steam Workshop numbers, separated by commas. The server doesn't start if one can't be downloaded, or without the mods its world was saved with
   DAY_MINUTES:
     type: integer
     label: Day Length (minutes)

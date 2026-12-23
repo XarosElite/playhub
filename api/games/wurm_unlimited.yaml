@@ -179,7 +179,7 @@ common_fields:
     default: PlayHub Wurm Server
   - SERVER_PASSWORD
   - field: ADMIN_PASSWORD
-    description: Unlocks the server settings in the game for whoever knows it. Leave empty to keep them locked
+    description: Whoever knows it can change server settings in the game. No spaces. Leave empty to turn that off
   - field: MAX_PLAYERS
     default: 20
     max: 200
