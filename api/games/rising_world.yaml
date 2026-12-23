@@ -162,7 +162,7 @@ fields:
     type: integer
     label: Restart Every (hours)
     description: The game's makers advise a restart every 24 hours. Players are warned in the chat. 0 for never
-    default: 24
+    default: 0
     min: 0
     max: 720
   SERVER_CONTACT:
