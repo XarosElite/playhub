@@ -5,7 +5,8 @@ Working notes for whoever (person or agent) continues this branch. Delete this f
 **Goal.** Add the owner's list of about 100 games (`QUEUE.md`) the way Minecraft and Palworld are done: one
 `api/games/<type>.yaml` per game, with the settings a person would want to change. One agent per game, about 10 at a
 time. Agents only write; the real tests run from one queue afterwards, because the test machine has 15 GB RAM and slow
-disks. Nothing gets pushed or merged without asking the owner.
+disks. The owner wants this branch kept pushed to GitHub (the repo is public: no secrets
+or personal details). Never merge without asking: merging to `main` deploys.
 
 **Where things are**
 - `QUEUE.md`: every game. `[ ]` waiting, `[~]` being written, `[t]` written and in the test queue, `[n]` written but
@@ -15,7 +16,7 @@ disks. Nothing gets pushed or merged without asking the owner.
 - `tests/<type>.json`: the real-run test plan per game. `results/SUMMARY`: outcomes so far (a game with an old hash was
   changed since and needs a new run). Only OK there means the real game ran.
 - `scripts/`: `try.py` (one real run, shares RAM between runs), `testqueue.py` (runs all plans in `tests/READY`, skips
-  `tests/HOLD`), `next.sh` (move the queue on), `save.sh` (copies all this here and commits). They have the scratch
+  `tests/HOLD`), `next.sh` (move the queue on), `save.sh` (copies all this here, commits and pushes). They have the scratch
   folder's path at the top: change `S`/`R` if it is gone, and copy `tests/`, `QUEUE.md` and `BRIEF.md` back into it.
 - `../api/games/README.md` explains the yaml keys, `../tools/try_game.py` starts one game for real.
 
