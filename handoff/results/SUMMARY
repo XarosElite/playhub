@@ -46,3 +46,6 @@ unreal_tournament_99 8340b1a45008ce933d593b9ae9632bf302fd01f0 OK runs=[0, 0] 18:
 star_rupture fbb745b4dc0e1bfb2e947c1c0fa85ee8cbf966e0 OK runs=[0, 0] 18:08
 terraria 8e73eca1932757d522b3c196f4ae34063484aaaa OK runs=[0, 0, 0] 18:11
 unreal_tournament_2004 ca54a9ea3db629c864426b5aeefb75f1235d4e63 FAILED runs=[1] 18:30
+euro_truck_simulator_2 cfc36cacf1e6749f2d326572f15a7537c2236118 FAILED runs=[-2] 18:45
+quake_live 8d57a8f851efc2cd4360e07e2560e0eb9cc3ad8f FAILED runs=[-2] 18:45
+american_truck_simulator 275b5b42bff8b7fe063a15570658c1a8b1766e60 FAILED runs=[-2] 18:45

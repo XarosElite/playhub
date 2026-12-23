@@ -17,6 +17,8 @@ resources:
 linuxgsm:
   config: |
     port="${GAME_PORT}"
+    # These two only count from the start of the game on, so not in a file that it reads later.
+    startparameters="+set net_port ${GAME_PORT} +set sv_maxclients ${MAX_PLAYERS} +exec ${servercfg}"
 setup: |
   dir=/data/serverfiles/baseq3
   ph_line "$dir/qlserver.cfg" "exec playhub.cfg" "exec playhub.cfg"

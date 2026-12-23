@@ -5,3 +5,4 @@ Status: READY TO TEST through PlayHub. Same yaml as euro_truck_simulator_2, whos
 - Files put into the volume by hand stay as long as PlayHub has not downloaded any itself.
 - server_config.sii is written again at every start, so changes by hand are lost.
 - Both yamls were made with scratchpad/ets/gen.py.
+- The game port itself never shows up as open, only the query port (players connect through Steam). The test waits for "Session running".

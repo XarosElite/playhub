@@ -1,0 +1,26 @@
+{
+ "download_gb": 1.1,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--exec",
+   "sleep 30; cat /data/serverfiles/Tower/Saved/Config/LinuxServer/TowerServer.ini; find /data/serverfiles/Tower -newer /data/serverfiles/Tower/Binaries/Linux/tuserver.ini -type f | head -20; awk '{print $2}' /proc/net/udp; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/tuserver-console.log | grep -iE 'token|title|condo|admin|port|error|ini' | cut -c1-200 | head -50"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "MAX_PLAYERS=8",
+   "--set",
+   "CONDO=C_Studio",
+   "--set",
+   "ADMINS=76561190000000001, 76561190000000002",
+   "--exec",
+   "sleep 30; cat /data/serverfiles/Tower/Saved/Config/LinuxServer/TowerServer.ini; find /data/serverfiles/Tower -newer /data/serverfiles/Tower/Binaries/Linux/tuserver.ini -type f | head -20; awk '{print $2}' /proc/net/udp; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/tuserver-console.log | grep -iE 'token|title|condo|admin|port|error|ini' | cut -c1-200 | head -50"
+  ]
+ ]
+}

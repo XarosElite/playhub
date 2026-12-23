@@ -46,7 +46,7 @@ def status(game, spec, host):
 
 def wait_until_ready(container, game, spec, args) -> bool:
     wanted = {(protocol, entry["internal_port"]) for entry in [spec, *spec["ports"]] for protocol in protocols(entry)
-              if entry.get("name") not in args.unchecked}
+              if (entry.get("name") or "game") not in args.unchecked}
     wanted = {(protocol, port) for protocol, port in wanted if protocol not in args.on_demand}
     started = time.monotonic()
     seen, missing, answer = 0, wanted, None

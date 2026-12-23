@@ -5,3 +5,4 @@ Status: READY TO TEST through PlayHub. Started by hand in the image: it loads th
 - Files put into the volume by hand stay as long as PlayHub has not downloaded any itself.
 - server_config.sii is written again at every start, so changes by hand are lost.
 - Both yamls were made with scratchpad/ets/gen.py.
+- The game port itself never shows up as open, only the query port (players connect through Steam). The test waits for "Session running".

@@ -15,7 +15,8 @@ status_query: none
 resources:
   cpu_request: 250m
   memory_request: 384Mi
-  memory_limit: 2Gi
+  # Unpacking the download takes almost 2 GB.
+  memory_limit: 4Gi
   storage: 15Gi
 linuxgsm:
   config: |
