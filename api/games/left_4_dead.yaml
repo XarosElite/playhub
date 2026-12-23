@@ -415,7 +415,6 @@ fields:
     type: integer
     label: Tank Health
     section: Cheats
-    description: Before the difficulty is applied
     default: 4000
     min: 1
   WITCH_HEALTH:

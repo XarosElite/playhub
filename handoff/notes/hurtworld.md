@@ -47,3 +47,6 @@ The lists under Left and Doubts below are from the start and are done, except th
 - Cause: WORKSHOP_MODS. The game's own download of 2015422570 ended in k_EResultTimeout. The game then hangs for good before hosting
   (ModManagerCommon.AddWorkshopModAsync calls Disconnect instead of Quit). No restart loop, no other setting involved.
 - Run 1: RSS 2.2 GB, stop took 58 s. Working on: downloading mods with SteamCMD before the start, and not starting without them.
+- Fix written: setup downloads mods and a w- map with SteamCMD (anonymous works, tested on 2015422570) and refuses to start with a clear
+  message if one is missing. The wrapper kills a game that hangs on a mod update, the shared cron job starts it again. Setup tested with a stand-in SteamCMD.
+- Real run with the changed settings and the mod is started by scratchpad/hw/run.py, log in scratchpad/hw/run2.log. Judge that next.

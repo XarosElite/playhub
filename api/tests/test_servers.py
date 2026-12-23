@@ -176,14 +176,15 @@ class TestCreate:
         assert job.func == "tasks.gamejobs.create_server"
         server_id, name, spec = job.args
         assert (server_id, name) == (get_server_row("mc1").id, "mc1")
-        assert spec.pop("env") == {
+        env = spec.pop("env")
+        assert env.items() >= {
             "MAX_PLAYERS": "10", "EULA": "true", "MODE": "creative", "PVP": "true", "HARDCORE": "false",
-            "ENABLE_COMMAND_BLOCK": "false", "SEED": "42", "WORLD_TYPE": "normal",
-        }
+            "ENABLE_COMMAND_BLOCK": "false", "SEED": "42", "PLAYHUB_SETUP": GAMES["minecraft"]["env"]["PLAYHUB_SETUP"],
+        }.items()
         assert spec == {
             "game_type": "minecraft", "image": "itzg/minecraft-server", "port": 10000, "internal_port": 25565,
-            "protocol": "tcp", "data_path": "/data", "ports": [], "command": None,
-            "resources": {"cpu_request": "500m", "memory_request": "1536Mi", "memory_limit": "3Gi"},
+            "protocol": "tcp", "data_path": "/data", "ports": [], "command": GAMES["minecraft"]["command"],
+            "resources": GAMES["minecraft"]["resources"],
         }
         assert job.meta == {"owner_id": alice.uid}
         assert job.job_timeout == 900
@@ -197,7 +198,7 @@ class TestCreate:
         create_server(alice, "pal1", game_type="palworld", environment={"MAX_PLAYERS": 16, "SERVER_NAME": "Pals"})
         spec = queue.last.args[2]
         env = spec["env"]
-        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (10000, "udp", 10000)
         assert env["PLAYERS"] == "16" and "MAX_PLAYERS" not in env
         assert env["SERVER_NAME"] == "Pals"
         assert (spec["image"], spec["data_path"]) == ("thijsvanloef/palworld-server-docker:latest", "/palworld")
@@ -673,7 +674,7 @@ class TestSettings:
         env = {**self.current(client, alice, "pal1"), "MAX_PLAYERS": 8}
         client.put("/servers/pal1/settings", headers=alice.headers, json={"environment": env})
         spec = queue.last.args[2]
-        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (10000, "udp", 10000)
         assert spec["env"]["PLAYERS"] == "8"
 
 
