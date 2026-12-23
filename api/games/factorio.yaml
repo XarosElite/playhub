@@ -60,7 +60,7 @@ setup: |
     | .max_upload_slots = number("MAX_UPLOAD_SLOTS")
     | .minimum_latency_in_ticks = number("MIN_LATENCY")
     | .ignore_player_limit_for_returning_players = flag("RETURNING_PLAYERS")
-    | .allow_commands = (text("ALLOW_COMMANDS") | if . == "admins-only" then . else . == "true" end)
+    | .allow_commands = text("ALLOW_COMMANDS")  # "true" and "false" must be text too
     | .autosave_interval = number("AUTOSAVE_INTERVAL")
     | .autosave_slots = number("AUTOSAVE_SLOTS")
     | .afk_autokick_interval = number("AFK_KICK")

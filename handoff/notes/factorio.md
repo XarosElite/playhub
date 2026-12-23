@@ -20,3 +20,5 @@ For the test to show
 
 Not testable here: mods and the public list (need a Factorio account). Required mods of a mod are not found automatically.
 - Space Age now off by default (coordinator's choice); test run with DLC_SPACE_AGE=true covers it on
+
+Update 12-23: allow_commands must be text in server-settings.json ("true"/"false"), a plain true/false made the server quit. Fixed, all three choices start; the full test run repeats in the queue.
