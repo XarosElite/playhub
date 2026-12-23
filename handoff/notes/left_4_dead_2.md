@@ -19,3 +19,5 @@ Left: the real test. Check that the start options and cvars are taken over.
 Doubts: memory (768Mi to 3Gi) is an estimate. Loading a Workshop campaign through CUSTOM_MAP was not tried. A lobby brings its own map, mode and difficulty.
 
 Final report: 54 settings, about 5.8 GB to download (image 1.04 GB, game 4.7 GB), volume 25 GB.
+
+Real run 1 (12-23): installed, then stopped with exit code 0. `set --` in the setup replaced the arguments of the entrypoint (only Eco does that on purpose). Fixed, runs again in the queue. Never use `set --` outside a function or ( ) in a setup script.

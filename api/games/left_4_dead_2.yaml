@@ -102,16 +102,14 @@ setup: |
       on z_witch_always_kills "$DEADLY_WITCH"
       # -2 is endless. Valve's Tank Run mode does the same.
       case "$SPARE_AMMO" in
-          double) set -- 720 1300 144 180 300 360 ;;
-          endless) set -- -2 -2 -2 -2 -2 -2 ;;
-          *) set -- ;;
+          double) ammo="720 1300 144 180 300 360" ;;
+          endless) ammo="-2 -2 -2 -2 -2 -2" ;;
+          *) ammo= ;;
       esac
-      own ammo_assaultrifle_max "$1"
-      own ammo_smg_max "$2"
-      own ammo_shotgun_max "$3"
-      own ammo_autoshotgun_max "$4"
-      own ammo_huntingrifle_max "$5"
-      own ammo_sniperrifle_max "$6"
+      for gun in assaultrifle smg shotgun autoshotgun huntingrifle sniperrifle; do
+          own "ammo_${gun}_max" "${ammo%% *}"
+          ammo=${ammo#* }
+      done
       l4d sv_allow_votes "$ALLOW_VOTES"
       l4d sv_vote_issue_kick_allowed "$VOTE_KICK"
       l4d sv_vote_kick_ban_duration "$KICK_BAN_MINUTES"

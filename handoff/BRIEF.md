@@ -33,3 +33,4 @@ Save half-finished yaml early too. Put your final report in it as well. Don't co
 - Every env variable named in `linuxgsm: config` is also written into common.cfg, so LinuxGSM's cron jobs have it.
 - After a failed install LinuxGSM games try again after 1 minute, or 15 if the config has `steamuser=`.
 - Defaults should suit a small group of friends: no paid DLC switched on, no progress lost while nobody is online.
+- Never use `set --` in a setup script outside a function or ( ): it replaces the entrypoint, and the server stops with exit code 0.
