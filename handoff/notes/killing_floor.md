@@ -1,6 +1,7 @@
 # Killing Floor (`killing_floor`)
-Status: research done, no yaml yet. Can't be tested here: needs a Steam login.
+Status: written. Setup tested in the image (defaults, odd values, emptied values). The game itself can't run here (needs a Steam login).
 - Image ghcr.io/gameservermanagers/gameserver:kf. Steam app 215360: steamcmd says "Not for anonymous users", 2026-12-23. 0.8 GB download, 2.4 GB installed.
 - All settings are in System/kfserver.ini, made from LinuxGSM's Default.ini (copy in scratchpad/kfwork). Main sections: URL (Port), Engine.GameReplicationInfo, Engine.AccessControl, Engine.GameInfo, KFmod.KFGameType, xVoting.xVotingHandler.
-- Turn off UWeb.WebServer (web admin) and UPNP. LinuxGSM works out the Steam query port as 28902 + (game port - 7757) and does not set it: find out how to move it to a PlayHub port.
-- Copy the Steam login fields and the retry logic from arma_3.yaml.
+- Web admin and UPNP are off. The Steam query port is fixed by the game, so the server is not in Steam's list and has no status: join by address.
+- From memory, not checked against game files (they need the login): that GameDifficulty in Engine.GameInfo (1, 2, 4, 5, 7) is what the game reads, the bMapVote and GameConfig lines, KFStoryGame.KFStoryGameInfo for KFO- maps, the example map names, and that the query port is game port + 1.
+- No map rotation: LinuxGSM's Default.ini names a list "Default KF" but doesn't contain it. The next map comes from votes.
