@@ -93,7 +93,9 @@
    "--exec",
    "cd /data/serverfiles/left4dead2; cat cfg/playhub_start.cfg scripts/vscripts/playhub.nut scripts/vscripts/mapspawn_addon.nut; ls -la addons",
    "--exec",
-   "sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4d2server-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | head -120"
+   "sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4d2server-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | head -120",
+   "--exec",
+   "echo MAPCHECK; grep -a 'Host_NewGame on' /data/log/console/*console.log; cat /data/serverfiles/left4dead2/cfg/playhub_start.cfg"
   ]
  ]
 }

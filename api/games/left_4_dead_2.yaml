@@ -2,7 +2,8 @@
 # playhub.cfg, which is written here. The game hides most settings of the match from its console ("Unknown
 # command"), but its script language can set them, also at every map: scripts/vscripts/playhub.nut.
 # What players can vote on or a lobby brings along (map, mode, difficulty) is only set at the start, or every new
-# chapter would undo it. The game drops mode and difficulty from a +map option, so a file does it.
+# chapter would undo it. The game drops mode and difficulty from a +map option, so a file does it. Without -nodefaultmap,
+# srcds_run adds its own +map, which would win.
 # The player limit is fixed by the game: 4, or 8 with player infected. -maxplayers does nothing.
 name: Left 4 Dead 2
 category: Shooters
@@ -64,7 +65,7 @@ linuxgsm:
     # The map command sets the difficulty back to normal, unless it is part of the command.
     [ ! -d /data/serverfiles/left4dead2/cfg ] || echo "map ${defaultmap} ${ph_mode} ${DIFFICULTY}" > /data/serverfiles/left4dead2/cfg/playhub_start.cfg
     ph_rounds="${SCAVENGE_ROUNDS}"
-    startparameters="-game left4dead2 -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +servercfgfile ${servercfg} +motdfile playhub_motd.txt +mp_roundlimit ${ph_rounds} +exec playhub_start.cfg"
+    startparameters="-game left4dead2 -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +servercfgfile ${servercfg} +motdfile playhub_motd.txt +mp_roundlimit ${ph_rounds} -nodefaultmap +exec playhub_start.cfg"
 setup: |
   dir=/data/serverfiles/left4dead2
   # The game can't have a " inside a value.

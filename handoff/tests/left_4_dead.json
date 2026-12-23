@@ -58,7 +58,9 @@
    "--exec",
    "cd /data/serverfiles/left4dead; tail -3 cfg/server.cfg; cat cfg/playhub.cfg playhub_motd.txt",
    "--exec",
-   "sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4dserver-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | head -120"
+   "sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4dserver-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | head -120",
+   "--exec",
+   "echo MAPCHECK; grep -a 'Host_NewGame on' /data/log/console/*console.log; cat /data/serverfiles/left4dead/cfg/playhub_start.cfg"
   ]
  ]
 }

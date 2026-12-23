@@ -27,3 +27,5 @@ Real runs (12-23), then checked by hand with our setup on a real server:
 - Convars.SetValue(name, 0) with a number does nothing if the value is 0.3, so values are given as text.
 - `+map <map> <mode> <difficulty>` on the command line loses mode and difficulty. `+exec playhub_start.cfg` with the same map command keeps them (8 places in Versus).
 - With a password or sv_cheats 1 the game answers no status query at all. So PlayHub shows no players then; the field descriptions say so.
+
+- srcds_run adds `+map <first map>` if it sees no +map, which replaced our start file's map and mode in the real run. `-nodefaultmap` stops that (12-23). My hand test had started srcds_linux directly and missed it.
