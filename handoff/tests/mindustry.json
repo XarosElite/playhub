@@ -1,0 +1,22 @@
+{
+  "download_gb": 0.4,
+  "runs": [
+    ["--restart", "--follow", "--timeout", "900", "--ready", "Map loaded|Save loaded"],
+    ["--timeout", "900", "--ready", "Map loaded",
+     "--set", "SERVER_NAME=Bob's \"Big\" $HOME & Co; a, b /x",
+     "--set", "SERVER_DESCRIPTION=It's 100% & fun, really",
+     "--set", "MOTD=Hi \"all\", $1 & welcome",
+     "--set", "MAX_PLAYERS=7",
+     "--set", "GAME_MODE=attack",
+     "--set", "START_MAP=Fungal Pass",
+     "--set", "WAVE_SPACING=90",
+     "--set", "UNIT_DAMAGE=1.5",
+     "--set", "FIRE=false",
+     "--set", "BANNED_BLOCKS=ripple, thorium-reactor",
+     "--set", "AUTO_PAUSE=false",
+     "--set", "NEXT_MAP_DELAY=20",
+     "--exec", "sleep 5; cat /data/config/rules.hjson; ls -l /data/config/maps /data/config/saves",
+     "--exec", "console status; console config; console rules; console playerlimit; console shuffle; console maps all; console save probe; sleep 6; tail -n 220 /data/config/logs/log-0.txt; ls -l /data/config/saves",
+     "--exec", "tr '\\0' ' ' < /proc/$(pgrep -o java)/cmdline; grep -i \":$(printf %04X $GAME_PORT) \" /proc/net/tcp6 /proc/net/tcp /proc/net/udp6 /proc/net/udp"]
+  ]
+}

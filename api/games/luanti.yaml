@@ -78,14 +78,16 @@ setup: |
 
   # Mods in the world's own folder are always on.
   keep=" "
-  set -f
-  for mod in $(printf %s "$MODS" | tr ',;\t\r\n' '     '); do
-    pkg=$(package "$mod")
-    if [ -z "$pkg" ]; then echo "PlayHub: \"$mod\" is not a mod. It must look like author/name"; continue; fi
-    keep="$keep${pkg#*/} "
-    install "$mods" "$pkg" init.lua modpack.conf modpack.txt
-  done
-  set +f
+  add_mods() {
+    set -f; set -- $1; set +f  # split it at the spaces, without filling in wildcards
+    for mod in "$@"; do
+      pkg=$(package "$mod")
+      if [ -z "$pkg" ]; then echo "PlayHub: \"$mod\" is not a mod. It must look like author/name"; continue; fi
+      keep="$keep${pkg#*/} "
+      install "$mods" "$pkg" init.lua modpack.conf modpack.txt
+    done
+  }
+  add_mods "$(printf %s "$MODS" | tr ',;\t\r\n' '     ')"
   for old in "$mods"/*/.playhub; do
     old=${old%/.playhub}
     case "$keep" in *" ${old##*/} "*) ;; *) [ ! -f "$old/.playhub" ] || rm -rf "${old:?}" ;; esac

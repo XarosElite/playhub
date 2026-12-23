@@ -335,7 +335,7 @@ fields:
     label: Pause While Empty
     section: Game
     description: Otherwise waves keep coming when nobody is online, and the game may be lost
-    default: false
+    default: true
   AUTOSAVE_MINUTES:
     type: integer
     label: Minutes Between Autosaves

@@ -130,8 +130,9 @@ setup: |
 
   mod=mods/$game
   cp /data/playhub/rules.yaml "$mod/rules/playhub.yaml"
+  # Last in the list of rules, as later files win.
   grep -qF "$game|rules/playhub.yaml" "$mod/mod.yaml" ||
-      sed -i "s/^Rules:.*/&\n\t$game|rules\/playhub.yaml/" "$mod/mod.yaml"
+      sed -i "/^Rules:/,/^[[:space:]]*\$/ s/^[[:space:]]*\$/\t$game|rules\/playhub.yaml\n/" "$mod/mod.yaml"
 
   # Players know maps by name or by their number on resource.openra.net, the server only by a hash.
   # Reading the names of all maps takes a while on a slow disk, so they are kept per release.
