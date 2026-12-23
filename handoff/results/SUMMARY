@@ -33,3 +33,4 @@ counter_strike_16 746df5542fe53b98fc499df3300caac4f420c611 OK runs=[0, 0] 16:33
 left_4_dead_2 6c301d7f69a24f4faaed0ff1735cfb86dbf3963d FAILED runs=[1] 16:43
 squad 1cb73b986b39d9dd196d18da736eac5e6502dc92 FAILED runs=[-2] 17:03
 vintage_story c75aa857fb05c403d5d9be6fcbe0384eb7118fd1 OK runs=[0, 0] 17:15
+no_more_room_in_hell 1cddec73cf8d479d425df374ba165d15942c35de OK runs=[0, 0] 17:20
