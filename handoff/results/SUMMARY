@@ -67,3 +67,6 @@ garrys_mod 6ac8104e760e2709c6268d00ecd4d1121b75a157 OK runs=[0, 0] 19:36
 tower_unite fa0ddf98c1999239c94cb30e306a41583b702204 FAILED runs=[-2] 19:53
 multi_theft_auto 9b7606b8bc33222a93ef389b75f1b9734a37fffc OK runs=[0, 0] 19:55
 unreal_tournament_2004 75df1ba9ee4207cd21a37e7bc5055f5dd2eaa61e FAILED runs=[-2] 19:55
+luanti 694a1cb8f467492aae8e06c7a80a1e7792143306 OK runs=[0, 0] 19:58
+assetto_corsa e05a9792a94e6a3473db8608473f66966482b413 OK runs=[0, 0] 19:59
+quake_live 93f392d723cfec233d8aa96a13465b6cd35c8084 OK runs=[0, 0] 20:00

@@ -1,0 +1,7 @@
+{
+ "download_gb": 3.6,
+ "runs": [
+  ["--restart", "--timeout", "3600", "--exec", "sleep 10; grep -v password /data/serverfiles/zps/cfg/playhub.cfg; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/zpsserver-console.log | grep -v 'CSoundscape\\|info_player' | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -20 | cut -c1-160"],
+  ["--timeout", "3600", "--set", "SERVER_NAME=Bob's x $HOME & y", "--set", "SERVER_PASSWORD=a b", "--set", "START_MAP=zpo_harvest", "--set", "WORKSHOP_ITEMS=1068697639", "--set", "ADMINS=76561190000000001", "--set", "MAX_PLAYERS=10", "--exec", "sleep 60; ls -R /data/serverfiles/zps/workshop 2>/dev/null | head; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/zpsserver-console.log | grep -v 'CSoundscape\\|info_player' | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | grep -i 'workshop\\|admin\\|password' | tail -20 | cut -c1-160"]
+ ]
+}
