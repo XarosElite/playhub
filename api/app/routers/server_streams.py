@@ -1,7 +1,6 @@
 """
-WebSocket endpoints for servers. Browsers can't set headers on websockets, so
-each one expects the Firebase ID token as the first message (see
-authenticate_websocket).
+WebSocket endpoints for servers, authenticated from the session cookie when
+they connect (see authenticate_websocket).
 
 * /servers/live              pushes the user's server list (with live stats)
 * /servers/{id}/logs         streams a container's logs
@@ -45,7 +44,7 @@ async def live_servers_websocket(websocket: WebSocket):
     Pushes {"type": "servers", "servers": [...]} whenever the user's server list
     or stats change (checked every few seconds). The client may send "refresh"
     to get an immediate update, e.g. right after starting an action. Closes with
-    code 4401 when the ID token expires so the client reconnects with a new one.
+    code 4401 when the session expires, so the client can ask to sign in again.
     """
     await websocket.accept()
     user = await authenticate_websocket(websocket)

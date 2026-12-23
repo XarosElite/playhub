@@ -9,4 +9,4 @@ psycopg2-binary
 psutil
 docker
 pyyaml
-google-auth
+PyJWT[crypto]

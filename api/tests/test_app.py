@@ -1,4 +1,4 @@
-"""App wiring: startup/shutdown, CORS and error format (app/__init__.py)."""
+"""App wiring: startup/shutdown, cross-origin access and error format (app/__init__.py)."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -36,15 +36,12 @@ def test_served_under_api(app):
     assert app.title == "Playhub Api"
 
 
-def test_cors_allows_any_origin(client):
-    response = client.options("/servers/", headers={
-        "Origin": "http://192.168.4.25:4201",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "Authorization",
-    })
-    assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] in ("*", "http://192.168.4.25:4201")
-    assert "authorization" in response.headers["access-control-allow-headers"].lower()
+def test_no_cors_headers(client, alice):
+    headers = {"Origin": "https://evil.example"}
+    response = client.get("/servers/", headers={**alice.headers, **headers})
+    assert "access-control-allow-origin" not in response.headers
+    preflight = client.options("/servers/", headers={**headers, "Access-Control-Request-Method": "GET"})
+    assert not any(h.startswith("access-control-") for h in preflight.headers)
 
 
 def test_validation_errors_have_a_consistent_shape(client, alice):
