@@ -1,0 +1,510 @@
+# The server only exists for Windows. It runs in Wine, in the image of another Windows server that has Wine and
+# DepotDownloader (it downloads from Steam without an account). The settings are from the server's own
+# initial_server_config.cfg, and the tracks are the ones that the program itself uses for its random rotation.
+name: Wreckfest
+category: Racing & Vehicles
+note: Players find it by name in the game's server list. The first start downloads about 5 GB
+image: indifferentbroccoli/vrising-server-docker:latest
+internal_port: 33540
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+  - {name: steam, port: 27015, protocol: udp, env: STEAM_PORT}
+status_query: none
+data_path: /data/server-files
+resources:
+  cpu_request: "1"
+  memory_request: 1Gi
+  memory_limit: 3Gi
+  storage: 20Gi
+entrypoint: [bash, /tmp/playhub/start.sh]
+setup: |
+  dir=/data/server-files
+  mkdir -p /tmp/playhub "$dir/save"
+  cd "$dir" || exit 1
+  /depotdownloader/DepotDownloader -app 361580 -os windows -dir "$dir" > /tmp/playhub/download.log 2>&1 &
+  download=$!
+  while kill -0 $download 2> /dev/null; do
+      sleep 5
+      [ $((n=${n:-0}+1)) -lt 6 ] || { n=0; echo "PlayHub: Downloading the game: $(grep -oE '[0-9.]+%' /tmp/playhub/download.log | tail -n 1)"; }
+  done
+  if wait $download; then
+      touch .playhub-installed
+  elif [ -f .playhub-installed ]; then
+      echo "PlayHub: Couldn't check for an update. Starting the installed version."
+  else
+      tail -n 5 /tmp/playhub/download.log
+      echo "PlayHub: The game can't be downloaded. Trying again in a minute."
+      sleep 60
+      exit 1
+  fi
+
+  text() { printf '%s' "$1" | tr '\r\n' '  ' | sed 's/^ *//; s/ *$//' | cut -c "1-$2"; }
+  # The mode has to fit the track.
+  mode() {
+      case "$1" in
+          speedway2_classic_arena|speedway2_demolition_arena|triangle_r2|fields13_2|smallstadium_demolition_arena|grass_arena_demolition_arena|mudpit_demolition_arena|field_derby_arena|bigstadium_demolition_arena|fields10_2|fields11_1|urban07|urban09_2) echo "$DERBY_MODE" ;;
+          *) echo "$RACE_MODE" ;;
+      esac
+  }
+  put() { printf '%s=%s\n' "$1" "$2"; }
+  {
+      echo "# Written by PlayHub at every start."
+      put server_name "$(text "$SERVER_NAME" 63)"
+      put welcome_message "$(text "$WELCOME_MESSAGE" 254)"
+      put password "$(text "$SERVER_PASSWORD" 31)"
+      put max_players "$MAX_PLAYERS"
+      put steam_port "$STEAM_PORT"
+      put game_port "$GAME_PORT"
+      put query_port "$QUERY_PORT"
+      put exclude_from_quickplay "$NO_QUICK_PLAY"
+      put clear_users 1
+      put owner_disabled "$NO_FIRST_OWNER"
+      put admin_control "$ADMIN_STARTS"
+      put lobby_countdown "$COUNTDOWN"
+      put ready_players_required "$READY_PLAYERS"
+      put admin_steam_ids "$(printf %s "$ADMINS" | grep -oE '[0-9]{17}' | paste -sd,)"
+      put op_steam_ids "$(printf %s "$MODERATORS" | grep -oE '[0-9]{17}' | paste -sd,)"
+      put session_mode "$SCORING"
+      put grid_order "$GRID_ORDER"
+      put enable_track_vote "$TRACK_VOTE"
+      put disable_idle_kick "$KEEP_IDLE"
+      put track "$TRACK"
+      put gamemode "$(mode "$TRACK")"
+      put bots "$BOTS"
+      put ai_difficulty "$BOT_SKILL"
+      put num_teams "$TEAMS"
+      put laps "$LAPS"
+      put time_limit "$TIME_LIMIT"
+      put elimination_interval "$ELIMINATION"
+      put vehicle_damage "$DAMAGE"
+      put car_class_restriction "${CAR_CLASS#any}"
+      put car_restriction ""
+      put special_vehicles_disabled "$NO_SPECIAL"
+      put car_reset_disabled "$NO_RESET"
+      put car_reset_delay "$RESET_DELAY"
+      put wrong_way_limiter_disabled "$WRONG_WAY"
+      put weather ""
+      put frequency high
+      put log log.txt
+      # An event takes what it doesn't set itself from above.
+      if [ -n "$ROTATION" ]; then
+          for track in "$TRACK" $(printf %s "$ROTATION" | tr -c 'A-Za-z0-9_' ' '); do
+              if [ -z "$(find data/art/levels -name "$track.shsg" | head -n 1)" ]; then
+                  echo "PlayHub: There is no track $track. It is left out." >&2
+                  continue
+              fi
+              put el_add "$track"
+              put el_gamemode "$(mode "$track")"
+              put el_laps "$LAPS"
+              put el_num_teams "$TEAMS"
+              put el_bots "$BOTS"
+          done
+      fi
+  } > playhub.cfg
+
+  # Making the Wine files takes a minute, so they are kept with the server. The console only shows the server's log.
+  cat > /tmp/playhub/start.sh <<'EOF'
+  cd /data/server-files
+  export WINEPREFIX=$PWD/.wine XDG_RUNTIME_DIR=/tmp/playhub/run WINEDEBUG=-all
+  mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+  stop() { echo "PlayHub: Stopping"; pkill -TERM Wreckfest_x64; }
+  trap stop TERM INT
+  if [ ! -f "$WINEPREFIX/system.reg" ]; then
+      echo "PlayHub: Setting up Wine, which takes a minute"
+      wineboot --init > /dev/null 2>&1
+      wineserver -w
+  fi
+  : > log.txt
+  tail -n +1 -F log.txt 2> /dev/null &
+  wine Wreckfest_x64.exe -s server_config=playhub.cfg '--save-dir=Z:\data\server-files\save' > /tmp/playhub/wine.log 2>&1 &
+  server=$!
+  wait $server
+  code=$?
+  # A signal ends the first wait early.
+  while kill -0 $server 2> /dev/null; do wait $server; done
+  sleep 1
+  kill %1 2> /dev/null
+  wineserver -k
+  exit $code
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Wreckfest Server
+    description: Up to 63 characters
+  - field: SERVER_PASSWORD
+    description: Up to 31 characters
+  - field: MAX_PLAYERS
+    default: 24
+    max: 24
+    description: Players on consoles can only join servers for 16 players
+fields:
+  WELCOME_MESSAGE:
+    label: Welcome Message
+    description: Up to 254 characters
+  NO_QUICK_PLAY: &switch
+    type: boolean
+    label: Keep out of Quick Match
+    description: Nobody gets here by chance
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  TRACK:
+    label: Track
+    section: Tracks
+    description: A derby needs an arena
+    enum:
+      - speedway2_figure_8
+      - speedway2_inner_oval
+      - speedway2_outer_oval
+      - speedway2_oval_loop
+      - dirt_speedway_figure_8
+      - dirt_speedway_dirt_oval
+      - bonebreaker_valley_main_circuit
+      - sandpit3_long_loop
+      - sandpit3_long_loop_rev
+      - sandpit3_short_loop
+      - sandpit3_short_loop_rev
+      - mixed9_r1
+      - mixed9_r1_rev
+      - crash_canyon_main_circuit
+      - loop
+      - triangle_r1
+      - fields08_1
+      - fields08_1_rev
+      - fields13_1
+      - fields13_1_rev
+      - tarmac3_main_circuit
+      - tarmac3_main_circuit_rev
+      - tarmac3_short_circuit
+      - tarmac3_short_circuit_rev
+      - mixed1_main_circuit
+      - mixed1_main_circuit_rev
+      - tarmac1_main_circuit
+      - tarmac1_main_circuit_rev
+      - tarmac1_short_circuit
+      - tarmac1_short_circuit_rev
+      - mixed7_r1
+      - mixed7_r1_rev
+      - mixed7_r3
+      - mixed7_r3_rev
+      - urban06
+      - speedway1_figure_8
+      - speedway1_oval
+      - fields12_1
+      - fields12_2
+      - mixed2_main_circuit
+      - mixed2_main_circuit_rev
+      - bigstadium_figure_8
+      - gravel1_main_loop
+      - gravel1_main_loop_rev
+      - tarmac2_main_circuit
+      - tarmac2_main_circuit_rev
+      - fields10_1
+      - mixed8_r1
+      - mixed8_r2
+      - mixed8_r3_rev
+      - mixed5_free_route
+      - mixed5_inner_loop
+      - mixed5_inner_loop_rev
+      - mixed5_outer_loop
+      - mixed5_outer_loop_rev
+      - mixed3_long_loop
+      - mixed3_long_loop_rev
+      - mixed3_short_loop
+      - mixed3_short_loop_rev
+      - fields09_1
+      - mixed4_main_circuit
+      - mixed4_main_circuit_rev
+      - sandpit1_alt_loop
+      - sandpit1_alt_loop_rev
+      - sandpit1_long_loop
+      - sandpit1_long_loop_rev
+      - sandpit1_short_loop
+      - sandpit1_short_loop_rev
+      - sandpit2_full_circuit
+      - sandpit2_full_circuit_rev
+      - sandpit2_2
+      - sandpit2_2_rev
+      - urban08_1
+      - urban08_1_rev
+      - urban09_1
+      - forest12_1
+      - forest12_1_rev
+      - forest12_2
+      - forest11_1
+      - forest11_1_rev
+      - forest11_2
+      - forest11_2_rev
+      - speedway2_classic_arena
+      - speedway2_demolition_arena
+      - triangle_r2
+      - fields13_2
+      - smallstadium_demolition_arena
+      - grass_arena_demolition_arena
+      - mudpit_demolition_arena
+      - field_derby_arena
+      - bigstadium_demolition_arena
+      - fields10_2
+      - fields11_1
+      - urban07
+      - urban09_2
+    enum_labels:
+      speedway2_figure_8: Big Valley Speedway Figure 8
+      speedway2_inner_oval: Big Valley Speedway Inner Oval
+      speedway2_outer_oval: Big Valley Speedway Outer Oval
+      speedway2_oval_loop: Big Valley Speedway Oval Loop
+      dirt_speedway_figure_8: Bloomfield Speedway Figure 8
+      dirt_speedway_dirt_oval: Bloomfield Speedway Oval
+      bonebreaker_valley_main_circuit: Bonebreaker Valley
+      sandpit3_long_loop: Boulder Bank Circuit Long Loop
+      sandpit3_long_loop_rev: Boulder Bank Circuit Long Loop (reverse)
+      sandpit3_short_loop: Boulder Bank Circuit Short Loop
+      sandpit3_short_loop_rev: Boulder Bank Circuit Short Loop (reverse)
+      mixed9_r1: Clayridge Circuit Route 1
+      mixed9_r1_rev: Clayridge Circuit Route 1 (reverse)
+      crash_canyon_main_circuit: Crash Canyon
+      loop: Deathloop
+      triangle_r1: Dirt Devil Stadium Route 1
+      fields08_1: Drytown Desert Route 1
+      fields08_1_rev: Drytown Desert Route 1 (reverse)
+      fields13_1: Eagles Park Speedway Route 1
+      fields13_1_rev: Eagles Park Speedway Route 1 (reverse)
+      tarmac3_main_circuit: Espedalen Raceway
+      tarmac3_main_circuit_rev: Espedalen Raceway (reverse)
+      tarmac3_short_circuit: Espedalen Raceway Short Circuit
+      tarmac3_short_circuit_rev: Espedalen Raceway Short Circuit (reverse)
+      mixed1_main_circuit: Finncross Circuit
+      mixed1_main_circuit_rev: Finncross Circuit (reverse)
+      tarmac1_main_circuit: Fire Rock Raceway
+      tarmac1_main_circuit_rev: Fire Rock Raceway (reverse)
+      tarmac1_short_circuit: Fire Rock Raceway Short Circuit
+      tarmac1_short_circuit_rev: Fire Rock Raceway Short Circuit (reverse)
+      mixed7_r1: Firwood Motorcenter Route 1
+      mixed7_r1_rev: Firwood Motorcenter Route 1 (reverse)
+      mixed7_r3: Firwood Motorcenter Route 3
+      mixed7_r3_rev: Firwood Motorcenter Route 3 (reverse)
+      urban06: Hellride
+      speedway1_figure_8: Hilltop Stadium Figure 8
+      speedway1_oval: Hilltop Stadium Oval
+      fields12_1: Kingston Raceway Route 1
+      fields12_2: Kingston Raceway Route 2
+      mixed2_main_circuit: Maasten Motorcenter
+      mixed2_main_circuit_rev: Maasten Motorcenter (reverse)
+      bigstadium_figure_8: Madman Stadium Figure 8
+      gravel1_main_loop: Midwest Motocenter
+      gravel1_main_loop_rev: Midwest Motocenter (reverse)
+      tarmac2_main_circuit: Motorcity Circuit
+      tarmac2_main_circuit_rev: Motorcity Circuit (reverse)
+      fields10_1: Mudford Motorpark Route 1
+      mixed8_r1: Northfolk Ring Route 1
+      mixed8_r2: Northfolk Ring Route 2
+      mixed8_r3_rev: Northfolk Ring Route 3 (reverse)
+      mixed5_free_route: Northland Raceway Free Route
+      mixed5_inner_loop: Northland Raceway Inner Loop
+      mixed5_inner_loop_rev: Northland Raceway Inner Loop (reverse)
+      mixed5_outer_loop: Northland Raceway Outer Loop
+      mixed5_outer_loop_rev: Northland Raceway Outer Loop (reverse)
+      mixed3_long_loop: Pinehills Raceway Long Loop
+      mixed3_long_loop_rev: Pinehills Raceway Long Loop (reverse)
+      mixed3_short_loop: Pinehills Raceway Short Loop
+      mixed3_short_loop_rev: Pinehills Raceway Short Loop (reverse)
+      fields09_1: Rockfield Roughspot Route 1
+      mixed4_main_circuit: Rosenheim Raceway
+      mixed4_main_circuit_rev: Rosenheim Raceway (reverse)
+      sandpit1_alt_loop: Sandstone Raceway Alternative Loop
+      sandpit1_alt_loop_rev: Sandstone Raceway Alternative Loop (reverse)
+      sandpit1_long_loop: Sandstone Raceway Long Loop
+      sandpit1_long_loop_rev: Sandstone Raceway Long Loop (reverse)
+      sandpit1_short_loop: Sandstone Raceway Short Loop
+      sandpit1_short_loop_rev: Sandstone Raceway Short Loop (reverse)
+      sandpit2_full_circuit: Savolax Sandpit Full Circuit
+      sandpit2_full_circuit_rev: Savolax Sandpit Full Circuit (reverse)
+      sandpit2_2: Savolax Sandpit Route 2
+      sandpit2_2_rev: Savolax Sandpit Route 2 (reverse)
+      urban08_1: Track urban08_1
+      urban08_1_rev: Track urban08_1 (reverse)
+      urban09_1: Track urban09_1
+      forest12_1: Tribend Raceway Route 1
+      forest12_1_rev: Tribend Raceway Route 1 (reverse)
+      forest12_2: Tribend Raceway Route 2
+      forest11_1: Vale Falls Route 1
+      forest11_1_rev: Vale Falls Route 1 (reverse)
+      forest11_2: Vale Falls Route 2
+      forest11_2_rev: Vale Falls Route 2 (reverse)
+      speedway2_classic_arena: Big Valley Speedway Classic Arena
+      speedway2_demolition_arena: Big Valley Speedway Demolition Arena
+      triangle_r2: Dirt Devil Stadium Route 2 [arena]
+      fields13_2: Eagles Park Speedway Route 2 [arena]
+      smallstadium_demolition_arena: Fairfield County [arena]
+      grass_arena_demolition_arena: Fairfield Grass Arena
+      mudpit_demolition_arena: Fairfield Mudpit [arena]
+      field_derby_arena: Glendale Countryside [arena]
+      bigstadium_demolition_arena: Madman Stadium Demolition Arena
+      fields10_2: Mudford Motorpark Route 2 [arena]
+      fields11_1: The Maw [arena]
+      urban07: Thunderbowl [arena]
+      urban09_2: Track urban09_2 [arena]
+    default: speedway2_figure_8
+  ROTATION:
+    label: More Tracks
+    section: Tracks
+    description: Names as the server knows them, separated by commas. The server then changes the track after every event. Leave empty to stay on the same one
+    placeholder: gravel1_main_loop, mudpit_demolition_arena
+  TRACK_VOTE:
+    <<: *switch
+    label: Vote for the Next Track
+    section: Tracks
+    description: Only with more tracks
+    default: true
+
+  RACE_MODE:
+    label: Mode on Race Tracks
+    section: Event
+    enum: [racing, team race, elimination race]
+    enum_labels: {racing: Race, team race: Team race, elimination race: Elimination race}
+    default: racing
+  DERBY_MODE:
+    label: Mode in Arenas
+    section: Event
+    enum: [derby, derby deathmatch, team derby]
+    enum_labels: {derby: Last car standing, derby deathmatch: Deathmatch, team derby: Team derby}
+    default: derby deathmatch
+  LAPS:
+    type: integer
+    section: Event
+    default: 3
+    min: 1
+    max: 60
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit of a Deathmatch (minutes)
+    section: Event
+    default: 5
+    min: 1
+    max: 60
+  ELIMINATION:
+    label: Elimination
+    section: Event
+    description: When the last car is out in an elimination race
+    enum: ["0", "20", "30", "45", "60", "90", "120"]
+    enum_labels: {"0": Every lap, "20": Every 20 seconds, "30": Every 30 seconds, "45": Every 45 seconds, "60": Every minute, "90": Every 90 seconds, "120": Every 2 minutes}
+    default: "0"
+  TEAMS:
+    type: integer
+    section: Event
+    description: In team races and team derbies
+    default: 2
+    min: 2
+    max: 4
+  BOTS:
+    type: integer
+    section: Event
+    default: 0
+    min: 0
+    max: 24
+  BOT_SKILL:
+    label: Bot Skill
+    section: Event
+    enum: [novice, amateur, expert]
+    default: amateur
+  GRID_ORDER:
+    label: Starting Order
+    section: Event
+    enum: [random, perf_normal, perf_reverse, cup_normal, cup_reverse]
+    enum_labels: {random: Random, perf_normal: Fastest car first, perf_reverse: Slowest car first, cup_normal: Most cup points first, cup_reverse: Fewest cup points first}
+    default: perf_normal
+  SCORING:
+    label: Cup Points
+    section: Event
+    description: Counts points over several events
+    enum: [normal, 30p-aggr, 25p-aggr, 25p-mod, 24p-lin, 16p-lin, 10p-double, 10p-lin, 35p-folk, f1-1991, f1-2003, f1-2010, player_count_1]
+    enum_labels:
+      normal: No cup
+      30p-aggr: 30, 27, 25, 23, 20 and so on
+      25p-aggr: 25, 18, 15, 12, 10 and so on
+      25p-mod: 30, 20, 16, 11 and so on
+      24p-lin: 24, then one less each
+      16p-lin: 16, then one less each
+      10p-double: 20, then two less each
+      10p-lin: 10, then one less each
+      35p-folk: 35, 30, 25, 20, 18 and so on
+      f1-1991: Formula 1 of 1991
+      f1-2003: Formula 1 of 2003
+      f1-2010: Formula 1 of 2010
+      player_count_1: Number of players, then one less each
+    default: normal
+
+  DAMAGE:
+    label: Damage
+    section: Cars
+    enum: [normal, intense, realistic, extreme]
+    default: normal
+  CAR_CLASS:
+    label: Best Car Class
+    section: Cars
+    enum: [any, a, b, c]
+    enum_labels: {any: Any, a: A, b: B, c: C}
+    default: any
+  NO_SPECIAL:
+    <<: *switch
+    label: No Special Vehicles
+    section: Cars
+    description: No sofas, lawn mowers and the like
+  NO_RESET:
+    <<: *switch
+    label: No Car Reset
+    section: Cars
+    description: Players can't put their car back on the track
+  RESET_DELAY:
+    type: integer
+    label: Wait Before a Reset (seconds)
+    section: Cars
+    default: 0
+    min: 0
+    max: 20
+  WRONG_WAY:
+    <<: *switch
+    label: Full Speed the Wrong Way
+    section: Cars
+    description: Otherwise cars that go the wrong way are slowed down
+
+  ADMINS:
+    label: Admins
+    section: Players
+    description: 17-digit Steam IDs, separated by commas
+  MODERATORS:
+    label: Moderators
+    section: Players
+    description: 17-digit Steam IDs, separated by commas
+  NO_FIRST_OWNER:
+    <<: *switch
+    label: Only These Admins
+    section: Players
+    description: If off, the first player to join owns the server until the next start
+    default: true
+  ADMIN_STARTS:
+    <<: *switch
+    label: Admin Starts the Events
+    section: Players
+    description: By getting ready
+  COUNTDOWN:
+    type: integer
+    label: Countdown in the Lobby (seconds)
+    section: Players
+    default: 30
+    min: 30
+    max: 127
+  READY_PLAYERS:
+    type: integer
+    label: Ready Players Needed (percent)
+    section: Players
+    default: 50
+    min: 0
+    max: 100
+  KEEP_IDLE:
+    <<: *switch
+    label: Keep Idle Players
+    section: Players

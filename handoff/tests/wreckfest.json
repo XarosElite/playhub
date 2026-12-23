@@ -1,0 +1,28 @@
+{
+ "download_gb": 6,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "1800",
+   "--exec",
+   "sleep 60; cat log.txt playhub.cfg; awk '{print $2}' /proc/net/udp; du -sh /data/server-files"
+  ],
+  [
+   "--timeout",
+   "900",
+   "--set",
+   "SERVER_NAME=Bob's \"x\" $HOME & y",
+   "--set",
+   "SERVER_PASSWORD=a b$c",
+   "--set",
+   "TRACK=mudpit_demolition_arena",
+   "--set",
+   "ROTATION=loop, nope, gravel1_main_loop",
+   "--set",
+   "ADMINS=76561190000000001",
+   "--exec",
+   "sleep 60; cat log.txt playhub.cfg; awk '{print $2}' /proc/net/udp; du -sh /data/server-files"
+  ]
+ ]
+}
