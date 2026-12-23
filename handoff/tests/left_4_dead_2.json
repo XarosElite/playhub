@@ -15,6 +15,7 @@
    "du -sh /data/serverfiles"
   ],
   [
+   "--no-status",
    "--timeout",
    "5400",
    "--set",
@@ -90,7 +91,7 @@
    "--exec",
    "gosu linuxgsm sh -c 'S=$(ls /tmp/tmux-1000 | head -1); for c in status hostname sv_password motdfile mp_gamemode z_difficulty mp_roundlimit sv_allow_lobby_connect_only sv_steamgroup sv_steamgroup_exclusive sv_search_key sv_tags sv_voiceenable sv_alltalk director_afk_timeout survivor_limit sb_allow_leading z_max_player_zombies director_allow_infected_bots versus_force_start_time versus_round_restarttimer director_survival_setup_time survivor_incap_health survivor_incap_decay_rate survivor_ledge_grab_health survivor_allow_crawling survivor_respawn_with_guns z_survivor_respawn_health sv_disable_glow_survivors sv_rescue_disabled z_witch_always_kills ammo_assaultrifle_max ammo_smg_max ammo_sniperrifle_max sv_allow_votes sv_vote_issue_kick_allowed sv_vote_kick_ban_duration sv_vote_issue_change_mission_allowed sv_downloadurl sv_cheats sv_infinite_ammo survivor_max_incapacitated_count z_common_limit z_tank_health director_no_bosses survivor_friendly_fire_factor_normal; do tmux -L $S send-keys -t l4d2server -l $c; tmux -L $S send-keys -t l4d2server Enter; sleep 0.3; done'; sleep 3; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4d2server-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | tail -140",
    "--exec",
-   "cd /data/serverfiles/left4dead2; tail -3 cfg/l4d2server.cfg; cat cfg/playhub.cfg playhub_motd.txt; ls -la addons; cat addonlist.txt",
+   "cd /data/serverfiles/left4dead2; cat cfg/playhub_start.cfg scripts/vscripts/playhub.nut scripts/vscripts/mapspawn_addon.nut; ls -la addons",
    "--exec",
    "sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/l4d2server-console.log | tr -d '\\r' | grep -v '^[> ]*$' | cut -c1-200 | head -120"
   ]

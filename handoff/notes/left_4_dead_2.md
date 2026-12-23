@@ -21,3 +21,9 @@ Doubts: memory (768Mi to 3Gi) is an estimate. Loading a Workshop campaign throug
 Final report: 54 settings, about 5.8 GB to download (image 1.04 GB, game 4.7 GB), volume 25 GB.
 
 Real run 1 (12-23): installed, then stopped with exit code 0. `set --` in the setup replaced the arguments of the entrypoint (only Eco does that on purpose). Fixed, runs again in the queue. Never use `set --` outside a function or ( ) in a setup script.
+
+Real runs (12-23), then checked by hand with our setup on a real server:
+- The console refuses most match settings as "Unknown command" (hidden by the game, cheats on or not), and `script` in a cfg is a cheat. They are now set by scripts/vscripts/playhub.nut, which mapspawn_addon.nut runs at every map. 45 of 45 values read back right in Versus, cheats off. So the old section Cheats is gone: those settings don't need cheats.
+- Convars.SetValue(name, 0) with a number does nothing if the value is 0.3, so values are given as text.
+- `+map <map> <mode> <difficulty>` on the command line loses mode and difficulty. `+exec playhub_start.cfg` with the same map command keeps them (8 places in Versus).
+- With a password or sv_cheats 1 the game answers no status query at all. So PlayHub shows no players then; the field descriptions say so.

@@ -2,6 +2,8 @@
  "download_gb": 6,
  "runs": [
   [
+   "--unchecked",
+   "steam",
    "--restart",
    "--timeout",
    "1800",
@@ -9,6 +11,8 @@
    "sleep 60; cat log.txt playhub.cfg; awk '{print $2}' /proc/net/udp; du -sh /data/server-files"
   ],
   [
+   "--unchecked",
+   "steam",
    "--timeout",
    "900",
    "--set",

@@ -1,6 +1,8 @@
 # LinuxGSM installs the game into /data. It runs left4dead2/cfg/l4d2server.cfg at every map, and that runs
-# playhub.cfg, which is written here. What players can vote on or a lobby brings along (map, mode,
-# difficulty) is only set on the command line, or every new chapter would undo it.
+# playhub.cfg, which is written here. The game hides most settings of the match from its console ("Unknown
+# command"), but its script language can set them, also at every map: scripts/vscripts/playhub.nut.
+# What players can vote on or a lobby brings along (map, mode, difficulty) is only set at the start, or every new
+# chapter would undo it. The game drops mode and difficulty from a +map option, so a file does it.
 # The player limit is fixed by the game: 4, or 8 with player infected. -maxplayers does nothing.
 name: Left 4 Dead 2
 category: Shooters
@@ -60,16 +62,13 @@ linuxgsm:
     ph_custom="${CUSTOM_MAP//[^A-Za-z0-9_-]/}"
     [ -z "$ph_custom" ] || defaultmap="$ph_custom"
     # The map command sets the difficulty back to normal, unless it is part of the command.
-    defaultmap="${defaultmap} ${ph_mode} ${DIFFICULTY}"
+    [ ! -d /data/serverfiles/left4dead2/cfg ] || echo "map ${defaultmap} ${ph_mode} ${DIFFICULTY}" > /data/serverfiles/left4dead2/cfg/playhub_start.cfg
     ph_rounds="${SCAVENGE_ROUNDS}"
-    startparameters="-game left4dead2 -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +servercfgfile ${servercfg} +motdfile playhub_motd.txt +mp_roundlimit ${ph_rounds} +map ${defaultmap}"
+    startparameters="-game left4dead2 -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +servercfgfile ${servercfg} +motdfile playhub_motd.txt +mp_roundlimit ${ph_rounds} +exec playhub_start.cfg"
 setup: |
   dir=/data/serverfiles/left4dead2
   # The game can't have a " inside a value.
   l4d() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
-  # Some game modes bring their own value for these, so they are only written if the owner wants one.
-  own() { [ -z "$2" ] || l4d "$1" "$2"; }
-  on() { [ "$2" != 1 ] || l4d "$1" 1; }
   {
       echo '// Written by PlayHub at every start. Put your own settings in l4d2server.cfg, below the line that runs this file.'
       l4d hostname "$SERVER_NAME"
@@ -82,24 +81,35 @@ setup: |
       l4d sv_tags "$TAGS"
       l4d sv_voiceenable "$VOICE_CHAT"
       l4d sv_alltalk "$ALL_TALK"
-      l4d director_afk_timeout "$AFK_TIMEOUT"
-      l4d survivor_limit "$SURVIVOR_LIMIT"
-      l4d sb_allow_leading "$BOTS_LEAD"
-      l4d z_max_player_zombies "$INFECTED_LIMIT"
-      l4d director_allow_infected_bots "$INFECTED_BOTS"
-      l4d versus_force_start_time "$VERSUS_START_TIME"
-      l4d versus_round_restarttimer "$ROUND_PAUSE"
-      l4d director_survival_setup_time "$SURVIVAL_SETUP_TIME"
-      l4d survivor_incap_health "$INCAP_HEALTH"
-      l4d survivor_incap_decay_rate "$INCAP_DECAY"
-      l4d survivor_ledge_grab_health "$LEDGE_HEALTH"
-      l4d survivor_respawn_with_guns "$RESPAWN_GUNS"
-      l4d z_survivor_respawn_health "$RESPAWN_HEALTH"
-      on survivor_allow_crawling "$CRAWLING"
-      on sv_disable_glow_survivors "$HIDE_OUTLINES"
-      on sv_disable_glow_faritems "$HIDE_OUTLINES"
-      on sv_rescue_disabled "$NO_RESCUE"
-      on z_witch_always_kills "$DEADLY_WITCH"
+      l4d sv_downloadurl "$DOWNLOAD_URL"
+      l4d sv_cheats "$CHEATS"
+  } > "$dir/cfg/playhub.cfg"
+  ph_line "$dir/cfg/l4d2server.cfg" "exec playhub.cfg" "exec playhub.cfg"
+
+  # Name, value and the game's own value, which isn't written as some game modes bring another one. The value is
+  # given as text: the number 0 changes nothing if the setting is at 0.3.
+  nut() { [ -z "$2" ] || [ "$2" = "$3" ] || printf 'Convars.SetValue("%s", "%s")\n' "$1" "$2"; }
+  mkdir -p "$dir/scripts/vscripts"
+  {
+      echo '// Written by PlayHub at every start. Put your own lines in mapspawn_addon.nut, below the one that runs this file.'
+      nut director_afk_timeout "$AFK_TIMEOUT" 45
+      nut survivor_limit "$SURVIVOR_LIMIT" 4
+      nut sb_allow_leading "$BOTS_LEAD" 0
+      nut z_max_player_zombies "$INFECTED_LIMIT" 4
+      nut director_allow_infected_bots "$INFECTED_BOTS" 1
+      nut versus_force_start_time "$VERSUS_START_TIME" 90
+      nut versus_round_restarttimer "$ROUND_PAUSE" 15
+      nut director_survival_setup_time "$SURVIVAL_SETUP_TIME" 0
+      nut survivor_incap_health "$INCAP_HEALTH" 300
+      nut survivor_incap_decay_rate "$INCAP_DECAY" 3
+      nut survivor_ledge_grab_health "$LEDGE_HEALTH" 300
+      nut survivor_respawn_with_guns "$RESPAWN_GUNS" 1
+      nut z_survivor_respawn_health "$RESPAWN_HEALTH" 50
+      nut survivor_allow_crawling "$CRAWLING" 0
+      nut sv_disable_glow_survivors "$HIDE_OUTLINES" 0
+      nut sv_disable_glow_faritems "$HIDE_OUTLINES" 0
+      nut sv_rescue_disabled "$NO_RESCUE" 0
+      nut z_witch_always_kills "$DEADLY_WITCH" 0
       # -2 is endless. Valve's Tank Run mode does the same.
       case "$SPARE_AMMO" in
           double) ammo="720 1300 144 180 300 360" ;;
@@ -107,36 +117,31 @@ setup: |
           *) ammo= ;;
       esac
       for gun in assaultrifle smg shotgun autoshotgun huntingrifle sniperrifle; do
-          own "ammo_${gun}_max" "${ammo%% *}"
+          nut "ammo_${gun}_max" "${ammo%% *}"
           ammo=${ammo#* }
       done
-      l4d sv_allow_votes "$ALLOW_VOTES"
-      l4d sv_vote_issue_kick_allowed "$VOTE_KICK"
-      l4d sv_vote_kick_ban_duration "$KICK_BAN_MINUTES"
-      l4d sv_vote_issue_change_difficulty_allowed "$VOTE_DIFFICULTY"
-      l4d sv_vote_issue_change_mission_allowed "$VOTE_CAMPAIGN"
-      l4d sv_vote_issue_change_map_now_allowed "$VOTE_CHAPTER"
-      l4d sv_vote_issue_change_map_later_allowed "$VOTE_CHAPTER"
-      l4d sv_vote_issue_restart_game_allowed "$VOTE_RESTART"
-      l4d sv_downloadurl "$DOWNLOAD_URL"
-      l4d sv_cheats "$CHEATS"
-      # Without sv_cheats the game refuses these.
-      if [ "$CHEATS" = 1 ]; then
-          on sv_infinite_ammo "$INFINITE_AMMO"
-          on director_no_survivor_bots "$NO_SURVIVOR_BOTS"
-          own survivor_max_incapacitated_count "$MAX_INCAPS"
-          own z_common_limit "$COMMON_LIMIT"
-          own z_mega_mob_size "$MEGA_MOB_SIZE"
-          own z_tank_health "$TANK_HEALTH"
-          own z_witch_health "$WITCH_HEALTH"
-          on director_no_bosses "$NO_BOSSES"
-          on director_no_specials "$NO_SPECIALS"
-          if [ "$NO_FRIENDLY_FIRE" = 1 ]; then
-              for level in easy normal hard expert; do l4d "survivor_friendly_fire_factor_$level" 0; done
-          fi
+      nut sv_allow_votes "$ALLOW_VOTES" 1
+      nut sv_vote_issue_kick_allowed "$VOTE_KICK" 1
+      nut sv_vote_kick_ban_duration "$KICK_BAN_MINUTES" 5
+      nut sv_vote_issue_change_difficulty_allowed "$VOTE_DIFFICULTY" 1
+      nut sv_vote_issue_change_mission_allowed "$VOTE_CAMPAIGN" 1
+      nut sv_vote_issue_change_map_now_allowed "$VOTE_CHAPTER" 1
+      nut sv_vote_issue_change_map_later_allowed "$VOTE_CHAPTER" 1
+      nut sv_vote_issue_restart_game_allowed "$VOTE_RESTART" 1
+      nut sv_infinite_ammo "$INFINITE_AMMO" 0
+      nut director_no_survivor_bots "$NO_SURVIVOR_BOTS" 0
+      nut survivor_max_incapacitated_count "$MAX_INCAPS"
+      nut z_common_limit "$COMMON_LIMIT"
+      nut z_mega_mob_size "$MEGA_MOB_SIZE"
+      nut z_tank_health "$TANK_HEALTH"
+      nut z_witch_health "$WITCH_HEALTH"
+      nut director_no_bosses "$NO_BOSSES" 0
+      nut director_no_specials "$NO_SPECIALS" 0
+      if [ "$NO_FRIENDLY_FIRE" = 1 ]; then
+          for level in easy normal hard expert; do nut "survivor_friendly_fire_factor_$level" 0; done
       fi
-  } > "$dir/cfg/playhub.cfg"
-  ph_line "$dir/cfg/l4d2server.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  } > "$dir/scripts/vscripts/playhub.nut"
+  ph_line "$dir/scripts/vscripts/mapspawn_addon.nut" 'IncludeScript("playhub")' 'IncludeScript("playhub")'
   # The game ignores a message of more than 16382 bytes.
   if [ -n "$MOTD" ]; then
       printf '%s\n' "$MOTD" | head -c 16382 > "$dir/playhub_motd.txt"
@@ -147,7 +152,7 @@ common_fields:
   - field: SERVER_NAME
     default: PlayHub Left 4 Dead 2 Server
   - field: SERVER_PASSWORD
-    description: Leave empty for a public server. Double quotes can't be used
+    description: Leave empty for a public server. With one, the game hides its status, so no players are shown here. Double quotes can't be used
 fields:
   MOTD:
     label: Welcome Message
@@ -413,6 +418,75 @@ fields:
     true_value: "1"
     false_value: "0"
     default: false
+  INFINITE_AMMO:
+    type: boolean
+    label: Never Reload
+    section: Survivors
+    description: The weapon in hand never runs out
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_FRIENDLY_FIRE:
+    type: boolean
+    label: No Friendly Fire
+    section: Survivors
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_SURVIVOR_BOTS:
+    type: boolean
+    label: No Survivor Bots
+    section: Survivors
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_INCAPS:
+    type: integer
+    label: Times Down Before Dying
+    section: Survivors
+    description: Until a first aid kit is used. Normally 2. Leave empty for the game mode's own
+    min: 0
+  COMMON_LIMIT:
+    type: integer
+    label: Most Common Infected at Once
+    section: Infected
+    description: Normally 30. Many more need a faster server
+    min: 0
+    max: 100
+  MEGA_MOB_SIZE:
+    type: integer
+    label: Size of Large Hordes
+    section: Infected
+    description: Normally 50
+    min: 0
+    max: 200
+  TANK_HEALTH:
+    type: integer
+    label: Tank Health
+    section: Infected
+    description: Normally 4000
+    min: 1
+  WITCH_HEALTH:
+    type: integer
+    label: Witch Health
+    section: Infected
+    description: Normally 1000
+    min: 1
+  NO_BOSSES:
+    type: boolean
+    label: No Tanks and Witches
+    section: Infected
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_SPECIALS:
+    type: boolean
+    label: No Special Infected
+    section: Infected
+    description: No Hunters, Smokers, Boomers, Chargers, Jockeys and Spitters
+    true_value: "1"
+    false_value: "0"
+    default: false
   WORKSHOP_ITEMS:
     label: Workshop Items
     section: Add-ons
@@ -479,76 +553,7 @@ fields:
     type: boolean
     label: Allow Cheats
     section: Cheats
-    description: Every player can then use cheats in the console. The settings below only work with this on
-    true_value: "1"
-    false_value: "0"
-    default: false
-  INFINITE_AMMO:
-    type: boolean
-    label: Never Reload
-    section: Cheats
-    description: The weapon in hand never runs out
-    true_value: "1"
-    false_value: "0"
-    default: false
-  NO_FRIENDLY_FIRE:
-    type: boolean
-    label: No Friendly Fire
-    section: Cheats
-    true_value: "1"
-    false_value: "0"
-    default: false
-  NO_SURVIVOR_BOTS:
-    type: boolean
-    label: No Survivor Bots
-    section: Cheats
-    true_value: "1"
-    false_value: "0"
-    default: false
-  MAX_INCAPS:
-    type: integer
-    label: Times Down Before Dying
-    section: Cheats
-    description: Until a first aid kit is used. Normally 2. Leave empty for the game mode's own
-    min: 0
-  COMMON_LIMIT:
-    type: integer
-    label: Most Common Infected at Once
-    section: Cheats
-    description: Normally 30. Many more need a faster server
-    min: 0
-    max: 100
-  MEGA_MOB_SIZE:
-    type: integer
-    label: Size of Large Hordes
-    section: Cheats
-    description: Normally 50
-    min: 0
-    max: 200
-  TANK_HEALTH:
-    type: integer
-    label: Tank Health
-    section: Cheats
-    description: Normally 4000
-    min: 1
-  WITCH_HEALTH:
-    type: integer
-    label: Witch Health
-    section: Cheats
-    description: Normally 1000
-    min: 1
-  NO_BOSSES:
-    type: boolean
-    label: No Tanks and Witches
-    section: Cheats
-    true_value: "1"
-    false_value: "0"
-    default: false
-  NO_SPECIALS:
-    type: boolean
-    label: No Special Infected
-    section: Cheats
-    description: No Hunters, Smokers, Boomers, Chargers, Jockeys and Spitters
+    description: Every player can then use cheats in the console. The game hides its status with this on, so no players are shown here
     true_value: "1"
     false_value: "0"
     default: false
