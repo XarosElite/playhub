@@ -1,0 +1,28 @@
+{
+ "download_gb": 1.5,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--exec",
+   "sleep 10; grep -v '^//' /data/serverfiles/svencoop/svenserver.cfg | grep -v '^$' | head -60; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/svenserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -15 | cut -c1-160"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--set",
+   "SERVER_NAME=Bob's x $HOME & y",
+   "--set",
+   "SERVER_PASSWORD=a b",
+   "--set",
+   "START_MAP=hl_c00",
+   "--set",
+   "SKILL=3",
+   "--set",
+   "MAX_PLAYERS=6",
+   "--exec",
+   "sleep 10; grep -v '^//' /data/serverfiles/svencoop/svenserver.cfg | grep -v '^$' | head -60; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/svenserver-console.log | sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' | tail -15 | cut -c1-160"
+  ]
+ ]
+}

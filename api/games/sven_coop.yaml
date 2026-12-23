@@ -1,0 +1,256 @@
+# LinuxGSM installs the game into /data. The rules are in svencoop/svenserver.cfg, which the
+# game runs again at every map change; after it comes the map's own file, which can change
+# some of them. A " inside a value isn't possible, so those are removed.
+name: Sven Co-op
+category: Shooters
+note: Free game, players only need Sven Co-op from Steam. The first start downloads 1.5 GB
+image: ghcr.io/gameservermanagers/gameserver:sven
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  memory_limit: 1536Mi
+  storage: 8Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="$(printf %s "${START_MAP}" | tr -cd 'A-Za-z0-9_-')"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  dir=/data/serverfiles/svencoop
+  mkdir -p "$dir"
+  sv() { ph_line "$dir/svenserver.cfg" "$1" "$1 \"$(printf %s "$2" | tr -d '"\r\n')\""; }
+  sv hostname "$SERVER_NAME"
+  sv sv_password "$SERVER_PASSWORD"
+  sv rcon_password "$ADMIN_PASSWORD"
+  sv sv_contact "$CONTACT"
+  if [ -n "$MOTD" ]; then
+      printf '%s\n' "$MOTD" > "$dir/motd_playhub.txt"
+      sv motdfile motd_playhub.txt
+  else
+      sv motdfile motd.txt
+  fi
+  maps=$(printf '%s\n' "$MAP_CYCLE" | tr -s ',; \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
+  if [ -n "$maps" ]; then
+      printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+      sv mapcyclefile mapcycle_playhub.txt
+  else
+      sv mapcyclefile mapcycle.txt
+  fi
+  printf '%s\n' "$ADMINS" | tr -s ',; \t\r\n' '\n' | grep -xE '\*?STEAM_[0-9]:[01]:[0-9]+' > "$dir/admins_playhub.txt"
+  sv adminsfile admins_playhub.txt
+  sv skill "$SKILL"
+  sv mp_timelimit "$TIME_LIMIT"
+  sv mp_timelimit_empty "$TIME_LIMIT_EMPTY"
+  sv mp_respawndelay "$RESPAWN_DELAY"
+  sv mp_survival_mode "$SURVIVAL_MODE"
+  case "$SURVIVAL_MODE" in -1) sv mp_survival_voteallow 1 ;; *) sv mp_survival_voteallow 0 ;; esac
+  sv mp_classic_mode "$CLASSIC_MODE"
+  sv mp_npckill "$NPC_KILL"
+  sv mp_disable_pcbalancing "$BALANCING"
+  sv mp_weaponstay "$WEAPON_STAY"
+  sv mp_dropweapons "$DROP_WEAPONS"
+  sv mp_banana "$BANANA"
+  sv mp_falldamage "$FALL_DAMAGE"
+  sv mp_flashlight "$FLASHLIGHT"
+  sv mp_voteallow "$VOTES"
+  sv allow_spectators "$ALLOW_SPECTATORS"
+  sv sv_voiceenable "$VOICE_CHAT"
+  sv sv_alltalk "$ALL_TALK"
+  sv sv_gravity "$GRAVITY"
+  sv sv_maxspeed "$MAX_SPEED"
+  sv sv_cheats "$CHEATS"
+  sv sv_downloadurl "$DOWNLOAD_URL"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Sven Co-op Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    label: RCON Password
+    description: For remote administration from the game's console. Leave empty to turn it off
+  - field: MAX_PLAYERS
+    default: 12
+    max: 32
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, may contain HTML. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  ADMINS:
+    label: Admins
+    section: Access
+    description: "Steam ids like STEAM_0:1:12345678, separated by commas. A * in front makes someone an owner, who can also deal with admins"
+  VOTES:
+    type: boolean
+    label: Votes
+    section: Access
+    description: Players can vote for a map, or to kick someone
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALLOW_SPECTATORS:
+    type: boolean
+    label: Allow Spectators
+    section: Access
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOICE_CHAT:
+    type: boolean
+    label: Voice Chat
+    section: Access
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALL_TALK:
+    type: boolean
+    label: Everyone Hears Everyone
+    section: Access
+    true_value: "1"
+    false_value: "0"
+    default: true
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: "Maps that begin a campaign: hl_c00 (Half-Life), th_ep1_00 (They Hunger), svencoop1, sc_tetris1, toonrun1, last, infested, crystal"
+    default: svencoop1
+    required: true
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, for example hl_c00, osprey, uplink. Leave empty for the game's own list
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 60
+    min: 0
+    max: 1440
+  TIME_LIMIT_EMPTY:
+    type: integer
+    label: Next Map When Empty After (minutes)
+    section: Maps
+    description: 0 to stay on the map
+    default: 10
+    min: 0
+    max: 1440
+  SKILL:
+    label: Difficulty
+    section: Rules
+    enum: ["0", "1", "2", "3"]
+    enum_labels:
+      "0": Let the map choose
+      "1": Easy
+      "2": Hard
+      "3": Realistic, everyone dies quickly
+    default: "2"
+  SURVIVAL_MODE:
+    label: Survival Mode
+    section: Rules
+    description: Dead players don't come back on their own. Only on maps made for it
+    enum: ["-1", "0", "1"]
+    enum_labels:
+      "-1": Players vote
+      "0": "Off"
+      "1": "On"
+    default: "-1"
+  CLASSIC_MODE:
+    label: Classic Mode
+    section: Rules
+    description: Looks and weapons of the first Half-Life. Only on maps made for it
+    enum: ["-1", "0", "1"]
+    enum_labels:
+      "-1": Players vote
+      "0": "Off"
+      "1": "On"
+    default: "-1"
+  RESPAWN_DELAY:
+    type: integer
+    label: Wait Before Coming Back (seconds)
+    section: Rules
+    default: 5
+    min: 0
+    max: 300
+  NPC_KILL:
+    label: Friendly Characters Can Be Killed
+    section: Rules
+    enum: ["2", "1", "0"]
+    enum_labels:
+      "2": Only by enemies
+      "1": By everyone
+      "0": By no one
+    default: "2"
+  BALANCING:
+    type: boolean
+    label: Stronger Enemies With More Players
+    section: Rules
+    true_value: "0"
+    false_value: "1"
+    default: true
+  WEAPON_STAY:
+    type: boolean
+    label: Weapons Stay for Everyone
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  DROP_WEAPONS:
+    type: boolean
+    label: Players Can Drop Weapons
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BANANA:
+    type: boolean
+    label: Banana Bombs
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FALL_DAMAGE:
+    type: boolean
+    label: Realistic Fall Damage
+    section: Rules
+    description: Otherwise every fall costs 10 health
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FLASHLIGHT:
+    type: boolean
+    label: Flashlight
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  GRAVITY:
+    type: integer
+    label: Gravity
+    section: Rules
+    default: 800
+    min: 1
+    max: 10000
+  MAX_SPEED:
+    type: integer
+    label: Player Speed
+    section: Rules
+    default: 270
+    min: 1
+    max: 2000
+  CHEATS:
+    type: boolean
+    label: Cheats
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  DOWNLOAD_URL:
+    label: Download Address for Custom Maps
+    section: Maps
+    description: A web address with the game's folders (maps, sound). Without it players get files from the server itself, slowly
