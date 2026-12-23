@@ -26,6 +26,8 @@ if [ ! -f /data/.playhub-installed ]; then
     }
     touch /data/.playhub-installed
 fi
+# LinuxGSM kills a game that is still saving after 30 seconds. PlayHub allows 120 in all.
+sed -i -E -e 's/\{1\.\.30\}/{1..100}/' -e 's/^([[:space:]]*fn_stop_graceful_cmd "[^"]*") "?30"?/\1 100/' /app/lgsm/modules/command_stop.sh
 # Nothing else notices a game that crashed: the container only follows its log. LinuxGSM's monitor starts it
 # again, but it also restarts games that load slowly, so it only runs when the game's session is gone.
 rm -f /app/lgsm/lock/*.lock

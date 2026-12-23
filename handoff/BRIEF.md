@@ -26,3 +26,10 @@ Keep `/tmp/claude-1000/s/563019185463/scratchpad/wt/games/handoff/notes/<type>.m
 your game up if you run out of tokens. Create it right after your first research, and update it after each bigger step:
 what is done, what you found (with sources), what is left, doubts. Keep it short, no passwords, tokens or personal details.
 Save half-finished yaml early too. Put your final report in it as well. Don't commit; that is done for you.
+
+## Already handled by shared code (don't work around these)
+- A stopped game gets 120 seconds (Docker and Kubernetes). LinuxGSM's own wait is raised from 30 to 100 seconds.
+- Image health checks are off. LinuxGSM games that crash or quit are started again within about a minute.
+- Every env variable named in `linuxgsm: config` is also written into common.cfg, so LinuxGSM's cron jobs have it.
+- After a failed install LinuxGSM games try again after 1 minute, or 15 if the config has `steamuser=`.
+- Defaults should suit a small group of friends: no paid DLC switched on, no progress lost while nobody is online.
