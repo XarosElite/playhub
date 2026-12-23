@@ -91,3 +91,4 @@ hypercharge c876fc5c8d4f7ad1c33c25cbba4af00b66b3d3a9 OK runs=[0, 0] 22:44
 killing_floor_2 be392f6325ebe11d83b1757e407d9ef3e053d0e2 OK runs=[0, 0] 22:52
 sven_coop 3e007de4a1780133155201376bc94b8188c3280a OK runs=[0, 0] 22:58
 tower_unite 9c2eea82786a021b1b41a3f05a93bbe21f953d86 FAILED runs=[0, 1] 23:00
+the_front c66d846e3c93731df8c5d870e7c47a83c0616774 OK runs=[0, 0] 23:08

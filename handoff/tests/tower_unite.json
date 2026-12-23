@@ -6,7 +6,7 @@
    "game",
    "--restart",
    "--timeout",
-   "3600",
+   "10800",
    "--exec",
    "sleep 30; cat /data/serverfiles/Tower/Saved/Config/LinuxServer/TowerServer.ini; find /data/serverfiles/Tower -newer /data/serverfiles/Tower/Binaries/Linux/tuserver.ini -type f | head -20; awk '{print $2}' /proc/net/udp; sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' /data/log/console/tuserver-console.log | grep -iE 'token|title|condo|admin|port|error|ini' | cut -c1-200 | head -50"
   ],
@@ -14,7 +14,7 @@
    "--unchecked",
    "game",
    "--timeout",
-   "3600",
+   "10800",
    "--set",
    "SERVER_NAME=Bob's \"x\" $HOME & y",
    "--set",

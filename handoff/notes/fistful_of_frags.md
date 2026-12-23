@@ -6,3 +6,4 @@ Status: READY TO TEST. The game itself has not been started yet.
 - Some defaults are not known, so those fields are empty = the game's own. The test asks the console for each one.
 - Whether Break Bad and Elimination work on Shootout maps is a guess.
 - Setup tested in the image: defaults, odd values, emptied values.
+- The queue run said OK but the limit was always 16: LinuxGSM's fofserver.cfg has "maxplayers 16". setup removes that line now (12-23). By hand the start option gives 5 and 24.

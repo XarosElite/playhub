@@ -29,6 +29,8 @@ linuxgsm:
 setup: |
   game=/data/serverfiles/fof
   dir=$game/cfg
+  # LinuxGSM's file has "maxplayers 16", which would undo the start option.
+  [ ! -f "$dir/fofserver.cfg" ] || sed -i '/^maxplayers /d' "$dir/fofserver.cfg"
   ph_line "$dir/fofserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
   fof() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
   # Only if it was filled in.

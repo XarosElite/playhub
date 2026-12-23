@@ -5,3 +5,4 @@ Status: READY TO TEST. The game itself has not been started yet.
 - LinuxGSM starts with ConfigSubDir=kf2server; PlayHub doesn't, so the files are the ones in KFGame/Config that the start during the install makes. If they are missing, setup starts the game once itself. That part has not run yet.
 - Setup tested in the image with LinuxGSM's sample files: defaults, odd values, emptied values. Emptying leaves an unused [map KFMapSummary] section, harmless.
 - Check in the test: that the game keeps the ini values after its start, and memory use. Not tried: Workshop maps, UDP 20560 (Steam, fixed port).
+- 12-23: the status always says 6 places: the game advertises MaxPlayersAllowed. MaxPlayers from the start option is what limits joining (Engine.u: Clamp(MaxPlayers, 0, MaxPlayersAllowed)).
