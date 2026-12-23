@@ -10,6 +10,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 import app.internal.auth as auth
+import app.internal.runtime.docker_runtime as docker_runtime
 import app.routers.server_streams as streams
 from tests.fakes import FakeLogStream
 
@@ -205,7 +206,7 @@ class TestTerminal:
     def test_docker_unavailable(self, client, alice, running_server, monkeypatch):
         def broken():
             raise ConnectionError("proxy down")
-        monkeypatch.setattr(streams, "_docker_client", broken)
+        monkeypatch.setattr(docker_runtime, "new_docker_client", broken)
         with client.websocket_connect("/servers/mc1/terminal") as ws:
             ws.send_text(alice.token)
             assert "Error connecting to Docker API: proxy down" in ws.receive_text()

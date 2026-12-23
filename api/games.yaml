@@ -33,6 +33,11 @@ minecraft:
   protocol: tcp
   data_path: /data
   status_query: minecraft
+  # The image gives Java a 1 GB heap; the rest is for Java itself and the file cache.
+  resources:
+    cpu_request: 500m
+    memory_request: 1536Mi
+    memory_limit: 3Gi
   common_fields:
     - MAX_PLAYERS
   fields:
@@ -74,6 +79,11 @@ palworld:
   # Palworld's game port is UDP.
   protocol: udp
   data_path: /palworld
+  # Memory use grows the longer the server runs. The developers recommend 16 GB.
+  resources:
+    cpu_request: "1"
+    memory_request: 8Gi
+    memory_limit: 16Gi
   common_fields:
     - SERVER_NAME
     - SERVER_DESCRIPTION

@@ -1,4 +1,4 @@
-import logging
+import os
 import re
 from typing import Annotated, Optional, Any
 from fastapi import Depends, Request, HTTPException
@@ -10,17 +10,13 @@ from pydantic import BaseModel
 from app.database import get_db
 from app.models.servers import Server
 from app.internal.config import GAMES, EnvironmentValidationError, validate_environment
-
-# ---------------------------------------------------------------------------
-# Port constants (Automatic host port allocation range)
-# ---------------------------------------------------------------------------
-PORT_LOWER = 10000
-PORT_UPPER = 10250
+from app.internal.runtime import port_range, runtime_name
 
 # ---------------------------------------------------------------------------
 # Redis
 # ---------------------------------------------------------------------------
-redis_conn = Redis(host='redis', port=6379, db=0)
+REDIS_URL = os.environ.get("REDIS_URL", "").strip() or "redis://redis:6379/0"
+redis_conn = Redis.from_url(REDIS_URL)
 redis_queue = Queue("default", connection=redis_conn)
 
 
@@ -48,6 +44,8 @@ class CreateServerPayload(BaseModel):
 
 SERVER_NAME_MIN_LENGTH = 3
 SERVER_NAME_MAX_LENGTH = 36
+# Kubernetes servers get the ID "gs-<number>"; a server with such a name could be mistaken for another.
+_RESERVED_NAME_FORMAT = re.compile(r"gs-[0-9]+", re.IGNORECASE)
 _SERVER_NAME_FORMAT = re.compile(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*")
 
 
@@ -88,6 +86,8 @@ async def load_game_validator(request: Request) -> CreateServerPayload:
     name_error = validate_server_name(server_name.strip())
     if name_error:
         raise HTTPException(status_code=422, detail=f"Invalid server name: {name_error}")
+    if runtime_name() == "kubernetes" and _RESERVED_NAME_FORMAT.fullmatch(server_name.strip()):
+        raise HTTPException(status_code=422, detail='Invalid server name: Names like "gs-1" are reserved')
 
     try:
         settings, container_env = validate_environment(game, body.get("environment"))
@@ -116,19 +116,25 @@ def is_port_available_on_host(port: int) -> bool:
 
 def get_next_available_port(requested_port: Optional[int] = None, db = Depends(get_db)) -> int:
     """
-    Dynamically finds the next available port using PostgreSQL database records and host socket checks.
-    Defaults to automatically finding the next free port in the range 10000-10250.
+    Dynamically finds the next available port using PostgreSQL database records and, with Docker, host
+    socket checks (on Kubernetes the ports aren't on this machine). Defaults to automatically finding the
+    next free port in the configured range (GAME_PORT_MIN to GAME_PORT_MAX).
     """
+    lowest, highest = port_range()
+    check_host = runtime_name() != "kubernetes"
+
+    def is_free(port: int) -> bool:
+        return port not in db_used_ports and (not check_host or is_port_available_on_host(port))
+
     # Deleted servers release their port (see release_name_and_port), so any port still on a row is taken.
     stmt = select(Server.port).where(Server.port.is_not(None))
     db_used_ports = set(db.scalars(stmt).all())
 
-    if requested_port and requested_port > 0 and requested_port not in db_used_ports:
-        if is_port_available_on_host(requested_port):
-            return requested_port
+    if requested_port and requested_port > 0 and is_free(requested_port):
+        return requested_port
 
-    for port in range(PORT_LOWER, PORT_UPPER + 1):
-        if port not in db_used_ports and is_port_available_on_host(port):
+    for port in range(lowest, highest + 1):
+        if is_free(port):
             return port
 
-    raise HTTPException(status_code=507, detail="No available server ports in the range 10000-10250")
+    raise HTTPException(status_code=507, detail=f"No available server ports in the range {lowest}-{highest}")

@@ -7,8 +7,8 @@ from app.internal import config
 from app.internal.config import (
     EnvironmentValidationError,
     GameConfigError,
-    container_port_key,
     load_games,
+    parse_quantity,
     public_game,
     validate_environment,
 )
@@ -51,14 +51,13 @@ class TestShippedCatalog:
         assert mc["protocol"] == "tcp"
         assert mc["data_path"] == "/data"
         assert mc["status_query"] == "minecraft"
-        assert container_port_key(mc) == "25565/tcp"
         assert mc["fields"]["EULA"]["required"] is True
         assert mc["fields"]["EULA"]["default"] is True
         assert mc["fields"]["MODE"]["enum"] == ["survival", "creative", "adventure", "spectator"]
 
     def test_palworld_uses_udp_and_maps_max_players_to_players(self):
         pal = config.GAMES["palworld"]
-        assert container_port_key(pal) == "8211/udp"
+        assert (pal["internal_port"], pal["protocol"]) == (8211, "udp")
         assert pal["data_path"] == "/palworld"
         assert pal["status_query"] == "none"
         max_players = pal["common_fields"]["MAX_PLAYERS"]
@@ -66,6 +65,11 @@ class TestShippedCatalog:
         assert max_players["default"] == 32
         # The shared definition's bounds and label still apply.
         assert (max_players["min"], max_players["max"], max_players["label"]) == (1, 100, "Max Players")
+
+    @pytest.mark.parametrize("game_type", ["minecraft", "palworld"])
+    def test_games_state_what_memory_they_need(self, game_type):
+        # Both, because a request above the default limit would be rejected by Kubernetes.
+        assert {"memory_request", "memory_limit"} <= set(config.GAMES[game_type]["resources"])
 
     def test_minecraft_defaults_produce_valid_env(self):
         settings, env = validate_environment(config.GAMES["minecraft"], {})
@@ -99,8 +103,19 @@ class TestLoadGames:
             "status_query": "none",
             "common_fields": {},
             "fields": {},
+            "resources": {},
             "docker_override": {},
         }
+
+    def test_resources_are_kept_as_quantity_strings(self, load):
+        game = load("game: {image: img, internal_port: 1, resources: {cpu_request: 1, memory_limit: 1.5Gi}}")["game"]
+        assert game["resources"] == {"cpu_request": "1", "memory_limit": "1.5Gi"}
+
+    @pytest.mark.parametrize("quantity, value", [
+        ("500m", 0.5), ("2", 2), ("1.5", 1.5), ("250000000n", 0.25), ("1Ki", 1024), ("2Gi", 2 * 2**30), ("1G", 10**9),
+    ])
+    def test_quantities(self, quantity, value):
+        assert float(parse_quantity(quantity)) == value
 
     def test_empty_file_has_no_games(self, load):
         assert load("") == {}
@@ -199,6 +214,18 @@ class TestLoadGames:
         ("game: {image: img, internal_port: 1, common_fields: [NOPE]}", "unknown common field 'NOPE'"),
         ("game: {image: img, internal_port: 1, common_fields: [5]}", "common_fields entries must be a name or a mapping"),
         ("game: {image: img, internal_port: 1, common_fields: [{env: X}]}", "common_fields entries must be a name or a mapping"),
+        ("game: {image: img, internal_port: 1, resources: 2Gi}", "'resources' must be a mapping"),
+        ("game: {image: img, internal_port: 1, resources: {memory: 2Gi}}", "'resources' has unknown keys ['memory']"),
+        ("game: {image: img, internal_port: 1, resources: {memory_limit: 2GB}}", "'memory_limit': '2GB' is not a valid quantity"),
+        ("game: {image: img, internal_port: 1, resources: {memory_limit: -1Gi}}", "'-1Gi' is not a valid quantity"),
+        ("game: {image: img, internal_port: 1, resources: {memory_limit: }}", "'None' is not a valid quantity"),
+        ("game: {image: img, internal_port: 1, resources: {memory_limit: 2}}", "'memory_limit': '2' is too small"),
+        ("game: {image: img, internal_port: 1, resources: {memory_limit: 512m}}", "'memory_limit': '512m' is too small"),
+        ("game: {image: img, internal_port: 1, resources: {cpu_limit: 0}}", "'cpu_limit': '0' is too small"),
+        ("game: {image: img, internal_port: 1, resources: {memory_request: 2Gi, memory_limit: 2G}}",
+         "'memory_request' is more than 'memory_limit'"),
+        ("game: {image: img, internal_port: 1, resources: {cpu_request: 1.5, cpu_limit: 1}}",
+         "'cpu_request' is more than 'cpu_limit'"),
     ])
     def test_invalid_schemas_are_rejected(self, load, content, message):
         with pytest.raises(GameConfigError) as error:
@@ -243,7 +270,7 @@ class TestPublicGame:
         public = public_game(config.GAMES["palworld"])
         assert "env" not in public["common_fields"]["MAX_PLAYERS"]
         assert all("env" not in f for f in public["fields"].values())
-        assert "data_path" not in public and "docker_override" not in public and "status_query" not in public
+        assert "data_path" not in public and "resources" not in public and "docker_override" not in public and "status_query" not in public
 
     def test_shape(self):
         public = public_game(config.GAMES["minecraft"])

@@ -1,10 +1,14 @@
 """The /servers REST API: listing, creating, actions, deleting, settings and activity."""
 import datetime
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
 import app.depenencies as deps
 import app.internal.live as live
+import app.routers.servers as servers_router
 from app.models.servers import Server, ServerEvent
 
 
@@ -110,6 +114,13 @@ class TestGet:
             assert response.status_code == 200, key
             assert response.json()["msg"]["Name"] == "mc1"
 
+    def test_container_id_wins_over_a_lookalike_name(self, client, alice, db):
+        for name, container_id, port in (("gs-7", None, 10001), ("mine", "gs-7", 10002)):
+            db.add(Server(name=name, container_id=container_id, port=port, game_type="minecraft",
+                          state="running", owner_id=alice.uid))
+        db.commit()
+        assert client.get("/servers/gs-7", headers=alice.headers).json()["msg"]["Name"] == "mine"
+
     def test_someone_elses_server_is_not_found(self, client, alice, bob, running_server):
         response = client.get("/servers/mc1", headers=bob.headers)
         assert response.status_code == 404
@@ -138,21 +149,25 @@ class TestGames:
 # Creating
 # ---------------------------------------------------------------------------
 class TestCreate:
-    def test_saves_the_server_then_queues_the_container(self, client, alice, queue, db, create_server):
+    def test_saves_the_server_then_queues_the_container(self, client, alice, queue, db, create_server, get_server_row):
         response = create_server(alice, "mc1", environment={"MAX_PLAYERS": 10, "MODE": "creative", "SEED": "42"})
         assert response.status_code == 201
         job = queue.last
         assert response.json() == {"msg": {"job_id": job.id}}
-        assert job.func == "tasks.dockerjobs.create_server"
-        name, env, ports, image, data_path = job.args
-        assert name == "mc1"
-        assert env == {
+        assert job.func == "tasks.gamejobs.create_server"
+        server_id, name, spec = job.args
+        assert (server_id, name) == (get_server_row("mc1").id, "mc1")
+        assert spec.pop("env") == {
             "MAX_PLAYERS": "10", "EULA": "true", "MODE": "creative", "PVP": "true", "HARDCORE": "false",
             "ENABLE_COMMAND_BLOCK": "false", "SEED": "42", "WORLD_TYPE": "normal",
         }
-        assert ports == {"25565/tcp": "10000"}
-        assert (image, data_path) == ("itzg/minecraft-server", "/data")
+        assert spec == {
+            "game_type": "minecraft", "image": "itzg/minecraft-server", "port": 10000, "internal_port": 25565,
+            "protocol": "tcp", "data_path": "/data",
+            "resources": {"cpu_request": "500m", "memory_request": "1536Mi", "memory_limit": "3Gi"},
+        }
         assert job.meta == {"owner_id": alice.uid}
+        assert job.job_timeout == 900
 
         server = db.query(Server).filter_by(name="mc1").one()
         assert (server.state, server.owner_id, server.port, server.container_id) == ("starting", alice.uid, 10000, "")
@@ -161,24 +176,23 @@ class TestCreate:
 
     def test_palworld_maps_its_udp_port_and_env_names(self, client, alice, queue, create_server):
         create_server(alice, "pal1", game_type="palworld", environment={"MAX_PLAYERS": 16, "SERVER_NAME": "Pals"})
-        name, env, ports, image, data_path = queue.last.args
-        assert ports == {"8211/udp": "10000"}
+        spec = queue.last.args[2]
+        env = spec["env"]
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
         assert env["PLAYERS"] == "16" and "MAX_PLAYERS" not in env
         assert env["SERVER_NAME"] == "Pals"
-        assert (image, data_path) == ("thijsvanloef/palworld-server-docker:latest", "/palworld")
+        assert (spec["image"], spec["data_path"]) == ("thijsvanloef/palworld-server-docker:latest", "/palworld")
 
     def test_ports_are_allocated_in_order(self, client, alice, bob, queue, create_server):
         create_server(alice, "aaa")
         create_server(bob, "bbb")
         create_server(alice, "ccc")
-        assert [job.args[2] for job in queue.jobs.values()] == [
-            {"25565/tcp": "10000"}, {"25565/tcp": "10001"}, {"25565/tcp": "10002"},
-        ]
+        assert [job.args[2]["port"] for job in queue.jobs.values()] == [10000, 10001, 10002]
 
     def test_ports_in_use_on_the_host_are_skipped(self, client, alice, queue, create_server, monkeypatch):
         monkeypatch.setattr(deps, "is_port_available_on_host", lambda port: port not in (10000, 10001))
         create_server(alice, "aaa")
-        assert queue.last.args[2] == {"25565/tcp": "10002"}
+        assert queue.last.args[2]["port"] == 10002
 
     def test_no_ports_left(self, client, alice, queue, create_server, monkeypatch, db):
         monkeypatch.setattr(deps, "is_port_available_on_host", lambda port: False)
@@ -187,9 +201,77 @@ class TestCreate:
         assert queue.jobs == {}
         assert db.query(Server).count() == 0
 
+    def test_port_taken_by_a_simultaneous_request(self, client, alice, queue, create_server, db, monkeypatch):
+        """Another API replica commits a server with the same port just before this one does."""
+        real = servers_router.get_next_available_port
+
+        def race(requested_port, db):
+            port = real(requested_port=requested_port, db=db)
+            if port == 10000:
+                db.add(Server(name="rival", game_type="minecraft", state="starting", port=port, owner_id="uid-rival"))
+                db.commit()
+            return port
+
+        monkeypatch.setattr(servers_router, "get_next_available_port", race)
+        create_server(alice, "mc1")
+        assert queue.last.args[2]["port"] == 10001
+        assert {(s.name, s.port) for s in db.query(Server)} == {("rival", 10000), ("mc1", 10001)}
+        assert events(db, "mc1") == [("created", alice.uid, None)]
+
+    def test_name_taken_by_a_simultaneous_request(self, client, alice, queue, create_server, db, monkeypatch):
+        real = servers_router.get_next_available_port
+
+        def race(requested_port, db):
+            db.add(Server(name="mc1", game_type="minecraft", state="starting", port=10050, owner_id="uid-rival"))
+            db.commit()
+            return real(requested_port=requested_port, db=db)
+
+        monkeypatch.setattr(servers_router, "get_next_available_port", race)
+        response = create_server(alice, "mc1", expect=409)
+        assert response.json()["detail"] == "The name 'mc1' is already taken"
+        assert queue.jobs == {}
+
+    def test_gives_up_if_every_port_is_snatched(self, client, alice, queue, create_server, db, monkeypatch):
+        db.add(Server(name="rival", game_type="minecraft", state="running", port=10000, owner_id="uid-rival"))
+        db.commit()
+        monkeypatch.setattr(servers_router, "get_next_available_port", lambda requested_port, db: 10000)
+        create_server(alice, "mc1", expect=503)
+        assert queue.jobs == {}
+
+    def test_simultaneous_requests_get_different_ports(self, is_postgres, SessionLocal, monkeypatch):
+        if not is_postgres:
+            pytest.skip("needs concurrent transactions")
+        real = servers_router.get_next_available_port
+        together = threading.Barrier(4)
+        waited = threading.local()
+
+        def pick_together(requested_port, db):
+            port = real(requested_port=requested_port, db=db)
+            if not getattr(waited, "done", False):
+                waited.done = True
+                together.wait(5)
+            return port
+
+        def add(number):
+            payload = deps.CreateServerPayload(name=f"mc{number}", game_type="minecraft", settings={}, container_env={})
+            with SessionLocal() as session:
+                port = servers_router._add_server(session, SimpleNamespace(uid="u"), payload).port
+                session.commit()
+                return port
+
+        monkeypatch.setattr(deps, "is_port_available_on_host", lambda port: True)
+        monkeypatch.setattr(servers_router, "get_next_available_port", pick_together)
+        with ThreadPoolExecutor(4) as pool:
+            assert sorted(pool.map(add, range(4))) == [10000, 10001, 10002, 10003]
+
+    @pytest.mark.parametrize("runtime, status", [("kubernetes", 422), ("docker", 201)])
+    def test_names_like_kubernetes_ids_are_reserved(self, client, alice, create_server, monkeypatch, runtime, status):
+        monkeypatch.setenv("GAME_RUNTIME", runtime)
+        create_server(alice, "gs-1", expect=status)
+
     def test_name_is_trimmed(self, client, alice, queue, create_server):
         create_server(alice, "  spaced  ")
-        assert queue.last.args[0] == "spaced"
+        assert queue.last.args[1] == "spaced"
 
     def test_duplicate_name(self, client, alice, bob, queue, create_server):
         create_server(alice, "mc1")
@@ -284,7 +366,7 @@ class TestCreate:
     def test_environment_may_be_omitted(self, client, alice, queue):
         response = client.post("/servers/create", headers=alice.headers, json={"name": "mc1", "game_type": "minecraft"})
         assert response.status_code == 201
-        assert queue.last.args[1]["EULA"] == "true"
+        assert queue.last.args[2]["env"]["EULA"] == "true"
 
 
 # ---------------------------------------------------------------------------
@@ -292,9 +374,9 @@ class TestCreate:
 # ---------------------------------------------------------------------------
 class TestActions:
     @pytest.mark.parametrize("action, job, state, event", [
-        (1, "tasks.dockerjobs.start_server", "starting", "started"),
-        (2, "tasks.dockerjobs.stop_server", "stopping", "stopped"),
-        (3, "tasks.dockerjobs.restart_server", "restarting", "restarted"),
+        (1, "tasks.gamejobs.start_server", "starting", "started"),
+        (2, "tasks.gamejobs.stop_server", "stopping", "stopped"),
+        (3, "tasks.gamejobs.restart_server", "restarting", "restarted"),
     ])
     def test_action_queues_a_job_and_shows_progress(self, client, alice, running_server, queue, db,
                                                      get_server_row, set_state, action, job, state, event):
@@ -303,7 +385,8 @@ class TestActions:
         assert response.status_code == 200
         assert response.json() == {"msg": {"job_id": queue.last.id}}
         assert queue.last.func == job
-        assert queue.last.args == ("mc1",)
+        assert queue.last.args == (get_server_row("mc1").id, "mc1")
+        assert queue.last.job_timeout == 900
         assert queue.last.meta == {"owner_id": alice.uid}
         row = get_server_row("mc1")
         assert (row.state, row.status_message) == (state, None)
@@ -355,7 +438,7 @@ class TestActions:
 
         response = client.post("/servers/mc1", headers=alice.headers, json={"Action": 100})
         assert response.status_code == 200
-        assert queue.last.func == "tasks.dockerjobs.delete_server"
+        assert queue.last.func == "tasks.gamejobs.delete_server"
 
 
 # ---------------------------------------------------------------------------
@@ -366,9 +449,9 @@ class TestDelete:
         response = client.delete(f"/servers/{running_server}", headers=alice.headers)
         assert response.status_code == 200
         assert response.json() == {"msg": {"job_id": queue.last.id}}
-        assert queue.last.func == "tasks.dockerjobs.delete_server"
-        assert queue.last.args == ("mc1",)  # the worker finds the container by its original name
+        assert queue.last.func == "tasks.gamejobs.delete_server"
         server = db.query(Server).filter(Server.state == "deleted").one()
+        assert queue.last.args == (server.id, "mc1")  # the worker finds the container by its original name
         assert server.status_message is None
         assert events(db)[-1][:2] == ("deleted", alice.uid)
 
@@ -433,12 +516,13 @@ class TestSettings:
         assert response.json() == {"msg": {"job_id": queue.last.id, "changed": ["Game Mode", "Max Players"]}}
 
         job = queue.last
-        assert job.func == "tasks.dockerjobs.recreate_server"
-        name, container_env, ports, image, data_path = job.args
-        assert name == "mc1"
+        assert job.func == "tasks.gamejobs.recreate_server"
+        server_id, name, spec = job.args
+        assert (server_id, name) == (get_server_row("mc1").id, "mc1")
+        container_env = spec["env"]
         assert container_env["MAX_PLAYERS"] == "40" and container_env["MODE"] == "creative"
-        assert ports == {"25565/tcp": "10000"}  # keeps its port
-        assert (image, data_path) == ("itzg/minecraft-server", "/data")
+        assert (spec["port"], spec["internal_port"]) == (10000, 25565)  # keeps its port
+        assert (spec["image"], spec["data_path"]) == ("itzg/minecraft-server", "/data")
 
         row = get_server_row("mc1")
         assert row.state == "updating"
@@ -465,7 +549,7 @@ class TestSettings:
         env = {**self.current(client, alice, "seeded"), "SEED": ""}
         response = client.put("/servers/seeded/settings", headers=alice.headers, json={"environment": env})
         assert response.json()["msg"]["changed"] == ["World Seed"]
-        assert "SEED" not in queue.last.args[1]
+        assert "SEED" not in queue.last.args[2]["env"]
 
     def test_invalid_settings(self, client, alice, running_server, queue, get_server_row):
         jobs_before = len(queue.jobs)
@@ -510,8 +594,37 @@ class TestSettings:
         set_state("pal1", "running")
         env = {**self.current(client, alice, "pal1"), "MAX_PLAYERS": 8}
         client.put("/servers/pal1/settings", headers=alice.headers, json={"environment": env})
-        assert queue.last.args[2] == {"8211/udp": "10000"}
-        assert queue.last.args[1]["PLAYERS"] == "8"
+        spec = queue.last.args[2]
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
+        assert spec["env"]["PLAYERS"] == "8"
+
+
+# ---------------------------------------------------------------------------
+# Without a runtime
+# ---------------------------------------------------------------------------
+class TestNoRuntime:
+    @pytest.fixture(autouse=True)
+    def _no_runtime(self, running_server, monkeypatch):
+        monkeypatch.setenv("GAME_RUNTIME", "none")
+
+    @pytest.mark.parametrize("method, path, body", [
+        ("POST", "/servers/create", {"name": "mc2", "game_type": "minecraft"}),
+        ("POST", "/servers/mc1", {"Action": 2}),
+        ("PUT", "/servers/mc1/settings", {"environment": {"MAX_PLAYERS": 5}}),
+        ("DELETE", "/servers/mc1", None),
+    ])
+    def test_servers_cannot_be_changed(self, client, alice, queue, get_server_row, method, path, body):
+        jobs_before = len(queue.jobs)
+        response = client.request(method, path, headers=alice.headers, json=body)
+        assert response.status_code == 503
+        assert response.json()["detail"] == "No game runtime is configured (set GAME_RUNTIME)"
+        assert len(queue.jobs) == jobs_before
+        assert get_server_row("mc1").state == "running"
+        assert client.request(method, path, json=body).status_code == 401  # signing in comes first
+
+    @pytest.mark.parametrize("path", ["", "games", "mc1", "mc1/settings", "mc1/activity", "mc1/shares"])
+    def test_everything_else_works(self, client, alice, path):
+        assert client.get(f"/servers/{path}", headers=alice.headers).status_code == 200
 
 
 # ---------------------------------------------------------------------------

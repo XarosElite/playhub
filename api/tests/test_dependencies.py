@@ -37,7 +37,7 @@ class TestNextAvailablePort:
         db.commit()
 
     def test_starts_at_the_bottom_of_the_range(self, db):
-        assert deps.get_next_available_port(db=db) == deps.PORT_LOWER == 10000
+        assert deps.get_next_available_port(db=db) == 10000
 
     def test_skips_ports_used_by_servers(self, db):
         self.add(db, 10000)
@@ -73,14 +73,30 @@ class TestNextAvailablePort:
         assert deps.get_next_available_port(requested_port=requested, db=db) == 10000
 
     def test_last_port_in_the_range(self, db):
-        self.busy_on_host = set(range(deps.PORT_LOWER, deps.PORT_UPPER))
-        assert deps.get_next_available_port(db=db) == deps.PORT_UPPER == 10250
+        self.busy_on_host = set(range(10000, 10250))
+        assert deps.get_next_available_port(db=db) == 10250
 
     def test_range_exhausted(self, db):
-        self.busy_on_host = set(range(deps.PORT_LOWER, deps.PORT_UPPER + 1))
+        self.busy_on_host = set(range(10000, 10251))
         with pytest.raises(HTTPException) as error:
             deps.get_next_available_port(db=db)
         assert error.value.status_code == 507
+
+    def test_configured_range(self, db, monkeypatch):
+        monkeypatch.setenv("GAME_PORT_MIN", "30100")
+        monkeypatch.setenv("GAME_PORT_MAX", "30101")
+        assert deps.get_next_available_port(db=db) == 30100
+        self.add(db, 30100)
+        assert deps.get_next_available_port(db=db) == 30101
+        self.add(db, 30101)
+        with pytest.raises(HTTPException) as error:
+            deps.get_next_available_port(db=db)
+        assert error.value.detail == "No available server ports in the range 30100-30101"
+
+    def test_host_sockets_do_not_matter_on_kubernetes(self, db, monkeypatch):
+        monkeypatch.setenv("GAME_RUNTIME", "kubernetes")
+        self.busy_on_host = {10000}
+        assert deps.get_next_available_port(db=db) == 10000
 
 
 class TestServerName:

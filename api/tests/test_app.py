@@ -73,20 +73,3 @@ def test_record_event_joins_the_callers_transaction(db):
     events.record_event(db, server, None, "crashed")
     db.commit()
     assert [(e.action, e.actor_uid, e.detail) for e in db.query(ServerEvent)] == [("crashed", None, None)]
-
-
-def test_docker_client_is_created_lazily_and_shared(monkeypatch):
-    from app.internal import docker_client
-    created = []
-
-    class FakeClient:
-        def __init__(self, base_url):
-            created.append(base_url)
-
-    monkeypatch.setattr(docker_client, "_client", None)
-    monkeypatch.setattr(docker_client.docker, "DockerClient", FakeClient)
-    monkeypatch.setenv("DOCKER_HOST", "tcp://proxy:2375")
-    assert created == []
-    first = docker_client.get_docker()
-    assert docker_client.get_docker() is first
-    assert created == ["tcp://proxy:2375"]

@@ -14,7 +14,8 @@ External services are replaced by in-memory fakes:
   strings issued by the `users` fixture.
 * Redis/RQ: FakeQueue records enqueued jobs (test_rq_integration.py uses a
   real RQ queue on fakeredis).
-* Docker: FakeDocker (tests/fakes.py).
+* Game runtime: Docker, with FakeDocker (tests/fakes.py) as its client. The
+  Kubernetes runtime has its own fakes (tests/fake_kubernetes.py).
 """
 import os
 import time
@@ -23,6 +24,9 @@ import time
 os.environ["FIREBASE_PROJECT_ID"] = "playhub-test"
 os.environ.pop("VITE_FIREBASE_PROJECT_ID", None)
 os.environ["AUTH_ALLOWED_EMAILS"] = ""
+os.environ["GAME_RUNTIME"] = "docker"
+for name in ("GAME_PORT_MIN", "GAME_PORT_MAX", "GAME_PUBLIC_HOST", "KUBE_NAMESPACE", "KUBE_SERVICE_TYPE", "REDIS_URL"):
+    os.environ.pop(name, None)
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,6 +39,8 @@ import app.database as database
 import app.depenencies as deps
 import app.internal.auth as auth
 import app.internal.live as live
+import app.internal.runtime as runtime
+import app.internal.runtime.docker_runtime as docker_runtime
 import app.internal.users as users_module
 import app.routers.server_streams as server_streams
 from app.database import Base
@@ -154,7 +160,8 @@ def _reset_module_state(monkeypatch):
     with live._lock:
         live._live.clear()
         live._history.clear()
-    live._prev_cpu.clear()
+    live._pending_since.clear()
+    monkeypatch.setattr(runtime, "_runtime", None)
     monkeypatch.setattr(auth, "FIREBASE_PROJECT_ID", PROJECT_ID)
     monkeypatch.setattr(auth, "ALLOWED_EMAILS", set())
     yield
@@ -213,8 +220,8 @@ def queue():
 @pytest.fixture
 def docker_fake(monkeypatch):
     fake = FakeDocker()
-    monkeypatch.setattr(live, "get_docker", lambda: fake)
-    monkeypatch.setattr(server_streams, "_docker_client", lambda: fake)
+    monkeypatch.setattr(docker_runtime, "get_docker", lambda: fake)
+    monkeypatch.setattr(docker_runtime, "new_docker_client", lambda: fake)
     return fake
 
 

@@ -1,9 +1,11 @@
 import datetime
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, or_
+from sqlalchemy import case, select, or_
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.depenencies import (
@@ -12,16 +14,16 @@ from app.depenencies import (
     get_next_available_port,
     CreateServerPayload,
 )
-from app.internal.auth import CurrentUser
+from app.internal.auth import AuthUser, CurrentUser
 from app.internal.config import (
     GAMES,
     EnvironmentValidationError,
-    container_port_key,
     public_game,
     validate_environment,
 )
 from app.internal.events import record_event
 from app.internal.live import get_live
+from app.internal.runtime import NO_RUNTIME_MESSAGE, runtime_name
 from app.models.servers import TRANSITIONAL_STATES, Server, ServerEvent, ServerShare, release_name_and_port
 from app.models.users import User, user_to_dict
 
@@ -31,6 +33,12 @@ router = APIRouter(
     dependencies=[],
     responses={404: {"description": "Not found"}},
 )
+
+
+# How long a job may run. Downloading a game's image can take minutes.
+JOB_TIMEOUT_SECONDS = 900
+# How often to try another port when simultaneous requests pick the same one.
+PORT_ATTEMPTS = 20
 
 
 class ServerAction:
@@ -114,7 +122,10 @@ def can_access(uid: str):
 
 
 def find_server(db, server_id: str, uid: str):
-    """Finds a server the user can access (owned or shared) by container id, name, or DB id."""
+    """
+    Finds a server the user can access (owned or shared) by container id, name,
+    or DB id, in that order: a name may look like another server's id.
+    """
     stmt = select(Server).where(
         can_access(uid),
         Server.state != "deleted",
@@ -123,7 +134,7 @@ def find_server(db, server_id: str, uid: str):
             Server.name == server_id,
             Server.id == (int(server_id) if server_id.isdigit() else -1)
         )
-    )
+    ).order_by(case((Server.container_id == server_id, 0), (Server.name == server_id, 1), else_=2))
     return db.scalars(stmt).first()
 
 
@@ -148,9 +159,39 @@ def ensure_not_busy(server):
         raise HTTPException(status_code=409, detail=f"{server.name} is busy ({server.state}). Try again in a moment.")
 
 
+def ensure_name_is_free(db, name: str):
+    if db.scalars(select(Server.id).where(Server.name == name)).first() is not None:
+        raise HTTPException(status_code=409, detail=f"The name '{name}' is already taken")
+
+
 def enqueue_for(redis_queue, user, func: str, *args):
     """Enqueue a job tagged with the requesting user so only they can poll its status."""
-    return redis_queue.enqueue(func, *args, meta={"owner_id": user.uid})
+    return redis_queue.enqueue(func, *args, job_timeout=JOB_TIMEOUT_SECONDS, meta={"owner_id": user.uid})
+
+
+def server_spec(game: dict, container_env: dict, port: int) -> dict:
+    """Everything the worker needs to run a server, whichever runtime it uses."""
+    return {
+        "game_type": game["game_type"],
+        "image": game["image"],
+        "env": container_env,
+        "port": port,
+        "internal_port": game["internal_port"],
+        "protocol": game["protocol"],
+        "data_path": game["data_path"],
+        "resources": game["resources"],
+    }
+
+
+def signed_in_with_runtime(user: CurrentUser):
+    """The signed-in user, or 503 if there is nothing to run servers on."""
+    if runtime_name() == "none":
+        raise HTTPException(status_code=503, detail=NO_RUNTIME_MESSAGE)
+    return user
+
+
+# For routes that create or control servers. Takes the place of CurrentUser.
+RuntimeUser = Annotated[AuthUser, Depends(signed_in_with_runtime)]
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +224,7 @@ def get_server(server_id: str, user: CurrentUser, db = Depends(get_db)):
 
 
 @router.delete('/{server_id}')
-def delete_server(server_id: str, user: CurrentUser, redis_queue: r_queue, db = Depends(get_db)):
+def delete_server(server_id: str, user: RuntimeUser, redis_queue: r_queue, db = Depends(get_db)):
     """
     Deletes one of the signed-in user's servers by container id or name. Owner only.
     """
@@ -192,66 +233,77 @@ def delete_server(server_id: str, user: CurrentUser, redis_queue: r_queue, db = 
 
 
 def _delete(db, redis_queue, user, server) -> str:
-    # The container and volume are named after the server; the worker removes them.
-    name = server.name
+    # Docker containers and volumes are named after the server; the worker removes them.
+    server_id, name = server.id, server.name
     server.state = "deleted"
     server.status_message = None
     release_name_and_port(server)
     record_event(db, server, user.uid, "deleted")
     db.commit()
-    return enqueue_for(redis_queue, user, "tasks.dockerjobs.delete_server", name).id
+    return enqueue_for(redis_queue, user, "tasks.gamejobs.delete_server", server_id, name).id
 
 
 @router.post('/create', status_code=201)
-async def create_server(user: CurrentUser, redis_queue: r_queue, payload: CreateServerPayload = Depends(load_game_validator), db = Depends(get_db)):
+async def create_server(user: RuntimeUser, redis_queue: r_queue, payload: CreateServerPayload = Depends(load_game_validator), db = Depends(get_db)):
     """
-    Takes in a game config and spins up a docker container hosting the given game.
+    Takes in a game config and spins up a server hosting the given game.
     The environment is validated against the game's schema in games.yaml.
-    Host port is automatically allocated starting from 10000.
+    The port is allocated automatically from the configured range.
     """
     logging.info(f"Creating {payload.game_type} server '{payload.name}'")
 
-    if db.scalars(select(Server.id).where(Server.name == payload.name)).first() is not None:
-        raise HTTPException(status_code=409, detail=f"The name '{payload.name}' is already taken")
-
+    ensure_name_is_free(db, payload.name)
     game = GAMES[payload.game_type]
 
-    # Automatically allocate host port (starting from 10000) - host port is not decided by user
-    port = get_next_available_port(requested_port=None, db=db)
-
     # Save the server before queueing the job, so the worker always finds its row.
-    server = Server(
-        created=datetime.datetime.now(datetime.timezone.utc),
-        game_type=payload.game_type,
-        container_id="",
-        name=payload.name,
-        state="starting",
-        port=port,
-        owner_id=user.uid,
-        config=payload.settings
-    )
-    db.add(server)
-    db.flush()
+    server = _add_server(db, user, payload)
     record_event(db, server, user.uid, "created")
+    server_id, port = server.id, server.port
     db.commit()
 
-    job = enqueue_for(redis_queue, user, "tasks.dockerjobs.create_server", payload.name,
-                      payload.container_env, {container_port_key(game): str(port)},
-                      game["image"], game["data_path"])
+    job = enqueue_for(redis_queue, user, "tasks.gamejobs.create_server", server_id, payload.name,
+                      server_spec(game, payload.container_env, port))
 
     return {"msg": {"job_id": job.id}}
 
 
+def _add_server(db, user, payload: CreateServerPayload) -> Server:
+    """
+    Adds the server's row with an automatically allocated port - the port is not
+    decided by the user. A request running at the same time (e.g. in another API
+    replica) may take the port or name first, which the unique columns catch.
+    """
+    for _ in range(PORT_ATTEMPTS):
+        server = Server(
+            created=datetime.datetime.now(datetime.timezone.utc),
+            game_type=payload.game_type,
+            container_id="",
+            name=payload.name,
+            state="starting",
+            port=get_next_available_port(requested_port=None, db=db),
+            owner_id=user.uid,
+            config=payload.settings
+        )
+        db.add(server)
+        try:
+            db.flush()
+            return server
+        except IntegrityError:
+            db.rollback()
+            ensure_name_is_free(db, payload.name)
+    raise HTTPException(status_code=503, detail="Couldn't reserve a port for the server. Try again in a moment.")
+
+
 # action -> (worker job, transitional state, event name)
 _ACTIONS = {
-    ServerAction.START: ("tasks.dockerjobs.start_server", "starting", "started"),
-    ServerAction.STOP: ("tasks.dockerjobs.stop_server", "stopping", "stopped"),
-    ServerAction.RESTART: ("tasks.dockerjobs.restart_server", "restarting", "restarted"),
+    ServerAction.START: ("tasks.gamejobs.start_server", "starting", "started"),
+    ServerAction.STOP: ("tasks.gamejobs.stop_server", "stopping", "stopped"),
+    ServerAction.RESTART: ("tasks.gamejobs.restart_server", "restarting", "restarted"),
 }
 
 
 @router.post('/{server_id}')
-def run_action(server_id: str, user: CurrentUser, redis_queue: r_queue, body: dict = Body(...), db = Depends(get_db)):
+def run_action(server_id: str, user: RuntimeUser, redis_queue: r_queue, body: dict = Body(...), db = Depends(get_db)):
     """
     Takes in an action config and runs the action on a container the user owns or
     that has been shared with them. Deleting is owner only.
@@ -273,7 +325,7 @@ def run_action(server_id: str, user: CurrentUser, redis_queue: r_queue, body: di
     server.status_message = None
     record_event(db, server, user.uid, event)
     db.commit()
-    job = enqueue_for(redis_queue, user, job_name, server.name)
+    job = enqueue_for(redis_queue, user, job_name, server.id, server.name)
     return {"msg": {"job_id": job.id}}
 
 
@@ -295,7 +347,7 @@ def get_settings(server_id: str, user: CurrentUser, db = Depends(get_db)):
 
 
 @router.put('/{server_id}/settings')
-def update_settings(server_id: str, body: SettingsUpdateRequest, user: CurrentUser,
+def update_settings(server_id: str, body: SettingsUpdateRequest, user: RuntimeUser,
                     redis_queue: r_queue, db = Depends(get_db)):
     """
     Validates and saves new settings, then recreates the container with them.
@@ -326,9 +378,8 @@ def update_settings(server_id: str, body: SettingsUpdateRequest, user: CurrentUs
     record_event(db, server, user.uid, "settings_updated", ", ".join(changed))
     db.commit()
 
-    job = enqueue_for(redis_queue, user, "tasks.dockerjobs.recreate_server", server.name,
-                      container_env, {container_port_key(game): str(server.port)},
-                      game["image"], game["data_path"])
+    job = enqueue_for(redis_queue, user, "tasks.gamejobs.recreate_server", server.id, server.name,
+                      server_spec(game, container_env, server.port))
     return {"msg": {"job_id": job.id, "changed": changed}}
 
 
