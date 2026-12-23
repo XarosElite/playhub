@@ -156,11 +156,15 @@ describe('when the socket drops', () => {
     expect(store.loaded).toBe(false);
   });
 
-  it('reconnects immediately when the session expired (4401), with a fresh token', () => {
+  it('stops when the session is over (4401): no reconnecting, no polling', () => {
     store.subscribe();
+    FakeWebSocket.last.serverClose(1006);  // polling while disconnected
+    vi.advanceTimersByTime(1000);
+    mocks.getServers.mockClear();
     FakeWebSocket.last.serverClose(4401);
-    vi.advanceTimersByTime(0);
+    vi.advanceTimersByTime(120000);
     expect(mocks.openAuthedSocket).toHaveBeenCalledTimes(2);
+    expect(mocks.getServers).not.toHaveBeenCalled();
   });
 
   it('backoff resets once live again', () => {
@@ -234,6 +238,15 @@ describe('actions', () => {
     mocks.makeServerAction.mockRejectedValue(new Error('409'));
     await expect(store.runAction(store.byId('mc1')!, ServerActionType.START)).rejects.toThrow('409');
     expect(FakeWebSocket.last.sent).toContain('refresh');
+  });
+
+  it('a rejected action puts the previous state back', async () => {
+    const before = store.byId('mc1')!.State;
+    mocks.makeServerAction.mockRejectedValue(new Error('503'));
+    const result = store.runAction(store.byId('mc1')!, ServerActionType.RESTART);
+    expect(store.byId('mc1')!.State).toBe('restarting');
+    await expect(result).rejects.toThrow('503');
+    expect(store.byId('mc1')!.State).toBe(before);
   });
 
   it('deleting removes the server right away', async () => {

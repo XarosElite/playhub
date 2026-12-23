@@ -1,40 +1,26 @@
 import axios, { AxiosError } from 'axios';
-import { notifications } from '@mantine/notifications';
 
-import { auth, getIdToken } from '../../Auth/firebase';
+import { reportForbidden, reportSessionExpired } from '../../Auth/session';
 
 // initializing the axios instance with custom configs
+// Requests are same-origin, so the browser attaches the session cookie itself.
 const api = axios.create({
     baseURL: '/api'
-});
-
-// Attach the Firebase ID token to every request.
-api.interceptors.request.use(async config => {
-    const token = await getIdToken();
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
 });
 
 // defining a custom error handler for all APIs
 const errorHandler = (error: AxiosError<{ detail?: unknown }>) => {
     const statusCode = error.response?.status
 
-    if (statusCode === 401 || statusCode === 403) {
-        // The session is invalid or the account isn't allowed: sign out, which
-        // sends the user back to the login page.
-        // /auth/me failures are reported by the login page itself.
-        if (statusCode === 403 && auth?.currentUser && error.config?.url !== '/auth/me') {
-            const detail = error.response?.data?.detail;
-            notifications.show({
-                id: 'auth-forbidden',
-                title: 'Access denied',
-                message: typeof detail === 'string' ? detail : 'This account is not allowed to access PlayHub.',
-                color: 'red',
-            });
-        }
-        auth?.signOut();
+    if (error.config?.url?.startsWith('/auth/')) {
+        // AuthStore and the login page handle these themselves.
+    } else if (statusCode === 401) {
+        // The session is over: this sends the user back to the login page.
+        reportSessionExpired();
+    } else if (statusCode === 403) {
+        // Either this one action isn't allowed (the caller shows why) or the
+        // account lost its access; AuthStore finds out which.
+        reportForbidden();
     } else {
         console.error(error)
     }

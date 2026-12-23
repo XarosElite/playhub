@@ -1,26 +1,21 @@
-import { getIdToken } from "../Auth/firebase";
+import { reportSessionExpired } from "../Auth/session";
 
-/** Close code the API uses when websocket authentication fails or the session expires. */
+/** Close code the API uses when nobody is signed in or the session expires. */
 export const WS_UNAUTHORIZED = 4401;
 
 /**
- * Opens a websocket to the API and authenticates it. Browsers can't set
- * headers on websockets, so the Firebase ID token is sent as the first
- * message. `onReady` runs once the token has been sent; only send other
- * messages after that.
+ * Opens a websocket to the API. The browser sends the session cookie with the
+ * handshake; without a valid session the API closes with WS_UNAUTHORIZED,
+ * which signs the user out here, so don't reconnect after it. `onReady` runs
+ * once messages can be sent.
  */
 export function openAuthedSocket(path: string, onReady?: (ws: WebSocket) => void): WebSocket {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${protocol}//${window.location.host}/api${path}`);
 
-    ws.addEventListener("open", async () => {
-        const token = await getIdToken();
-        if (!token || ws.readyState !== WebSocket.OPEN) {
-            ws.close();
-            return;
-        }
-        ws.send(token);
-        onReady?.(ws);
+    ws.addEventListener("open", () => onReady?.(ws));
+    ws.addEventListener("close", event => {
+        if (event.code === WS_UNAUTHORIZED) reportSessionExpired();
     });
 
     return ws;

@@ -380,6 +380,18 @@ describe('bulk actions', () => {
     expect(await screen.findByText('1 of 2 servers restarted; 1 failed.')).toBeInTheDocument();
   });
 
+  it('says once why every server was refused', async () => {
+    const user = userEvent.setup();
+    load([survival, { ...creative, State: 'running' }, pals]);
+    const detail = 'No game runtime is configured (set GAME_RUNTIME)';
+    api.makeServerAction.mockRejectedValue({ isAxiosError: true, response: { status: 503, data: { detail } } });
+    renderWithProviders(<ServerTable />);
+    await select(user, 'survival-world');
+    await select(user, 'creative-build');
+    await user.click(await screen.findByRole('button', { name: 'Restart' }));
+    expect(await screen.findByText(`0 of 2 servers restarted; 2 failed. ${detail}`)).toBeInTheDocument();
+  });
+
   it('bulk delete skips servers you do not own', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ServerTable />);

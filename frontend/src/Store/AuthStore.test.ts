@@ -1,125 +1,159 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const firebaseAuth = vi.hoisted(() => {
-  let listener: ((user: unknown) => void) | null = null;
-  return {
-    onAuthStateChanged: vi.fn((_auth: unknown, callback: (user: unknown) => void) => { listener = callback; return () => {}; }),
-    signInWithPopup: vi.fn(),
-    signOut: vi.fn(),
-    GoogleAuthProvider: vi.fn(function (this: { setCustomParameters: unknown; params?: unknown }) {
-      this.setCustomParameters = vi.fn((params: unknown) => { this.params = params; });
-    }),
-    emit: (user: unknown) => listener?.(user),
-  };
-});
-vi.mock('firebase/auth', () => firebaseAuth);
+const api = vi.hoisted(() => ({ getMe: vi.fn(), logout: vi.fn(), getConfig: vi.fn() }));
+vi.mock('../Api/Auth', () => ({ AuthApi: api }));
 
-const config = vi.hoisted(() => ({ auth: { name: 'auth' } as unknown }));
-vi.mock('../Auth/firebase', () => ({
-  get auth() { return config.auth; },
-  getIdToken: vi.fn(),
-  isFirebaseConfigured: true,
+const navigateTo = vi.hoisted(() => vi.fn());
+vi.mock('../Auth/navigation', async importOriginal => ({
+  ...(await importOriginal<typeof import('../Auth/navigation')>()),
+  navigateTo,
 }));
 
-const getMe = vi.hoisted(() => vi.fn());
-vi.mock('../Api/Auth', () => ({ AuthApi: { getMe } }));
+import { flushPromises } from '../test/utils';
 
+const ME = { uid: 'uid-me', email: 'me@example.com', name: 'Me', picture: null };
+const httpError = (status?: number) => Object.assign(new Error(String(status)), { isAxiosError: true, response: status && { status } });
+
+/** A fresh store, plus the session reports it listens to. */
 async function freshStore() {
   vi.resetModules();
-  return (await import('./AuthStore')).authStore;
+  const { authStore } = await import('./AuthStore');
+  const session = await import('../Auth/session');
+  return { store: authStore, ...session };
+}
+
+async function signedInStore() {
+  const fresh = await freshStore();
+  await flushPromises();
+  expect(fresh.store.user).toEqual(ME);
+  return fresh;
 }
 
 beforeEach(() => {
-  config.auth = { name: 'auth' };
-  firebaseAuth.signInWithPopup.mockResolvedValue({ user: { uid: 'uid-me' } });
-  firebaseAuth.signOut.mockResolvedValue(undefined);
-  getMe.mockResolvedValue({ uid: 'uid-me' });
+  sessionStorage.clear();
+  navigateTo.mockReset();
+  api.getMe.mockReset().mockResolvedValue(ME);
+  api.logout.mockReset().mockResolvedValue(undefined);
 });
 
 describe('restoring the session', () => {
-  it('is initializing until Firebase reports', async () => {
-    const store = await freshStore();
+  it('is initializing until the API answers', async () => {
+    let answer!: (user: typeof ME) => void;
+    api.getMe.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const { store } = await freshStore();
+    await flushPromises();
     expect(store.initializing).toBe(true);
     expect(store.user).toBeNull();
-    expect(firebaseAuth.onAuthStateChanged).toHaveBeenCalledWith(config.auth, expect.any(Function));
-
-    firebaseAuth.emit({ uid: 'uid-me', email: 'me@example.com' });
+    answer(ME);
+    await flushPromises();
     expect(store.initializing).toBe(false);
-    expect(store.user).toEqual({ uid: 'uid-me', email: 'me@example.com' });
+    expect(store.user).toEqual(ME);
+    expect(store.problem).toBeNull();
   });
 
-  it('signed out', async () => {
-    const store = await freshStore();
-    firebaseAuth.emit(null);
+  it.each([
+    ['signed out', httpError(401), null],
+    ['sign-in not configured', httpError(503), null],
+    ['no longer allowed', httpError(403), 'not_allowed'],
+    ['API down behind a proxy', httpError(502), 'unreachable'],
+    ['network error', httpError(), 'unreachable'],
+    ['not the API answering', new Error('Unexpected response'), 'unreachable'],
+  ])('%s', async (_name, error, problem) => {
+    api.getMe.mockRejectedValue(error);
+    const { store } = await freshStore();
+    await flushPromises();
     expect(store.initializing).toBe(false);
     expect(store.user).toBeNull();
+    expect(store.problem).toBe(problem);
   });
 
-  it('follows later sign-outs', async () => {
-    const store = await freshStore();
-    firebaseAuth.emit({ uid: 'uid-me' });
-    firebaseAuth.emit(null);
-    expect(store.user).toBeNull();
-  });
-
-  it('without Firebase configured there is nothing to wait for', async () => {
-    config.auth = null;
-    firebaseAuth.onAuthStateChanged.mockClear();
-    const store = await freshStore();
-    expect(store.initializing).toBe(false);
-    expect(firebaseAuth.onAuthStateChanged).not.toHaveBeenCalled();
+  it('can be retried', async () => {
+    api.getMe.mockRejectedValueOnce(httpError(502));
+    const { store } = await freshStore();
+    await flushPromises();
+    await store.restore();
+    expect(store.user).toEqual(ME);
+    expect(store.problem).toBeNull();
   });
 });
 
-describe('signInWithGoogle', () => {
-  it('opens the Google popup with the account chooser, then checks the backend accepts the account', async () => {
-    const store = await freshStore();
-    const signingIn: boolean[] = [];
-    firebaseAuth.signInWithPopup.mockImplementation(async () => { signingIn.push(store.signingIn); return {}; });
-    await store.signInWithGoogle();
-    expect(signingIn).toEqual([true]);
-    expect(store.signingIn).toBe(false);
-    const provider = firebaseAuth.signInWithPopup.mock.calls[0][1] as { params: unknown };
-    expect(provider.params).toEqual({ prompt: 'select_account' });
-    expect(getMe).toHaveBeenCalledOnce();
-    expect(firebaseAuth.signOut).not.toHaveBeenCalled();
-  });
-
-  it('signs back out if the backend rejects the account', async () => {
-    const store = await freshStore();
-    const forbidden = Object.assign(new Error('403'), { response: { status: 403 } });
-    getMe.mockRejectedValue(forbidden);
-    await expect(store.signInWithGoogle()).rejects.toBe(forbidden);
-    expect(firebaseAuth.signOut).toHaveBeenCalledWith(config.auth);
+describe('signIn', () => {
+  it('leaves for the provider and remembers the destination', async () => {
+    const { store } = await freshStore();
+    store.signIn('authentik', '/server/mc1?tab=console');
+    expect(store.signingIn).toBe(true);
+    expect(navigateTo).toHaveBeenCalledWith('/api/auth/login/authentik?next=%2Fserver%2Fmc1%3Ftab%3Dconsole');
+    expect(store.lastNext()).toBe('/server/mc1?tab=console');
+    store.signInAbandoned();
     expect(store.signingIn).toBe(false);
   });
 
-  it('a closed popup is passed on', async () => {
-    const store = await freshStore();
-    firebaseAuth.signInWithPopup.mockRejectedValue(Object.assign(new Error('closed'), { code: 'auth/popup-closed-by-user' }));
-    await expect(store.signInWithGoogle()).rejects.toMatchObject({ code: 'auth/popup-closed-by-user' });
-    expect(getMe).not.toHaveBeenCalled();
-    expect(store.signingIn).toBe(false);
-  });
-
-  it('fails clearly when Firebase is not configured', async () => {
-    config.auth = null;
-    const store = await freshStore();
-    await expect(store.signInWithGoogle()).rejects.toThrow('Firebase is not configured.');
+  it('never remembers another site', async () => {
+    const { store } = await freshStore();
+    store.signIn('google', '//evil.example');
+    expect(navigateTo).toHaveBeenCalledWith('/api/auth/login/google?next=%2F');
+    sessionStorage.setItem('playhub-login-next', 'https://evil.example');
+    expect(store.lastNext()).toBe('/');
   });
 });
 
 describe('signOut', () => {
-  it('signs out of Firebase', async () => {
-    const store = await freshStore();
+  it('ends the session at the API', async () => {
+    const { store } = await signedInStore();
     await store.signOut();
-    expect(firebaseAuth.signOut).toHaveBeenCalledWith(config.auth);
+    expect(api.logout).toHaveBeenCalledOnce();
+    expect(store.user).toBeNull();
   });
 
-  it('is a no-op without Firebase', async () => {
-    config.auth = null;
-    const store = await freshStore();
+  it('stays signed in if the API could not be told', async () => {
+    const { store } = await signedInStore();
+    api.logout.mockRejectedValue(httpError(502));
+    await expect(store.signOut()).rejects.toThrow();
+    expect(store.user).toEqual(ME);
+  });
+
+  it('late 401s after signing out are not an expired session', async () => {
+    const { store, reportSessionExpired } = await signedInStore();
     await store.signOut();
-    expect(firebaseAuth.signOut).not.toHaveBeenCalled();
+    reportSessionExpired();
+    expect(store.problem).toBeNull();
+  });
+});
+
+describe('losing the session', () => {
+  it('an expired session signs out with a reason, without asking the API again', async () => {
+    const { store, reportSessionExpired } = await signedInStore();
+    api.getMe.mockClear();
+    reportSessionExpired();
+    expect(store.user).toBeNull();
+    expect(store.problem).toBe('session_expired');
+    expect(api.getMe).not.toHaveBeenCalled();
+  });
+
+  it('a 403 for one action keeps the user signed in', async () => {
+    const { store, reportForbidden } = await signedInStore();
+    reportForbidden();
+    await flushPromises();
+    expect(store.user).toEqual(ME);
+    expect(store.problem).toBeNull();
+  });
+
+  it.each([[403, 'not_allowed'], [401, 'session_expired']])('a 403 signs out if /auth/me says %i, asking once', async (status, problem) => {
+    const { store, reportForbidden } = await signedInStore();
+    api.getMe.mockClear().mockRejectedValue(httpError(status));
+    reportForbidden();
+    reportForbidden();
+    await flushPromises();
+    expect(api.getMe).toHaveBeenCalledOnce();
+    expect(store.user).toBeNull();
+    expect(store.problem).toBe(problem);
+  });
+
+  it('a 403 while the API is unreachable changes nothing', async () => {
+    const { store, reportForbidden } = await signedInStore();
+    api.getMe.mockRejectedValue(httpError(502));
+    reportForbidden();
+    await flushPromises();
+    expect(store.user).toEqual(ME);
   });
 });

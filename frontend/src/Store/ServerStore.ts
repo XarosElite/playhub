@@ -80,10 +80,18 @@ class ServerStore {
      */
     public async runAction(server: TopLevelServerType, action: ServerActionType): Promise<boolean> {
         const optimistic = OPTIMISTIC_STATE[action];
+        const before = this.byId(server.ID);
         if (optimistic) this.patch(server.ID, { State: optimistic, StatusMessage: null });
         try {
             const success = await GameServerApi.makeServerAction(server.ID, action, () => this.refresh());
             return success;
+        } catch (error) {
+            // Rejected, so nothing changed: the API only pushes changes, so undo it here.
+            const current = this.byId(server.ID);
+            if (optimistic && before && current?.State === optimistic) {
+                this.patch(server.ID, { State: before.State, StatusMessage: before.StatusMessage });
+            }
+            throw error;
         } finally {
             this.refresh();
         }
@@ -146,8 +154,12 @@ class ServerStore {
             if (this.socket !== ws) return;  // replaced or intentionally closed
             this.socket = null;
             if (this.subscribers === 0) return;
-            // Expired token: reconnect straight away (a fresh token is fetched).
-            const delay = event.code === WS_UNAUTHORIZED ? 0 : this.backoffMs;
+            // Signed out: openAuthedSocket has reported it, and retrying can't help.
+            if (event.code === WS_UNAUTHORIZED) {
+                this.stopPolling();
+                return;
+            }
+            const delay = this.backoffMs;
             this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
             this.startPolling();
             this.reconnectTimer = window.setTimeout(this.connect, delay);

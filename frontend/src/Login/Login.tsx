@@ -1,11 +1,12 @@
-import { useContext, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { observer } from "mobx-react";
-import { Location, useLocation } from "react-router-dom";
+import { Location, useLocation, useNavigate } from "react-router-dom";
 import {
     ActionIcon,
     Alert,
     Button,
     Image,
+    Loader,
     Paper,
     Stack,
     Text,
@@ -13,12 +14,11 @@ import {
     Tooltip,
     useMantineColorScheme,
 } from "@mantine/core";
-import { IconAlertCircle, IconMoon, IconSun } from "@tabler/icons-react";
-import { isAxiosError } from "axios";
-import { FirebaseError } from "firebase/app";
+import { IconAlertCircle, IconLogin2, IconMoon, IconSun } from "@tabler/icons-react";
 
-import { AuthContext } from "../Store/AuthStore";
-import { isFirebaseConfigured } from "../Auth/firebase";
+import { AuthApi, AuthConfigType } from "../Api/Auth";
+import { AuthContext, SessionProblem } from "../Store/AuthStore";
+import { safeNextPath } from "../Auth/navigation";
 import Redirect from "../Auth/Redirect";
 
 import bannerLight from '/playhub_logo_light.svg';
@@ -26,23 +26,21 @@ import bannerDark from '/playhub_logo_dark.svg';
 
 import classes from './Login.module.scss';
 
-// Popup errors that just mean the user backed out – not worth showing.
-const IGNORED_FIREBASE_ERRORS = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request']);
+const NOT_ALLOWED = 'This account is not allowed to access PlayHub. Try another account, or ask the host to add you.';
 
-function describeSignInError(error: unknown): string | null {
-    if (error instanceof FirebaseError) {
-        if (IGNORED_FIREBASE_ERRORS.has(error.code)) return null;
-        if (error.code === 'auth/popup-blocked') return 'Your browser blocked the sign-in popup. Allow popups for this site and try again.';
-        if (error.code === 'auth/unauthorized-domain') return `${window.location.hostname} is not an authorized domain in Firebase. Add it under Authentication → Settings → Authorized domains.`;
-        return `Sign-in failed (${error.code}).`;
-    }
-    if (isAxiosError(error)) {
-        const detail = error.response?.data?.detail;
-        if (typeof detail === 'string') return detail;
-        return 'Signed in with Google, but the PlayHub server could not be reached.';
-    }
-    return 'Sign-in failed. Please try again.';
-}
+// /login?error=<code>, set by the API when signing in fails.
+const SIGN_IN_ERRORS = new Map([
+    ['access_denied', 'Sign-in was cancelled.'],
+    ['not_allowed', NOT_ALLOWED],
+    ['email_unverified', "Your account's email address isn't verified. Verify it with your sign-in provider, then try again."],
+    ['expired', 'Signing in took too long. Please try again.'],
+    ['failed', 'Sign-in failed. Please try again.'],
+]);
+
+const SESSION_PROBLEMS: Partial<Record<SessionProblem, string>> = {
+    session_expired: 'Your session has expired. Sign in again to continue.',
+    not_allowed: NOT_ALLOWED,
+};
 
 const GoogleIcon = () => (
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -53,23 +51,60 @@ const GoogleIcon = () => (
     </svg>
 );
 
+/** The sign-in providers on offer, or why they can't be shown. */
+const useAuthConfig = () => {
+    const [config, setConfig] = useState<AuthConfigType | 'loading' | 'unreachable'>('loading');
+    const load = useCallback(() => {
+        setConfig('loading');
+        return AuthApi.getConfig().then(setConfig, () => setConfig('unreachable'));
+    }, []);
+    useEffect(() => { load(); }, [load]);
+    return { config, load };
+};
+
 const Login = observer(() => {
     const authStore = useContext(AuthContext);
     const location = useLocation();
-    const [error, setError] = useState<string | null>(null);
+    const navigate = useNavigate();
+    const { config, load } = useAuthConfig();
 
     const { setColorScheme, colorScheme } = useMantineColorScheme();
     const darkMode = colorScheme === 'dark';
 
-    // Already signed in (and not mid sign-in): go where the user was headed.
-    if (authStore.user && !authStore.signingIn) {
-        const from = (location.state as { from?: Location } | null)?.from?.pathname ?? '/';
-        return <Redirect to={from} replace />;
+    // Browsers may restore this page as it was left when the user goes back.
+    useEffect(() => {
+        const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) authStore.signInAbandoned(); };
+        window.addEventListener('pageshow', onPageShow);
+        return () => window.removeEventListener('pageshow', onPageShow);
+    }, [authStore]);
+
+    const errorCode = new URLSearchParams(location.search).get('error');
+    const from = (location.state as { from?: Location } | null)?.from;
+    // After a failed attempt the API only knows the error, so use where that attempt was headed.
+    const next = from ? safeNextPath(from.pathname + from.search) : errorCode ? authStore.lastNext() : '/';
+
+    // Already signed in: go where the user was headed.
+    if (authStore.user) {
+        return <Redirect to={next} replace />;
     }
 
-    const handleSignIn = () => {
-        setError(null);
-        authStore.signInWithGoogle().catch(err => setError(describeSignInError(err)));
+    const loading = authStore.initializing || config === 'loading';
+    const unreachable = !loading && (config === 'unreachable' || authStore.problem === 'unreachable');
+    const providers = !loading && !unreachable && config !== 'unreachable' && config.configured ? config.providers : [];
+
+    const error = errorCode
+        ? SIGN_IN_ERRORS.get(errorCode) ?? SIGN_IN_ERRORS.get('failed')
+        : authStore.problem && SESSION_PROBLEMS[authStore.problem];
+
+    const dismissError = () => {
+        authStore.clearProblem();
+        navigate('/login', { replace: true, state: { from: from ?? { pathname: next, search: '' } } });
+    };
+
+    // The session check may have failed too, so repeat both.
+    const retry = () => {
+        load();
+        authStore.restore();
     };
 
     return (
@@ -98,29 +133,54 @@ const Login = observer(() => {
                         </Text>
                     </Stack>
 
-                    {!isFirebaseConfigured && (
-                        <Alert color="yellow" icon={<IconAlertCircle />} title="Sign-in is not configured" w="100%">
-                            Set the <code>VITE_FIREBASE_*</code> variables in <code>.env</code> and restart the frontend.
-                        </Alert>
-                    )}
-
                     {error && (
-                        <Alert color="red" icon={<IconAlertCircle />} w="100%" withCloseButton onClose={() => setError(null)}>
+                        <Alert
+                            color={errorCode === 'access_denied' || !errorCode ? 'yellow' : 'red'}
+                            icon={<IconAlertCircle />}
+                            w="100%"
+                            withCloseButton
+                            closeButtonLabel="Dismiss"
+                            onClose={dismissError}
+                        >
                             {error}
                         </Alert>
                     )}
 
-                    <Button
-                        fullWidth
-                        size="md"
-                        variant="default"
-                        leftSection={<GoogleIcon />}
-                        loading={authStore.signingIn}
-                        disabled={!isFirebaseConfigured}
-                        onClick={handleSignIn}
-                    >
-                        Continue with Google
-                    </Button>
+                    {loading && <Loader aria-label="Loading sign-in options" />}
+
+                    {unreachable && (
+                        <Alert color="red" icon={<IconAlertCircle />} title="Can't reach the PlayHub server" w="100%">
+                            <Stack gap="sm" align="flex-start">
+                                It may still be starting up.
+                                <Button size="xs" variant="light" color="red" onClick={retry}>Try again</Button>
+                            </Stack>
+                        </Alert>
+                    )}
+
+                    {!loading && !unreachable && providers.length === 0 && (
+                        <Alert color="yellow" icon={<IconAlertCircle />} title="Sign-in is not configured" w="100%">
+                            The host needs to set <code>OIDC_PROVIDERS</code> and its related settings, then restart the
+                            API. The API's log says what is missing.
+                        </Alert>
+                    )}
+
+                    {providers.length > 0 && (
+                        <Stack gap="sm" w="100%">
+                            {providers.map(provider => (
+                                <Button
+                                    key={provider.id}
+                                    fullWidth
+                                    size="md"
+                                    variant="default"
+                                    leftSection={provider.id === 'google' ? <GoogleIcon /> : <IconLogin2 size={18} stroke={1.5} />}
+                                    disabled={authStore.signingIn}
+                                    onClick={() => authStore.signIn(provider.id, next)}
+                                >
+                                    Continue with {provider.name}
+                                </Button>
+                            ))}
+                        </Stack>
+                    )}
                 </Stack>
             </Paper>
         </div>

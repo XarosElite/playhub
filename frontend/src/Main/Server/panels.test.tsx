@@ -158,6 +158,16 @@ describe('SharePanel', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
+  it('copes with people who have no name, email or picture', async () => {
+    const nameless = { uid: 'authentik:42', name: null, email: null, picture: null };
+    users.list.mockResolvedValue([nameless, OTHER]);
+    api.getShares.mockResolvedValue([nameless]);
+    renderWithProviders(<SharePanel server={server} />);
+    expect(await screen.findByText('Unknown user')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Shared with' }), 'alex');
+    expect(await screen.findByText('Alex Chen')).toBeInTheDocument();
+  });
+
   it('adds someone, found by email', async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
