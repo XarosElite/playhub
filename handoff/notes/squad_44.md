@@ -8,3 +8,12 @@
 - Ports: 10027/udp game, 10037/udp query (developer's Steam post); BeaconPort= is read by the program too (join queue, default 15000).
 - RCON stays off while Rcon.cfg has no password (shipped so).
 - LinuxGSM installs mods from workshopmods into PostScriptum/Plugins/Mods at each start.
+- Setup tested in the image with the real config files: defaults, awkward values, second run identical, emptied again, hand edits kept, every map mode.
+- Workshop items (app 736220) give their manifest to an anonymous login.
+
+## Final report
+STATUS: CAN'T BE TESTED HERE (16.5 GB download). yaml, setup test and dry run done; the game never ran.
+Doubts: memory (6Gi/16Gi is a guess; the developer recommends a 32 GB machine), the three vehicle settings, RaasSeed, AllowDevAccess
+(names from the program, effect not seen), letters outside ASCII in names, whether the join queue port shows as listening before it is used.
+The developer's port list also has query port + 1; not opened, no use of it found.
+A game update that replaces a file in ServerConfig comes after setup, so PlayHub's values are back at the next start.

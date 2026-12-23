@@ -1,0 +1,9 @@
+{
+ "download_gb": 17.5,
+ "runs": [],
+ "why": "16.5 GB download, 35 GB installed. Move suggested_runs to runs to try it on a machine with room.",
+ "suggested_runs": [
+  ["--restart", "--timeout", "14400", "--exec", "P=$(pgrep -f Linux/PostScriptumServer | tail -1); tr '\\0' ' ' < /proc/$P/cmdline; grep -E 'VmRSS|VmHWM' /proc/$P/status; awk '{print $2}' /proc/net/udp /proc/net/tcp; du -sh /data"],
+  ["--timeout", "14400", "--set", "SERVER_NAME=Bob's \"Big\" & $HOME a/b", "--set", "SERVER_PASSWORD=p&\"s$ x", "--set", "MAX_PLAYERS=7", "--set", "MAP_ROTATION=Foy RAAS,Best Z", "--set", "TICK_RATE=30", "--set", "ZOMBIES=true", "--set", "WORKSHOP_MODS=2899813903", "--exec", "cat /data/serverfiles/PostScriptum/ServerConfig/Server.cfg /data/serverfiles/PostScriptum/ServerConfig/MapRotation.cfg; ls /data/serverfiles/PostScriptum/Plugins/Mods", "--exec", "grep -aiE 'custom option|map|license|port' /data/log/console/*.log | cut -c1-200 | tail -100"]
+ ]
+}
