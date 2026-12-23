@@ -5,3 +5,4 @@ Status: READY TO TEST. The game itself has not been started yet.
 - Web admin off. Query is game port + 1 (Unreal 2 protocol, which PlayHub can't read, so no status), the old GameSpy one on +10 is not published.
 - Setup tested in the image. Check in the test: port + 1 listens, mutators and bots load.
 - The first test failed as `xz` needs almost 2 GB to unpack the archive and the limit was 2 GB: the install was cut short ("Commandlet server not found"). The limit is 4 GB now.
+- Second failure, same message: LinuxGSM's automatic install stops at the question for a CD key and never makes ut2k4server.ini, so only our lines were in it. Setup now starts from the game's Default.ini. With that file the server starts by hand in the same container, without a key.

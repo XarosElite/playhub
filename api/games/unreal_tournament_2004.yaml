@@ -40,6 +40,8 @@ linuxgsm:
     startparameters="server ${ph_map:-$ph_first}${ph_options}${ph_mutators:+?Mutator=$ph_mutators} -nohomedir ini=${servercfg} log=${gamelog}"
 setup: |
   ini=/data/serverfiles/System/ut2k4server.ini
+  # LinuxGSM's install ends at a question for a CD key, before it makes this file.
+  grep -qi '^\[Engine.Engine\]' "$ini" 2> /dev/null || tr -d '\r' < /data/serverfiles/System/Default.ini > "$ini"
   set_ini() { ph_ini "$ini" "$1" "$2" "$(printf %s "$3" | tr -d '"\r' | tr '\n' ' ')"; }
   set_ini URL Port "$GAME_PORT"
   # The web admin page would need a port of its own.

@@ -64,3 +64,6 @@ american_truck_simulator 231716095ed8f4719f2e908879a886c69de4565f FAILED runs=[-
 codename_cure 71575f9fb1be2cbf5149669fc389c1f41d4453a5 OK runs=[0, 0] 19:27
 wreckfest 23ab6e27352a2dc7356ef2b3b521ea9ac622157a FAILED runs=[1] 19:31
 garrys_mod 6ac8104e760e2709c6268d00ecd4d1121b75a157 OK runs=[0, 0] 19:36
+tower_unite fa0ddf98c1999239c94cb30e306a41583b702204 FAILED runs=[-2] 19:53
+multi_theft_auto 9b7606b8bc33222a93ef389b75f1b9734a37fffc OK runs=[0, 0] 19:55
+unreal_tournament_2004 75df1ba9ee4207cd21a37e7bc5055f5dd2eaa61e FAILED runs=[-2] 19:55
