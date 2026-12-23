@@ -19,6 +19,8 @@ linuxgsm:
     port="${GAME_PORT}"
     defaultmap="$(printf %s "${START_MAP}" | tr -cd 'A-Za-z0-9_-')"
     maxplayers="${MAX_PLAYERS}"
+    # LinuxGSM looks for files of Half-Life after each install if this is "goldsrc", and gives up without them.
+    engine="source"
 setup: |
   dir=/data/serverfiles/svencoop
   mkdir -p "$dir"
