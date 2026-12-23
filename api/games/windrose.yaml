@@ -1,0 +1,252 @@
+# A Windows server run with Wine. The image sets the name, password, port and player
+# count. The world's settings are in WorldDescription.json, which only exists once the
+# server has made the world, and which the game's own updater then has to put into the
+# world's latest backup, as the server loads that. `setup` adds this to the image's start.
+name: Windrose
+category: Survival & Sandbox
+image: indifferentbroccoli/windrose-server-docker:latest
+note: Join with Direct Connection, using this server's address and port. The first start downloads about 1 GB and starts the server up to three times, which takes several minutes. It needs a lot of memory, 8 GB for 2 players and 16 GB for 10 according to the developers.
+internal_port: 7777
+protocol: both
+port_env: SERVER_PORT
+data_path: /home/steam/server-files
+status_query: none
+resources:
+  cpu_request: "2"
+  memory_request: 6Gi
+  memory_limit: 16Gi
+  storage: 20Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  USE_DIRECT_CONNECTION: "true"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  files=/home/steam/server-files
+  server=/home/steam/server
+  jq -n --arg name "$WORLD_NAME" --arg preset "$WORLD_PRESET" --arg combat "$COMBAT_DIFFICULTY" \
+    --argjson restore "$RESTORE_BROKEN_SAVES" \
+    --argjson quests "$SHARED_QUESTS" --argjson immersive "$IMMERSIVE_EXPLORATION" \
+    --argjson mobhealth "$MOB_HEALTH" --argjson mobdamage "$MOB_DAMAGE" \
+    --argjson shiphealth "$SHIP_HEALTH" --argjson shipdamage "$SHIP_DAMAGE" \
+    --argjson boarding "$BOARDING_DIFFICULTY" --argjson coop "$COOP_ENEMY_SCALING" \
+    --argjson coopship "$COOP_SHIP_SCALING" '
+    def tag: {TagName: ("WDS.Parameter." + .)};
+    def keys_to_tags: with_entries(.key |= "{\"TagName\": \"WDS.Parameter.\(.)\"}");
+    {restore: $restore, world: {
+      WorldName: $name,
+      WorldPresetType: $preset,
+      WorldSettings: (if $preset != "Custom" then {BoolParameters: {}, FloatParameters: {}, TagParameters: {}} else {
+        BoolParameters: ({"Coop.SharedQuests": $quests, EasyExplore: $immersive} | keys_to_tags),
+        FloatParameters: ({MobHealthMultiplier: $mobhealth, MobDamageMultiplier: $mobdamage,
+          ShipsHealthMultiplier: $shiphealth, ShipsDamageMultiplier: $shipdamage,
+          BoardingDifficultyMultiplier: $boarding, "Coop.StatsCorrectionModifier": $coop,
+          "Coop.ShipStatsCorrectionModifier": $coopship} | keys_to_tags),
+        TagParameters: ({CombatDifficulty: ("CombatDifficulty." + $combat | tag)} | keys_to_tags)
+      } end)
+    }}' > "$server/playhub.json"
+
+  # start.sh calls run_world_description_updater after writing the server's settings.
+  cat > "$server/playhub.sh" <<'PLAYHUB_END'
+  playhub_find_world() {  # sets world_json and world_backup, if the world has been made and saved
+    local id saves=$SERVER_FILES/R5/Saved/SaveProfiles/Default
+    world_json='' world_backup=''
+    id=$(tr -d '\r' < "$SERVER_DESC" | jq -r '.ServerDescription_Persistent.WorldIslandId // empty' 2>/dev/null)
+    [ -n "$id" ] || return 1
+    world_json=$(find "$saves/RocksDB_v2" -path "*/Worlds/$id/WorldDescription.json" 2>/dev/null | sort -V | tail -n 1)
+    [ -n "$world_json" ] || return 1
+    world_backup=$saves/RocksDB_v2_Backups/Worlds/$id/${id}_$(basename "${world_json%/Worlds/*}")_Latest.zip
+    [ -s "$world_backup" ] && unzip -tqq "$world_backup" >/dev/null 2>&1
+  }
+  run_world_description_updater() {
+    local settings=$SERVER_FILES/../server/playhub.json applied=$SERVER_FILES/.playhub-world pid count=0 wanted
+    tr -d '\r' < "$SERVER_DESC" | jq --slurpfile ph "$settings" \
+      '.ServerDescription_Persistent.AutoLoadLatestBackupIfHasBroken = $ph[0].restore' > "$SERVER_DESC.tmp" \
+      && [ -s "$SERVER_DESC.tmp" ] && mv "$SERVER_DESC.tmp" "$SERVER_DESC"
+    if ! playhub_find_world; then
+      LogAction "PlayHub: starting the server until it has made and saved the world"
+      xvfb-run --auto-servernum wine "$SERVER_EXEC" -log >/dev/null 2>&1 &
+      pid=$!
+      until playhub_find_world || [ $count -ge 600 ]; do
+        kill -0 "$pid" 2>/dev/null || { LogError "PlayHub: the server stopped before it had made the world"; exit 1; }
+        sleep 2; count=$((count + 2))
+      done
+      sleep 5
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      wineserver -k 2>/dev/null
+      sleep 2
+    fi
+    if ! playhub_find_world; then
+      LogWarn "PlayHub: the world has no backup yet, so its settings are applied at the next start"
+      return 0
+    fi
+    wanted="$world_json $(jq -c .world "$settings")"
+    [ "$wanted" != "$(cat "$applied" 2>/dev/null)" ] || return 0
+    LogAction "PlayHub: applying the world settings"
+    tr -d '\r' < "$world_json" | jq --slurpfile ph "$settings" '.WorldDescription += $ph[0].world' > /tmp/playhub-world.json \
+      && [ -s /tmp/playhub-world.json ] && cat /tmp/playhub-world.json > "$world_json" \
+      && xvfb-run --auto-servernum wine "$SERVER_FILES/R5WorldDescriptionUpdater.exe" "${world_json#"$SERVER_FILES"/}" \
+      && printf '%s\n' "$wanted" > "$applied" \
+      && LogSuccess "PlayHub: world settings applied" \
+      || LogWarn "PlayHub: the world settings could not be applied"
+    return 0
+  }
+  PLAYHUB_END
+  grep -q playhub.sh "$server/functions.sh" || printf '\n. %s/playhub.sh\n' "$server" >> "$server/functions.sh"
+
+  plus="$files/windrose_plus.json"
+  if [ "$WINDROSE_PLUS_ENABLED" = true ]; then
+    # Its build refuses to lower XP, as characters above the new maximum could no longer join.
+    highest=$(jq -r '.xp | numbers' "$files/windrose_plus_data/.windroseplus_multiplier_history.json" 2>/dev/null)
+    old=$(jq -ce objects "$plus" 2>/dev/null) || old='{}'
+    # Remote control, map and status page are off: nothing outside can reach them.
+    printf '%s' "$old" | jq --argjson loot "$LOOT_RATE" --argjson xp "$XP_RATE" --argjson highest "${highest:-0}" \
+      --argjson craft "$CRAFT_EFFICIENCY" --argjson cooking "$COOKING_SPEED" --argjson harvest "$HARVEST_RATE" '
+      .multipliers = {loot: $loot, xp: ([$xp, $highest] | max), craft_efficiency: $craft, cooking_speed: $cooking, harvest_yield: $harvest}
+      | .rcon.enabled = false | .query.enabled = false | .livemap.enabled = false | .poiscan.enabled = false
+      | .catalog.build = false' > "$plus.tmp" && mv "$plus.tmp" "$plus"
+    jq -e --argjson xp "$XP_RATE" '.multipliers.xp <= $xp' "$plus" >/dev/null || echo "PlayHub: the XP rate stays at $highest, as it can't be lowered."
+  else
+    # Its files would otherwise stay active. The version file goes too, so that it is installed again if needed.
+    rm -f "$files/R5/Binaries/Win64/dwmapi.dll" "$files"/R5/Content/Paks/WindrosePlus_*_P.* \
+      "$files/windrose_plus_data/.windroseplus_build.hash" "$files/.windroseplus_version"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Windrose Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    description: The developers' own advice goes up to 10 players
+    default: 10
+fields:
+  RESTORE_BROKEN_SAVES:
+    type: boolean
+    label: Restore Broken Saves
+    section: World
+    description: If a save turns out to be broken at the start, use the latest backup that works
+    default: true
+  WORLD_NAME:
+    section: World
+    default: The Archipelago
+  WORLD_PRESET:
+    label: Difficulty
+    section: World
+    description: Custom uses the settings under World Rules, the others ignore them
+    enum: [Easy, Medium, Hard, Custom]
+    default: Medium
+  COMBAT_DIFFICULTY:
+    label: Combat Difficulty
+    section: World Rules (Custom difficulty)
+    description: How hard bosses are and how aggressive enemies are
+    enum: [Easy, Normal, Hard]
+    default: Normal
+  MOB_HEALTH:
+    type: number
+    label: Enemy Health
+    section: World Rules (Custom difficulty)
+    default: 1
+    min: 0.2
+    max: 5
+  MOB_DAMAGE:
+    type: number
+    label: Enemy Damage
+    section: World Rules (Custom difficulty)
+    default: 1
+    min: 0.2
+    max: 5
+  SHIP_HEALTH:
+    type: number
+    label: Enemy Ship Health
+    section: World Rules (Custom difficulty)
+    default: 1
+    min: 0.4
+    max: 5
+  SHIP_DAMAGE:
+    type: number
+    label: Enemy Ship Damage
+    section: World Rules (Custom difficulty)
+    default: 1
+    min: 0.2
+    max: 2.5
+  BOARDING_DIFFICULTY:
+    type: number
+    label: Boarding Difficulty
+    section: World Rules (Custom difficulty)
+    description: How many enemy sailors must be defeated to win a boarding action
+    default: 1
+    min: 0.2
+    max: 5
+  COOP_ENEMY_SCALING:
+    type: number
+    label: Enemy Scaling With Players
+    section: World Rules (Custom difficulty)
+    description: How much stronger enemies get with more players on the server
+    default: 1
+    min: 0
+    max: 2
+  COOP_SHIP_SCALING:
+    type: number
+    label: Enemy Ship Scaling With Players
+    section: World Rules (Custom difficulty)
+    description: How much more health enemy ships get with more players on the server
+    default: 0
+    min: 0
+    max: 2
+  SHARED_QUESTS:
+    type: boolean
+    label: Shared Co-op Quests
+    section: World Rules (Custom difficulty)
+    description: A co-op quest completed by one player is completed for everyone who has it active
+    default: true
+  IMMERSIVE_EXPLORATION:
+    type: boolean
+    label: Immersive Exploration
+    section: World Rules (Custom difficulty)
+    description: Hides the map markers of points of interest
+    default: false
+  WINDROSE_PLUS_ENABLED:
+    type: boolean
+    label: Install Windrose+
+    section: Rates (Windrose+ mod)
+    description: A server mod by other developers, needed for the rates below. Players don't need it. If the server no longer starts after a game update, turn it off until the mod is updated
+    default: false
+  LOOT_RATE:
+    type: number
+    label: Loot
+    section: Rates (Windrose+ mod)
+    description: From chests and enemies, without equipment. 2 is double
+    default: 1
+    min: 0.1
+    max: 100
+  XP_RATE:
+    type: number
+    label: XP
+    section: Rates (Windrose+ mod)
+    description: Can only be raised. Characters may be unable to join if it is lowered, or if the mod is turned off, so back up first
+    default: 1
+    min: 0.1
+    max: 100
+  HARVEST_RATE:
+    type: number
+    label: Harvest
+    section: Rates (Windrose+ mod)
+    description: Wood, stone, ore, berries and so on
+    default: 1
+    min: 0.1
+    max: 100
+  CRAFT_EFFICIENCY:
+    type: number
+    label: Crafting Efficiency
+    section: Rates (Windrose+ mod)
+    description: 2 halves the cost of recipes, 0.5 doubles it
+    default: 1
+    min: 0.1
+    max: 100
+  COOKING_SPEED:
+    type: number
+    label: Cooking and Smelting Speed
+    section: Rates (Windrose+ mod)
+    default: 1
+    min: 0.1
+    max: 100
