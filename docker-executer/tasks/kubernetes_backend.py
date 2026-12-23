@@ -28,7 +28,7 @@ STORAGE_ANNOTATION = "playhub/storage"
 CONTAINER = "game"
 
 # How long a game gets to save and shut down before Kubernetes kills it.
-GRACE_PERIOD_SECONDS = 60
+GRACE_PERIOD_SECONDS = 120
 STOP_TIMEOUT_SECONDS = GRACE_PERIOD_SECONDS + 60
 
 # A job must be done, including any clean-up or rollback, before RQ kills it.

@@ -10,7 +10,8 @@ from tasks.runtime import RolledBack, protocols
 logger = logging.getLogger("rq.worker")
 
 # How long to wait for a game to save and shut down before Docker kills it.
-STOP_TIMEOUT_SECONDS = 30
+# Big worlds take a while to save. A game that is done sooner stops sooner.
+STOP_TIMEOUT_SECONDS = 120
 
 
 def volume_name(name):
