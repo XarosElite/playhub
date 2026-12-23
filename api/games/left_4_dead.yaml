@@ -1,0 +1,440 @@
+# LinuxGSM installs the game into /data. It runs left4dead/cfg/server.cfg at every map, and that runs
+# playhub.cfg, which is written here. What players can vote on or a lobby brings along (map, mode,
+# difficulty) is only set on the command line, or every new chapter would undo it.
+# The player limit is fixed by the game: 4, or 8 in Versus. -maxplayers does nothing.
+name: Left 4 Dead
+category: Shooters
+note: The first start downloads about 9 GB. Up to 4 people can play, or 8 in Versus. To join, open the game's console and type connect followed by the address
+image: ghcr.io/gameservermanagers/gameserver:l4d
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 20Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    # Versus has its own copies of the older maps, and Survival uses those for most finales. Survival
+    # isn't possible in every chapter, so it takes the next one that has it. From left4dead/missions/*.txt.
+    ph_mode="${GAME_MODE}"
+    ph_campaign="${CAMPAIGN}"
+    ph_chapter="${CHAPTER}"
+    [ "$ph_mode" == "survival" ] || [ "$ph_campaign" != "lighthouse" ] || ph_campaign="hospital"
+    case "$ph_campaign" in
+        smalltown) ph_maps=(01_caves 02_drainage 03_ranchhouse 04_mainstreet 05_houseboat) ;;
+        airport) ph_maps=(01_greenhouse 02_offices 03_garage 04_terminal 05_runway) ;;
+        farm) ph_maps=(01_hilltop 02_traintunnel 03_bridge 04_barn 05_cornfield) ;;
+        garage) ph_maps=(01_alleys 02_lots) ;;
+        river) ph_maps=(01_docks 02_barge 03_port) ;;
+        *) ph_maps=(01_apartment 02_subway 03_sewers 04_interior 05_rooftop) ;;
+    esac
+    [ "$ph_chapter" -le "${#ph_maps[@]}" ] || ph_chapter="${#ph_maps[@]}"
+    if [ "$ph_mode" == "survival" ]; then
+        case "$ph_campaign$ph_chapter" in hospital1 | smalltown1 | airport1 | farm1 | farm4 | river2) ph_chapter=$((ph_chapter + 1)) ;; esac
+    fi
+    ph_prefix="l4d_"
+    if [ "${#ph_maps[@]}" == "5" ]; then
+        case "$ph_mode$ph_chapter" in versus* | survival5) ph_prefix="l4d_vs_" ;; esac
+    fi
+    defaultmap="${ph_prefix}${ph_campaign}${ph_maps[ph_chapter - 1]}"
+    [ "$ph_campaign" != "lighthouse" ] || defaultmap="l4d_sv_lighthouse"
+    defaultmap="${defaultmap} ${ph_mode}"
+    ph_difficulty="${DIFFICULTY}"
+    startparameters="-game left4dead -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +motdfile playhub_motd.txt +z_difficulty ${ph_difficulty} +map ${defaultmap}"
+setup: |
+  dir=/data/serverfiles/left4dead
+  # The game can't have a " inside a value.
+  l4d() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  {
+      echo '// Written by PlayHub at every start. Put your own settings in server.cfg, below the line that runs this file.'
+      l4d hostname "$SERVER_NAME"
+      l4d sv_password "$SERVER_PASSWORD"
+      l4d rcon_password ""
+      l4d sv_allow_lobby_connect_only "$LOBBY_ONLY"
+      l4d sv_steamgroup "$(printf %s "$STEAM_GROUP" | tr -cd 0-9)"
+      l4d sv_steamgroup_exclusive "$STEAM_GROUP_EXCLUSIVE"
+      l4d sv_search_key "$SEARCH_KEY"
+      l4d sv_region "$REGION"
+      l4d sv_voiceenable "$VOICE_CHAT"
+      l4d sv_alltalk "$ALL_TALK"
+      l4d director_afk_timeout "$AFK_TIMEOUT"
+      l4d director_min_start_players "$MIN_START_PLAYERS"
+      l4d survivor_limit "$SURVIVOR_LIMIT"
+      l4d z_max_player_zombies "$INFECTED_LIMIT"
+      l4d versus_force_start_time "$VERSUS_START_TIME"
+      l4d survivor_incap_health "$INCAP_HEALTH"
+      l4d survivor_incap_decay_rate "$INCAP_DECAY"
+      l4d survivor_ledge_grab_health "$LEDGE_HEALTH"
+      l4d survivor_allow_crawling "$CRAWLING"
+      l4d survivor_respawn_with_guns "$RESPAWN_GUNS"
+      l4d z_survivor_respawn_health "$RESPAWN_HEALTH"
+      l4d ammo_smg_max "$AMMO_SMG"
+      l4d ammo_buckshot_max "$AMMO_SHOTGUN"
+      l4d ammo_assaultrifle_max "$AMMO_RIFLE"
+      l4d ammo_huntingrifle_max "$AMMO_HUNTING_RIFLE"
+      l4d sv_allow_votes "$ALLOW_VOTES"
+      l4d sv_vote_issue_kick_allowed "$VOTE_KICK"
+      l4d sv_vote_kick_ban_duration "$KICK_BAN_MINUTES"
+      l4d sv_vote_issue_change_difficulty_allowed "$VOTE_DIFFICULTY"
+      l4d sv_vote_issue_change_mission_allowed "$VOTE_CAMPAIGN"
+      l4d sv_vote_issue_change_map_now_allowed "$VOTE_CHAPTER"
+      l4d sv_vote_issue_change_map_later_allowed "$VOTE_CHAPTER"
+      l4d sv_vote_issue_restart_game_allowed "$VOTE_RESTART"
+      l4d sv_cheats "$CHEATS"
+      # Without sv_cheats the game refuses these, and has them at its own values.
+      if [ "$CHEATS" = 1 ]; then
+          l4d sv_infinite_ammo "$INFINITE_AMMO"
+          l4d director_no_survivor_bots "$NO_SURVIVOR_BOTS"
+          l4d survivor_max_incapacitated_count "$MAX_INCAPS"
+          l4d z_common_limit "$COMMON_LIMIT"
+          l4d z_mega_mob_size "$MEGA_MOB_SIZE"
+          l4d z_tank_health "$TANK_HEALTH"
+          l4d z_witch_health "$WITCH_HEALTH"
+          l4d director_no_bosses "$NO_BOSSES"
+          l4d director_no_specials "$NO_SPECIALS"
+          if [ "$NO_FRIENDLY_FIRE" = 1 ]; then
+              for level in easy normal hard expert; do l4d "survivor_friendly_fire_factor_$level" 0; done
+          fi
+      fi
+  } > "$dir/cfg/playhub.cfg"
+  ph_line "$dir/cfg/server.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  # The game ignores a message of more than 2046 bytes.
+  if [ -n "$MOTD" ]; then
+      printf '%s\n' "$MOTD" | head -c 2046 > "$dir/playhub_motd.txt"
+  else
+      cat "$dir/motd.txt" > "$dir/playhub_motd.txt"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Left 4 Dead Server
+  - SERVER_PASSWORD
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, may contain HTML. Leave empty for the game's own
+  GAME_MODE:
+    label: Game Mode
+    section: Match
+    enum: [coop, versus, survival]
+    enum_labels: {coop: Campaign, versus: Versus, survival: Survival}
+    default: coop
+  CAMPAIGN:
+    label: Campaign
+    section: Match
+    enum: [hospital, garage, smalltown, airport, farm, river, lighthouse]
+    enum_labels:
+      hospital: No Mercy
+      garage: Crash Course
+      smalltown: Death Toll
+      airport: Dead Air
+      farm: Blood Harvest
+      river: The Sacrifice
+      lighthouse: The Last Stand (Survival only)
+    description: The one the server starts with. Players who come from a lobby bring their own campaign, mode and difficulty
+    default: hospital
+  CHAPTER:
+    type: integer
+    label: First Chapter
+    section: Match
+    description: Crash Course has 2 and The Sacrifice 3. In Survival, a chapter that can't be played in it is skipped
+    default: 1
+    min: 1
+    max: 5
+  DIFFICULTY:
+    label: Difficulty
+    section: Match
+    description: For campaigns
+    enum: [Easy, Normal, Hard, Impossible]
+    enum_labels: {Hard: Advanced, Impossible: Expert}
+    default: Normal
+  SURVIVOR_LIMIT:
+    type: integer
+    label: Survivors
+    section: Match
+    description: Bots take the place of missing players
+    default: 4
+    min: 1
+    max: 4
+  INFECTED_LIMIT:
+    type: integer
+    label: Players on the Infected Team
+    section: Match
+    description: In Versus
+    default: 4
+    min: 0
+    max: 4
+  MIN_START_PLAYERS:
+    type: integer
+    label: Players Needed to Start
+    section: Match
+    description: Nobody can move until this many have joined
+    default: 1
+    min: 1
+    max: 8
+  VERSUS_START_TIME:
+    type: integer
+    label: Versus Start Time (seconds)
+    section: Match
+    description: The round starts after this time, even if survivors are still in the safe room
+    default: 90
+    min: 10
+  LOBBY_ONLY:
+    type: boolean
+    label: Only Allow Joining From a Lobby
+    section: Joining
+    description: Nobody can join by address then
+    true_value: "1"
+    false_value: "0"
+    default: false
+  STEAM_GROUP:
+    label: Steam Group ID
+    section: Joining
+    description: The number on the group's admin page. Its members see the server in the game's menu
+    placeholder: "1234567"
+  STEAM_GROUP_EXCLUSIVE:
+    type: boolean
+    label: Reserve for the Steam Group
+    section: Joining
+    description: While the server is empty only members of the group can join. Others can once somebody plays
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEARCH_KEY:
+    label: Lobby Search Key
+    section: Joining
+    description: Lobbies whose leader has set sv_search_key to the same word only look for servers that have it
+  REGION:
+    type: integer
+    label: Region
+    section: Joining
+    description: Shown in the server list
+    enum: [-1, 0, 1, 2, 3, 4, 5, 6, 7]
+    enum_labels:
+      -1: World
+      0: US East
+      1: US West
+      2: South America
+      3: Europe
+      4: Asia
+      5: Australia
+      6: Middle East
+      7: Africa
+    default: -1
+  AFK_TIMEOUT:
+    type: integer
+    label: Idle Time (seconds)
+    section: Players
+    description: A bot takes over from players who do nothing for this long
+    default: 45
+    min: 10
+  VOICE_CHAT:
+    type: boolean
+    section: Players
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALL_TALK:
+    type: boolean
+    label: Voice Chat Between Teams
+    section: Players
+    true_value: "1"
+    false_value: "0"
+    default: true
+  INCAP_HEALTH:
+    type: integer
+    label: Health While Down
+    section: Survivors
+    default: 300
+    min: 1
+  INCAP_DECAY:
+    type: integer
+    label: Health Lost per Second While Down
+    section: Survivors
+    default: 3
+    min: 0
+  LEDGE_HEALTH:
+    type: integer
+    label: Health While Hanging From a Ledge
+    section: Survivors
+    default: 300
+    min: 1
+  CRAWLING:
+    type: boolean
+    label: Crawl While Down
+    section: Survivors
+    true_value: "1"
+    false_value: "0"
+    default: false
+  RESPAWN_GUNS:
+    type: integer
+    label: Weapon After Coming Back
+    section: Survivors
+    description: For survivors who died in the last chapter
+    enum: [0, 1, 2]
+    enum_labels: {0: Only a pistol, 1: A weaker version of their last one, 2: Their last one}
+    default: 1
+  RESPAWN_HEALTH:
+    type: integer
+    label: Health After Coming Back
+    section: Survivors
+    default: 50
+    min: 1
+    max: 100
+  AMMO_SMG:
+    type: integer
+    label: Submachine Gun
+    section: Spare Ammo
+    default: 480
+    min: 0
+    max: 999
+  AMMO_SHOTGUN:
+    type: integer
+    label: Shotguns
+    section: Spare Ammo
+    default: 128
+    min: 0
+    max: 999
+  AMMO_RIFLE:
+    type: integer
+    label: Assault Rifle
+    section: Spare Ammo
+    default: 360
+    min: 0
+    max: 999
+  AMMO_HUNTING_RIFLE:
+    type: integer
+    label: Hunting Rifle
+    section: Spare Ammo
+    default: 150
+    min: 0
+    max: 999
+  ALLOW_VOTES:
+    type: boolean
+    label: Allow Votes
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_KICK:
+    type: boolean
+    label: Kick a Player
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  KICK_BAN_MINUTES:
+    type: integer
+    label: Ban After a Kick (minutes)
+    section: Votes
+    default: 5
+    min: 1
+  VOTE_DIFFICULTY:
+    type: boolean
+    label: Change the Difficulty
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_CAMPAIGN:
+    type: boolean
+    label: Change the Campaign
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_CHAPTER:
+    type: boolean
+    label: Change the Chapter
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_RESTART:
+    type: boolean
+    label: Restart the Chapter
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Cheats
+    description: Every player can then use cheats in the console. The settings below only work with this on
+    true_value: "1"
+    false_value: "0"
+    default: false
+  INFINITE_AMMO:
+    type: boolean
+    label: Endless Ammo
+    section: Cheats
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_FRIENDLY_FIRE:
+    type: boolean
+    label: No Friendly Fire
+    section: Cheats
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_SURVIVOR_BOTS:
+    type: boolean
+    label: No Survivor Bots
+    section: Cheats
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_INCAPS:
+    type: integer
+    label: Times Down Before Dying
+    section: Cheats
+    description: Until a first aid kit is used
+    default: 2
+    min: 0
+  COMMON_LIMIT:
+    type: integer
+    label: Most Common Infected at Once
+    section: Cheats
+    description: Many more need a faster server
+    default: 30
+    min: 0
+    max: 100
+  MEGA_MOB_SIZE:
+    type: integer
+    label: Size of Large Hordes
+    section: Cheats
+    default: 50
+    min: 0
+    max: 200
+  TANK_HEALTH:
+    type: integer
+    label: Tank Health
+    section: Cheats
+    description: Before the difficulty is applied
+    default: 4000
+    min: 1
+  WITCH_HEALTH:
+    type: integer
+    label: Witch Health
+    section: Cheats
+    default: 1000
+    min: 1
+  NO_BOSSES:
+    type: boolean
+    label: No Tanks and Witches
+    section: Cheats
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_SPECIALS:
+    type: boolean
+    label: No Hunters, Smokers and Boomers
+    section: Cheats
+    true_value: "1"
+    false_value: "0"
+    default: false

@@ -6,14 +6,14 @@
 name: Rising World
 category: Survival & Sandbox
 note: >-
-  The first start downloads about 0.7 GB (2.6 GB installed). Players who connect by address need the
-  second port: one higher than the port shown for the server
+  The first start downloads about 0.7 GB (2.6 GB installed)
 image: ghcr.io/gameservermanagers/gameserver:rw
 internal_port: 4254
 protocol: both
 port_env: LIST_PORT
 ports:
   - {name: game, port: 4255, protocol: udp, env: GAME_PORT}
+join_port: game
 status_query: a2s
 resources:
   cpu_request: 500m

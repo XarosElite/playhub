@@ -29,8 +29,9 @@ fi
 # LinuxGSM kills a game that is still saving after 30 seconds. PlayHub allows 120 in all.
 sed -i -E -e 's/\{1\.\.30\}/{1..100}/' -e 's/^([[:space:]]*fn_stop_graceful_cmd "[^"]*") "?30"?/\1 100/' /app/lgsm/modules/command_stop.sh
 # Nothing else notices a game that crashed: the container only follows its log. LinuxGSM's monitor starts it
-# again, but it also restarts games that load slowly, so it only runs when the game's session is gone.
+# again, but it also restarts games that load slowly, so it only runs when the game's session is gone,
+# and not in the first two minutes after a start.
 rm -f /app/lgsm/lock/*.lock
 printf '%s\n' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
-    "* * * * * linuxgsm pgrep -u linuxgsm -f '^tmux .* -s $GAMESERVER( |\$)' >/dev/null || (cd /app && ./$GAMESERVER monitor >/dev/null 2>&1)" \
+    "* * * * * linuxgsm pgrep -u linuxgsm -f '^tmux .* -s $GAMESERVER( |\$)' >/dev/null || [ -z \"\$(find /app/lgsm/lock/$GAMESERVER-monitoring.lock -mmin +2 2>/dev/null)\" ] || (cd /app && ./$GAMESERVER monitor >/dev/null 2>&1)" \
     > /etc/cron.d/playhub-restart

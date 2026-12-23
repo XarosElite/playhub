@@ -45,6 +45,8 @@ Game keys besides fields:
     status_query   How to read live status such as player counts: minecraft | a2s
                    (Steam's server queries) | none
     status_port    Name of the port in `ports` that answers a2s (default: the game port)
+    join_port      Name of the port in `ports` that players connect to, if that
+                   isn't the game port: the one PlayHub shows (default: the game port)
     env            Env vars that are always set, e.g. {EULA: "TRUE"}
     setup          Shell script to run in the container before every start, for
                    games that are configured in files. Settings are in its env. See
@@ -85,7 +87,7 @@ STATUS_QUERIES = {"minecraft", "a2s", "none"}
 FIELD_KEYS = {"type", "default", "enum", "min", "max", "label", "description",
               "placeholder", "required", "env", "section", "enum_labels", "true_value", "false_value"}
 GAME_KEYS = {"image", "name", "category", "note", "internal_port", "default_port", "protocol", "port_env", "ports",
-             "data_path", "status_query", "status_port", "env", "setup", "entrypoint", "linuxgsm", "resources",
+             "data_path", "status_query", "status_port", "join_port", "env", "setup", "entrypoint", "linuxgsm", "resources",
              "common_fields", "fields", "docker_override"}
 PORT_KEYS = {"name", "port", "protocol", "env"}
 RESOURCE_KEYS = {"cpu_request", "cpu_limit", "memory_request", "memory_limit", "storage"}
@@ -341,6 +343,9 @@ def _resolve_game(game_type: str, raw: Any, common_defs: dict[str, Any], source:
     status_port = raw.get("status_port")
     if status_port is not None and (status_query != "a2s" or status_port not in {p["name"] for p in ports}):
         raise GameConfigError(f"{where}: 'status_port' must be the name of one of 'ports', for status_query a2s")
+    join_port = raw.get("join_port")
+    if join_port is not None and join_port not in {p["name"] for p in ports}:
+        raise GameConfigError(f"{where}: 'join_port' must be the name of one of 'ports'")
     env, command = _resolve_startup(raw, where)
 
     common_fields: dict[str, dict] = {}
@@ -395,6 +400,7 @@ def _resolve_game(game_type: str, raw: Any, common_defs: dict[str, Any], source:
         "data_path": data_path,
         "status_query": status_query,
         "status_port": status_port,
+        "join_port": join_port,
         "env": env,
         "command": command,
         "common_fields": common_fields,
@@ -530,5 +536,13 @@ def server_spec(game: dict, container_env: dict[str, str], port: int, port_count
 
 def status_port_offset(game: dict) -> int:
     """Where the port that answers status queries is, counted from the server's own."""
-    names = [p["name"] for p in game["ports"]]
-    return names.index(game["status_port"]) + 1 if game["status_port"] else 0
+    return _port_offset(game, game["status_port"])
+
+
+def join_port_offset(game: dict) -> int:
+    """Where the port that players connect to is, counted from the server's own."""
+    return _port_offset(game, game["join_port"])
+
+
+def _port_offset(game: dict, name: str | None) -> int:
+    return [p["name"] for p in game["ports"]].index(name) + 1 if name else 0

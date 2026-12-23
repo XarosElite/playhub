@@ -136,6 +136,7 @@ class TestLoadGames:
             "data_path": None,
             "status_query": "none",
             "status_port": None,
+            "join_port": None,
             "env": {},
             "command": None,
             "common_fields": {},
@@ -244,6 +245,7 @@ class TestLoadGames:
         ("game: {image: img, internal_port: 1, ports: [{name: query, port: 2, protocol: x}]}", "must have a protocol in"),
         ("game: {image: img, internal_port: 1, ports: [{name: q, port: 2}, {name: q, port: 3}]}", "listed twice"),
         ("game: {image: img, internal_port: 1, status_query: a2s, status_port: q}", "'status_port' must be"),
+        ("game: {image: img, internal_port: 1, join_port: q}", "'join_port' must be"),
         ("game: {image: img, internal_port: 1, env: {A: 1}}", "'env' must map names to text"),
         ("game: {image: img, internal_port: 1, setup: 'true'}", "'setup' needs 'entrypoint'"),
         ("game: {image: img, internal_port: 1, setup: 1, entrypoint: [a]}", "'setup' must be a script"),
@@ -543,6 +545,11 @@ class TestServerSpec:
         game = load("game: {image: img, internal_port: 1, status_query: a2s, status_port: b, ports: [{name: a, port: 2}, {name: b, port: 3}]}")["game"]
         assert config.status_port_offset(game) == 2
         assert config.status_port_offset(config.GAMES["minecraft"]) == 0
+
+    def test_join_port(self, load):
+        game = load("game: {image: img, internal_port: 1, join_port: b, ports: [{name: a, port: 2}, {name: b, port: 3}]}")["game"]
+        assert config.join_port_offset(game) == 2
+        assert config.join_port_offset(config.GAMES["minecraft"]) == 0
 
     def test_boolean_words_and_enum_labels(self, load):
         game = load("""

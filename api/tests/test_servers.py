@@ -27,6 +27,23 @@ class TestList:
     def test_empty(self, client, alice):
         assert client.get("/servers/", headers=alice.headers).json() == {"msg": []}
 
+    def test_shows_the_port_players_join_on(self, client, alice, create_server, monkeypatch):
+        monkeypatch.setitem(GAMES, "minecraft", {
+            **GAMES["minecraft"], "join_port": "game",
+            "ports": [{"name": "game", "port": 25566, "protocol": "udp", "env": None}]})
+        client.get("/auth/me", headers=alice.headers)
+        create_server(alice, "mc1")
+        [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
+        assert (server["Ports"], server["Protocol"]) == ({"primary_port": 10001}, "udp")
+
+    def test_shows_the_servers_own_port_if_it_has_no_join_port(self, client, alice, create_server, monkeypatch):
+        create_server(alice, "mc1")
+        monkeypatch.setitem(GAMES, "minecraft", {
+            **GAMES["minecraft"], "join_port": "game",
+            "ports": [{"name": "game", "port": 25566, "protocol": "udp", "env": None}]})
+        [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
+        assert (server["Ports"], server["Protocol"]) == ({"primary_port": 10000}, "tcp")
+
     def test_serialisation(self, client, alice, create_server):
         client.get("/auth/me", headers=alice.headers)
         create_server(alice, "mc1")

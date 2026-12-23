@@ -18,6 +18,7 @@ from app.internal.auth import AuthUser, CurrentUser
 from app.internal.config import (
     GAMES,
     EnvironmentValidationError,
+    join_port_offset,
     public_game,
     server_spec,
     validate_environment,
@@ -58,6 +59,14 @@ def _iso(value) -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def _join_port(serv, game: dict) -> tuple[int | None, str]:
+    """The port players connect to and its protocol. Servers made before their game had that port show their own."""
+    offset = join_port_offset(game) if game else 0
+    if offset and serv.port and offset < len(serv.ports):
+        return serv.port + offset, game["ports"][offset - 1]["protocol"]
+    return serv.port, game.get("protocol", "tcp")
+
+
 def server_to_dict(serv, viewer_uid: str, owner=None, shared_with=None, with_history: bool = True):
     """
     Serialises a server for the given viewer. ``shared_with`` (the users it is
@@ -65,6 +74,7 @@ def server_to_dict(serv, viewer_uid: str, owner=None, shared_with=None, with_his
     """
     game = GAMES.get(serv.game_type) or {}
     is_owner = serv.owner_id == viewer_uid
+    port, protocol = _join_port(serv, game)
     return {
         "Created": _iso(serv.created),
         "GameType": serv.game_type,
@@ -74,8 +84,8 @@ def server_to_dict(serv, viewer_uid: str, owner=None, shared_with=None, with_his
         "Name": serv.name,
         "State": serv.state or "running",
         "StatusMessage": serv.status_message,
-        "Ports": {"primary_port": serv.port},
-        "Protocol": game.get("protocol", "tcp"),
+        "Ports": {"primary_port": port},
+        "Protocol": protocol,
         "SupportsPlayers": game.get("status_query", "none") != "none",
         "Live": get_live(serv.id, with_history=with_history),
         "IsOwner": is_owner,

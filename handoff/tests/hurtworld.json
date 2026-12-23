@@ -17,8 +17,9 @@
    "grep -ahE 'saving the world|Starting game save|Graceful' /data/log/console/*.log /data/log/script/*.log | tail"
   ],
   [
+   "--restart",
    "--timeout",
-   "3000",
+   "2400",
    "--follow",
    "--ready",
    "World Load Complete|No savegame found",
@@ -51,7 +52,9 @@
    "--exec",
    "printf 'autobackupinterval\\nmaxping\\ncombatlogtimeout\\nservername\\nenforceeac\\nfriendlyfire\\nstartbaselimit\\ntime\\nsaveserver\\n' > /data/serverfiles/x && mv /data/serverfiles/x /data/serverfiles/runtimeexec.cfg; sleep 25; tail -c 3000 /data/log/console/hwserver-console.log",
    "--exec",
-   "grep -aE '^> |Set |Added|Invalid|Error|Exception|World Load|No savegame|Listening|Steam|saving|Writing' /data/log/console/hwserver-console.log | cut -c1-200 | head -120"
+   "grep -aE '^> |Set |Added|Invalid|Error|Exception|World Load|No savegame|Listening|Steam|saving|Writing' /data/log/console/hwserver-console.log | cut -c1-200 | head -120",
+   "--exec",
+   "ls -la /data/serverfiles/*.hwb; ls /data/serverfiles/steamapps/workshop/content/393420/*; grep -ahE 'orkshop|mod |Loaded|Downloaded' /data/log/console/*.log | sort | uniq -c | cut -c1-200 | tail -30"
   ]
  ]
 }
