@@ -54,7 +54,8 @@ export interface SystemInfoType {
 }
 
 /**
- * Interface for defining the response body of the /sys/info call
+ * Interface for defining the response body of the /sys/ip call. `ip` is the
+ * address players connect to, which may be a hostname.
  */
 export interface SystemIpType {
     ip: string,

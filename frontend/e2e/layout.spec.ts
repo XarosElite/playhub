@@ -25,6 +25,17 @@ test.describe('layout', () => {
     await noHorizontalScroll(page);
   });
 
+  test('a long public hostname fits, and is what gets copied', async ({ signedInPage: page, backend }) => {
+    backend.publicHost = 'game-servers.playhub.some-long-homelab-domain.example.com';
+    await page.goto('/server/second');
+    await expect(page.getByText(`${backend.publicHost}:10001`)).toBeVisible();
+    await expect(page.getByRole('button', { name: `Copy ${backend.publicHost}:10001` })).toBeInViewport();
+    await noHorizontalScroll(page);
+    await page.goto('/');
+    await expect(page.locator('tr[data-row-id]')).toHaveCount(2);
+    await noHorizontalScroll(page);
+  });
+
   test('the login page fits the screen', async ({ page }) => {
     await page.goto('/login');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();

@@ -22,6 +22,7 @@ test.describe('dashboard', () => {
   });
 
   test('stopping a server shows progress, then the result', async ({ signedInPage: page, backend }) => {
+    backend.jobDelay = 2500;  // long enough to see the progress on a busy machine
     await row(page, 'survival-world').getByRole('button', { name: 'Stop survival-world' }).click();
     await expect(row(page, 'survival-world').getByRole('button', { name: /survival-world/ }).first()).toBeDisabled();
     await expect(row(page, 'survival-world').getByRole('button', { name: 'Start survival-world' })).toBeEnabled();

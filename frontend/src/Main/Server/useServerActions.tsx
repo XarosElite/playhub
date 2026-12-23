@@ -55,14 +55,21 @@ export function useServerActions() {
     const restart = (server: TopLevelServerType) => run(server, ServerActionType.RESTART);
     const toggle = (server: TopLevelServerType) => (isRunning(server) ? stop(server) : start(server));
 
-    const deleteNow = (server: TopLevelServerType) =>
+    /** Resolves true if the server was deleted. */
+    const deleteNow = (server: TopLevelServerType): Promise<boolean> =>
         serverStore.deleteServer(server)
-            .then(() => notifications.show({ title: server.Name, message: 'Server deleted.', color: 'green' }))
-            .catch(error => notifications.show({
-                title: server.Name,
-                message: errorDetail(error) ?? 'Unable to delete the server.',
-                color: 'red',
-            }));
+            .then(() => {
+                notifications.show({ title: server.Name, message: 'Server deleted.', color: 'green' });
+                return true;
+            })
+            .catch(error => {
+                notifications.show({
+                    title: server.Name,
+                    message: errorDetail(error) ?? 'Unable to delete the server.',
+                    color: 'red',
+                });
+                return false;
+            });
 
     const confirmDelete = (server: TopLevelServerType, onDeleted?: () => void) => modals.openConfirmModal({
         title: `Delete ${server.Name}?`,
@@ -75,7 +82,7 @@ export function useServerActions() {
                 There is no going back.
             </Text>
         ),
-        onConfirm: () => deleteNow(server).then(() => onDeleted?.()),
+        onConfirm: () => deleteNow(server).then(deleted => { if (deleted) onDeleted?.(); }),
     });
 
     const openShare = (server: TopLevelServerType) => {
