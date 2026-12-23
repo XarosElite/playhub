@@ -10,7 +10,9 @@
    "--exec",
    "jq 'del(.game.password, .game.passwordAdmin)' /data/serverfiles/armarserver_config.json; find /data/serverfiles/profiles -maxdepth 6 | head -60; du -sh /data/serverfiles /data/serverfiles/profiles",
    "--exec",
-   "for f in $(ls -t /data/serverfiles/profiles/server/logs/*/console.log | head -2); do echo \"== $f\"; grep -aiE 'JSON|Param \"|Config|PERSISTENCE|save|MissionHeader|supported type|scenario|public|register|Direct Join|addon|Workshop|BattlEye|A2S|error' \"$f\" | cut -c1-220 | head -90; done"
+   "for f in $(ls -t /data/serverfiles/profiles/server/logs/*/console.log | head -2); do echo \"== $f\"; grep -aiE 'JSON|Param \"|Config|PERSISTENCE|save|MissionHeader|supported type|scenario|public|register|Direct Join|addon|Workshop|BattlEye|A2S|error' \"$f\" | cut -c1-220 | head -90; done",
+   "--set",
+   "LIST_SERVER=false"
   ],
   [
    "--restart",
@@ -69,7 +71,10 @@
    "--exec",
    "jq 'del(.game.password, .game.passwordAdmin)' /data/serverfiles/armarserver_config.json; find /data/serverfiles/profiles -maxdepth 6 | head -60; du -sh /data/serverfiles /data/serverfiles/profiles",
    "--exec",
-   "for f in $(ls -t /data/serverfiles/profiles/server/logs/*/console.log | head -2); do echo \"== $f\"; grep -aiE 'JSON|Param \"|Config|PERSISTENCE|save|MissionHeader|supported type|scenario|public|register|Direct Join|addon|Workshop|BattlEye|A2S|error' \"$f\" | cut -c1-220 | head -90; done"
+   "for f in $(ls -t /data/serverfiles/profiles/server/logs/*/console.log | head -2); do echo \"== $f\"; grep -aiE 'JSON|Param \"|Config|PERSISTENCE|save|MissionHeader|supported type|scenario|public|register|Direct Join|addon|Workshop|BattlEye|A2S|error' \"$f\" | cut -c1-220 | head -90; done",
+   "--set",
+   "LIST_SERVER=false",
+   "--follow"
   ]
  ]
 }

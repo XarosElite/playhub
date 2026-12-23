@@ -168,7 +168,7 @@ setup: |
   people() { printf '%s' "$1" | tr -cs '0-9' '\n' | grep -E '^[0-9]{17}$' | sort -u | sed "s/.*/Admin=&:$2/"; }
   touch "$dir/Admins.cfg"
   {
-      tr -d '\r' < "$dir/Admins.cfg" | sed '/^\/\/ Changed by PlayHub/,/^\/\/ PlayHub end/d'
+      awk 1 "$dir/Admins.cfg" | tr -d '\r' | sed '/^\/\/ Changed by PlayHub/,/^\/\/ PlayHub end/d'
       echo "$mark"
       echo 'Group=PlayHubAdmin:changemap,pause,cheat,private,balance,chat,kick,ban,config,cameraman,immune,reserve,demos,clientdemos,debug,teamchange,forceteamchange,canseeadminchat'
       echo 'Group=PlayHubReserved:reserve'

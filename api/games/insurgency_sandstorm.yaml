@@ -95,7 +95,9 @@ setup: |
   [ -n "$(only "$chosen" 'A-Za-z')" ] || for m in $all; do chosen="$chosen $(scenarios "$m")"; done
   for light in $lights; do
     for s in $chosen; do
-      printf '(Scenario="%s",Lighting="%s"%s)\n' "$s" "$light" "${override:+,Mode=\"$override\"}"
+      extra=
+      case "$s" in *_Checkpoint_*) extra=${override:+",Mode=\"$override\""} ;; esac
+      printf '(Scenario="%s",Lighting="%s"%s)\n' "$s" "$light" "$extra"
     done
   done > "$lists/PlayHubMapCycle.txt"
 

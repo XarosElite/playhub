@@ -1,5 +1,5 @@
-# LinuxGSM installs the game into /data. Every map runs insurgency/cfg/insserver.cfg. When a game starts on
-# it, the game runs cfg/server_<mode>.cfg, or its own default_server_<mode>.cfg if there is none. Those set
+# LinuxGSM installs the game into /data. Every map runs insurgency/cfg/insserver.cfg, and that runs
+# playhub.cfg, which is written here. When a game starts on the map, it runs cfg/server_<mode>.cfg, or its own default_server_<mode>.cfg if there is none. Those set
 # round times, supply and bots, so such settings only last if they are written there.
 name: Insurgency (2014)
 category: Shooters
@@ -42,11 +42,12 @@ setup: |
   dir=/data/serverfiles/insurgency
   main=$dir/cfg/insserver.cfg
   # The game can't have a " inside a value.
-  line() { printf '%s "%s"' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
-  ins() { ph_line "$main" "$1" "$(line "$1" "$2")"; }
-  # LinuxGSM's file loads its own first map, which would start over at every map.
-  if [ -f "$main" ]; then
-      sed '/^[[:space:]]*"\{0,1\}map"\{0,1\}[[:space:]]/d' "$main" > "$main.playhub" && cat "$main.playhub" > "$main"
+  ins() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # LinuxGSM's file has a first map, which would start over at every map, and a playlist, which can change the map too.
+  if ! grep -q '^exec playhub.cfg' "$main" 2>/dev/null; then
+      [ ! -f "$main" ] || sed -E '/^[[:space:]]*"?(map|sv_playlist)"?[[:space:]]/d' "$main" > "$main.playhub"
+      printf '\n%s\n' 'exec playhub.cfg' >> "$main.playhub"
+      cat "$main.playhub" > "$main"
       rm -f "$main.playhub"
   fi
 
@@ -93,74 +94,78 @@ setup: |
   [ -s "$dir/mapcycle_playhub.txt" ] || for m in $maps; do
       versions "$m" | sed "s/\$/ $GAME_MODE/"
   done > "$dir/mapcycle_playhub.txt"
-  ins mapcyclefile mapcycle_playhub.txt
 
-  ins hostname "$SERVER_NAME"
-  ins sv_password "$SERVER_PASSWORD"
-  # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
-  ins rcon_password ""
-  ins sv_contact "$CONTACT"
-  ins sv_tags "$TAGS"
   if [ -n "$MOTD" ]; then
       printf '%s\n' "$MOTD" > "$dir/motd_playhub.txt"
-      ins motdfile motd_playhub.txt
+      motd=motd_playhub.txt
   else
-      ins motdfile motd.txt
+      motd=motd.txt
   fi
-  ins sv_playlist "$PLAYLIST"
   gear=$GEAR_RULES
   [ "$gear" != default ] || gear=
-  ins mp_theater_override "$gear"
-  ins sv_map_voting "$MAP_VOTING"
-  ins mp_coop_lobbysize "$MAX_PLAYERS"
-  ins mp_coop_ai_teammates "$AI_TEAMMATES"
-  ins mp_checkpoint_counterattack_disable "$NO_COUNTERATTACKS"
-  ins ins_bot_difficulty "$BOT_DIFFICULTY"
-  ins bot_damage "$BOT_DAMAGE"
-  case "$GAME_MODE" in
-      checkpoint | hunt | survival | outpost | conquer) ins ins_bot_quota 0 ;;
-      *) ins ins_bot_quota "$BOTS_PER_TEAM" ;;
-  esac
-  ins mp_friendlyfire "$FRIENDLY_FIRE"
-  ins mp_friendlyfire_damage "$FRIENDLY_FIRE_DAMAGE"
-  ins mp_tkpunish "$TK_PUNISH"
-  ins mp_autokick "$AUTO_KICK"
-  ins mp_autokick_tk_limit "$TK_LIMIT"
-  ins mp_autokick_idlers "$IDLE_KICK"
-  ins mp_teams_auto_join "$AUTO_JOIN"
-  ins mp_autoteambalance "$AUTO_BALANCE"
-  ins mp_teams_unbalance_limit "$TEAM_DIFFERENCE"
-  ins mp_minteamplayers "$MIN_TEAM_PLAYERS"
-  ins mp_supply_gain "$SUPPLY_GAIN"
-  ins sv_hud_deathmessages "$DEATH_MESSAGES"
-  ins sv_hud_targetindicator "$TEAMMATE_NAMES"
-  ins sv_voiceenable "$VOICE_CHAT"
-  ins mp_voice_use_3d_voip "$VOICE_3D"
-  ins sv_alltalk "$ALL_TALK"
-  ins sv_deadtalk "$DEAD_CHAT"
-  ins sv_deadvoice "$DEAD_VOICE"
-  ins sv_allow_votes "$ALLOW_VOTES"
-  ins sv_vote_issue_kick_allowed "$VOTE_KICK"
-  ins sv_vote_issue_changelevel_allowed "$VOTE_MAP"
-  ins sv_vote_issue_changegamemode_allowed "$VOTE_MODE"
-  ins sv_vote_issue_botcount_allowed "$VOTE_BOTS"
-  ins sv_vote_issue_botdifficulty_allowed "$VOTE_BOTS"
-  ins sv_cheats "$CHEATS"
-  ins sv_allowdownload "$ALLOW_DOWNLOAD"
-  ins sv_downloadurl "$DOWNLOAD_URL"
-  # The Workshop would otherwise replace the map rotation with its own maps.
-  ins sv_workshop_mapcycle_start 0
+  bots=$BOTS_PER_TEAM
+  case "$GAME_MODE" in checkpoint | hunt | survival | outpost | conquer) bots=0 ;; esac
   items=$(printf %s "$WORKSHOP_ITEMS" | tr -c '0-9' '\n' | sed '/^$/d')
   if [ -n "$items" ]; then
       printf '%s\n' "$items" > "$dir/subscribed_file_ids.txt"
-      ins sv_workshop_enabled 1
+      workshop=1
   else
       rm -f "$dir/subscribed_file_ids.txt"
-      ins sv_workshop_enabled 0
+      workshop=0
   fi
+  {
+      echo '// Written by PlayHub at every start. Put your own settings in insserver.cfg, below the line that runs this file.'
+      ins mapcyclefile mapcycle_playhub.txt
+      ins hostname "$SERVER_NAME"
+      ins sv_password "$SERVER_PASSWORD"
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      ins rcon_password ""
+      ins sv_contact "$CONTACT"
+      ins sv_tags "$TAGS"
+      ins motdfile "$motd"
+      ins sv_playlist "$PLAYLIST"
+      ins mp_theater_override "$gear"
+      ins sv_map_voting "$MAP_VOTING"
+      ins mp_coop_lobbysize "$MAX_PLAYERS"
+      ins mp_coop_ai_teammates "$AI_TEAMMATES"
+      ins mp_checkpoint_counterattack_disable "$NO_COUNTERATTACKS"
+      ins ins_bot_difficulty "$BOT_DIFFICULTY"
+      ins bot_damage "$BOT_DAMAGE"
+      ins ins_bot_quota "$bots"
+      ins mp_friendlyfire "$FRIENDLY_FIRE"
+      ins mp_friendlyfire_damage "$FRIENDLY_FIRE_DAMAGE"
+      ins mp_tkpunish "$TK_PUNISH"
+      ins mp_autokick "$AUTO_KICK"
+      ins mp_autokick_tk_limit "$TK_LIMIT"
+      ins mp_autokick_idlers "$IDLE_KICK"
+      ins mp_teams_auto_join "$AUTO_JOIN"
+      ins mp_autoteambalance "$AUTO_BALANCE"
+      ins mp_teams_unbalance_limit "$TEAM_DIFFERENCE"
+      ins mp_minteamplayers "$MIN_TEAM_PLAYERS"
+      ins mp_supply_gain "$SUPPLY_GAIN"
+      ins sv_hud_deathmessages "$DEATH_MESSAGES"
+      ins sv_hud_targetindicator "$TEAMMATE_NAMES"
+      ins sv_voiceenable "$VOICE_CHAT"
+      ins mp_voice_use_3d_voip "$VOICE_3D"
+      ins sv_alltalk "$ALL_TALK"
+      ins sv_deadtalk "$DEAD_CHAT"
+      ins sv_deadvoice "$DEAD_VOICE"
+      ins sv_allow_votes "$ALLOW_VOTES"
+      ins sv_vote_issue_kick_allowed "$VOTE_KICK"
+      ins sv_vote_issue_changelevel_allowed "$VOTE_MAP"
+      ins sv_vote_issue_changegamemode_allowed "$VOTE_MODE"
+      ins sv_vote_issue_botcount_allowed "$VOTE_BOTS"
+      ins sv_vote_issue_botdifficulty_allowed "$VOTE_BOTS"
+      ins sv_cheats "$CHEATS"
+      ins sv_allowdownload "$ALLOW_DOWNLOAD"
+      ins sv_downloadurl "$DOWNLOAD_URL"
+      # The Workshop would otherwise replace the map rotation with its own maps.
+      ins sv_workshop_mapcycle_start 0
+      ins sv_workshop_enabled "$workshop"
+  } > "$dir/cfg/playhub.cfg"
 
   # Players can vote for another mode, so every mode gets its file. Empty settings stay at the mode's own.
-  set_if() { [ -z "$2" ] || { line "$1" "$2"; echo; }; }
+  set_if() { [ -z "$2" ] || ins "$1" "$2"; }
   for mode in checkpoint hunt survival outpost conquer push firefight skirmish occupy strike ambush elimination infiltrate flashpoint; do
       {
           echo '// Written by PlayHub at every start. The first line loads the values of the game.'

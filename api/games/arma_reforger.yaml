@@ -216,7 +216,7 @@ fields:
     label: Workshop Mods
     section: Scenario
     description: Mod IDs from the Arma Reforger Workshop, separated by commas, with =1.2.3 after one for a fixed version. Players get them when they join
-    placeholder: 5965770215E93269, 5965550F24A0C152=1.0.6
+    placeholder: 5965550F24A0C152, 597706449575D90B=1.1.1
 
   CONTINUE_SAVE:
     type: boolean

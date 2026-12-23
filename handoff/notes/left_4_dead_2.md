@@ -1,10 +1,21 @@
 # Left 4 Dead 2 (`left_4_dead_2`) handoff notes
 
-Status: in progress, game not started.
+Status: READY TO TEST. The game was never started. Yaml and test plan (scratchpad/tests/left_4_dead_2.json) are written.
 
-- Image ghcr.io/gameservermanagers/gameserver:l4d2 (1.04 GB, built 2026-12-19). LinuxGSM name l4d2server, Steam app 222860, anonymous. Download 4.7 GB, installed 9.8 GB (steamcmd app info).
-- Steam's Linux "Invalid platform" bug hits this app; LinuxGSM's core_dl.sh works around it (Windows download first, then Linux).
-- LinuxGSM settings: port, clientport, defaultmap, maxplayers, workshopmods. Game settings: /data/serverfiles/left4dead2/cfg/l4d2server.cfg.
-- Cvars are checked against server_srv.so/engine_srv.so, fetched with DepotDownloader into scratchpad/l4d2work/dl.
+- Image ghcr.io/gameservermanagers/gameserver:l4d2 (1.04 GB, built 2026-12-19). LinuxGSM name l4d2server, Steam app 222860, anonymous. Download 4.7 GB, installed 9.8 GB (Steam app info).
+- SteamCMD can answer "Invalid platform" for this app on Linux. LinuxGSM's core_dl.sh then downloads the Windows version first. Not tried here.
+- UDP 27015 only, moved to the public port with port_env. RCON is TCP on the same number, not published, and its password is emptied.
+- Cvar names, defaults, cheat flags and users were read from server_srv.so and engine_srv.so (disassembly).
+- l4d2server.cfg runs at every map. It runs cfg/playhub.cfg, written at every start. The map command resets z_, sb_, survivor_ and director_ cvars, so the difficulty is given as an option of the map command: `+map <map> <mode> <difficulty>`. motdfile and mp_roundlimit are read before the cfg runs, so they are on the command line.
+- The game fixes maxplayers at 18 and the number of people at 4 or 8 per mode (gamemodes.txt), so there is no Max Players field.
+- Modes set cvars of their own. Settings that would undo those are only written when switched on or filled in.
+- Modes, names and maps per mode are from scripts/gamemodes.txt, modes/*.txt and missions/*.txt in update/pak01.
+- Most other gameplay cvars are cheats: refused without sv_cheats 1. They are in the section Cheats.
+- Workshop: LinuxGSM's workshopmods, installed by its update at every start. Downloading item 3815658696 without an account worked in the image.
+- sv_allow_lobby_connect_only is 0 (the game's default is 1), or nobody could join by address.
 
-Left: yaml, dry run, setup test, scratchpad/tests/left_4_dead_2.json, remove scratchpad/l4d2work.
+Tested in the image without the game: LinuxGSM config and setup with defaults, awkward values twice, values emptied. 770 combinations of mode, campaign and chapter give a map that exists and is listed for that mode.
+Left: the real test. Check that the start options and cvars are taken over.
+Doubts: memory (768Mi to 3Gi) is an estimate. Loading a Workshop campaign through CUSTOM_MAP was not tried. A lobby brings its own map, mode and difficulty.
+
+Final report: 54 settings, about 5.8 GB to download (image 1.04 GB, game 4.7 GB), volume 25 GB.
