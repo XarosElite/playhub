@@ -45,11 +45,35 @@ services:
       # Also run the tests against the real Docker daemon. They only create
       # (and always remove) containers and volumes named playhub-itest-*.
       RUN_DOCKER_TESTS: ${RUN_DOCKER_TESTS:-0}
+      # Also run the tests against a real Kubernetes: the k3s service below,
+      # which run-tests.sh starts for them.
+      RUN_KUBE_TESTS: ${RUN_KUBE_TESTS:-0}
+      KUBE_TEST_KUBECONFIG: /kubeconfig/config
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - kubeconfig:/kubeconfig:ro
     depends_on:
       worker-test-db:
         condition: service_healthy
+
+  # A throwaway single-node Kubernetes cluster. Needs to be privileged; only
+  # reachable from the other containers here.
+  k3s:
+    image: rancher/k3s:v1.31.5-k3s1
+    profiles: [kubernetes]
+    privileged: true
+    command: server --disable=traefik,servicelb,metrics-server --tls-san=k3s
+    environment:
+      K3S_KUBECONFIG_OUTPUT: /kubeconfig/admin
+      K3S_KUBECONFIG_MODE: "644"
+    tmpfs: [/run, /var/run]
+    volumes:
+      - kubeconfig:/kubeconfig
+    healthcheck:
+      # The kubeconfig points at 127.0.0.1; the tests need this container.
+      test: ["CMD-SHELL", "kubectl get --raw /readyz && sed 's/127.0.0.1/k3s/' /kubeconfig/admin > /kubeconfig/config"]
+      interval: 2s
+      retries: 60
 
   frontend-tests:
     build:
@@ -61,3 +85,6 @@ services:
       context: ./frontend
       target: e2e
     ipc: host
+
+volumes:
+  kubeconfig:
