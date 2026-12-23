@@ -61,3 +61,5 @@ euro_truck_simulator_2 7908164b892b8a8f5a4bb41ab946e4684b2865a4 FAILED runs=[-2]
 san_andreas_multiplayer aa581e5df7eedbc6fa077a93113c1b3165ebb94e FAILED runs=[-2] 19:13
 trackmania_2 ce63d8e9eb7e11337ae5f5fd3860a94109c51163 OK runs=[0, 0] 19:21
 american_truck_simulator 231716095ed8f4719f2e908879a886c69de4565f FAILED runs=[-2] 19:23
+codename_cure 71575f9fb1be2cbf5149669fc389c1f41d4453a5 OK runs=[0, 0] 19:27
+wreckfest 23ab6e27352a2dc7356ef2b3b521ea9ac622157a FAILED runs=[1] 19:31

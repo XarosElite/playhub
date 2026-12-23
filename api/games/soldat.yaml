@@ -1,0 +1,254 @@
+# LinuxGSM installs the server (Soldat 1.7.1) into /data. Settings are in soldat.ini.
+name: Soldat
+category: Shooters
+note: Free game, players only need Soldat from Steam. Players can't download maps from the server, so it uses the ones that come with the game
+image: ghcr.io/gameservermanagers/gameserver:sol
+internal_port: 23073
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 100m
+  memory_request: 64Mi
+  memory_limit: 512Mi
+  storage: 2Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    maplist="playhub_maps.txt"
+setup: |
+  dir=/data/serverfiles
+  cfg=$dir/soldat.ini
+  mkdir -p "$dir/logs" "$dir/anti-cheat"
+  touch "$cfg"
+  sed -i 's/\r$//' "$cfg"
+  line() { printf %s "$1" | tr -d '\r\n'; }
+  game() { ph_ini "$cfg" GAME "$1" "$2"; }
+  net() { ph_ini "$cfg" NETWORK "$1" "$2"; }
+  on() { [ "$1" = true ] && echo 1 || echo 0; }
+
+  net Port "$GAME_PORT"
+  net Server_Name "$(line "$SERVER_NAME")"
+  net Server_Info "$(line "$SERVER_DESCRIPTION")"
+  net Greeting_Message "$(line "$WELCOME_MESSAGE")"
+  net Greeting_Message2 ""
+  net Greeting_Message3 ""
+  net Game_Password "$(line "$SERVER_PASSWORD")"
+  net Admin_Password "$(line "$ADMIN_PASSWORD")"
+  net Max_Players "$MAX_PLAYERS"
+  net Max_Spectators "$MAX_SPECTATORS"
+  net Lobby_Register "$(on "$PUBLIC")"
+  net ASE_Register 0
+  net Max_Ping "$MAX_PING"
+  net Vote_Percent "$VOTE_PERCENT"
+  net Balance_Teams "$(on "$BALANCE_TEAMS")"
+  # Maps would be sent over the game port + 10, which isn't reachable.
+  net Allow_Download 0
+
+  # mode: the game's number. limit: the setting for the points. kind: how the names of its maps start.
+  case "$GAME_MODE" in
+      dm) mode=0 limit=Deathmatch_Limit kind= ;;
+      pointmatch) mode=1 limit=Pointmatch_Limit kind= ;;
+      tdm) mode=2 limit=Teammatch_Limit kind= ;;
+      rambo) mode=4 limit=Rambomatch_Limit kind= ;;
+      inf) mode=5 limit=Infiltration_Limit kind=inf_ ;;
+      htf) mode=6 limit=Hold_Limit kind=htf_ ;;
+      *) mode=3 limit=Capture_Limit kind=ctf_ ;;
+  esac
+  game GameStyle "$mode"
+  [ -z "$SCORE_LIMIT" ] || game "$limit" "$SCORE_LIMIT"
+  game Time_Limit "$TIME_LIMIT"
+  game Respawn_Time "$((RESPAWN_SECONDS * 60))"
+  game Friendly_Fire "$(on "$FRIENDLY_FIRE")"
+  game Realistic_Mode "$(on "$REALISTIC")"
+  game Survival_Mode "$(on "$SURVIVAL")"
+  game Max_Grenades "$MAX_GRENADES"
+  game Stationary_Guns "$(on "$STATIONARY_GUNS")"
+  game Bullet_Time "$(on "$BULLET_TIME")"
+  game Bonus_Frequency "$BONUS_FREQUENCY"
+  for bonus in FlameGod Predator Berserker Vest Cluster; do game "Bonus_$bonus" "$([ "$BONUS_FREQUENCY" = 0 ] && echo 0 || echo 1)"; done
+
+  blocked=",$(line "$BLOCKED_WEAPONS" | tr 'A-Z;' 'a-z,' | tr -cd 'a-z0-9,'),"
+  number=1
+  for weapon in deserteagles mp5 ak74 steyraug spas12 ruger77 m79 barrett minimi minigun socom knife chainsaw law; do
+      case "$blocked" in *",$weapon,"*) game "Weapon_$number" 0 ;; *) game "Weapon_$number" 1 ;; esac
+      number=$((number + 1))
+  done
+
+  # Without teams all bots are together, otherwise half of them are in each team.
+  case "$mode" in
+      0 | 1 | 4) game Random_Bots "$BOTS"; game Random_Bots_1 0; game Random_Bots_2 0 ;;
+      *) game Random_Bots 0; game Random_Bots_1 "$(((BOTS + 1) / 2))"; game Random_Bots_2 "$((BOTS / 2))" ;;
+  esac
+  ph_ini "$cfg" BOTS Difficulty "$BOT_DIFFICULTY"
+  ph_ini "$cfg" BOTS Chat "$(on "$BOT_CHAT")"
+
+  : > "$dir/playhub_maps.txt"
+  for map in $(line "$MAPS" | tr -s ',; \t' '    ' | tr -cd 'A-Za-z0-9_ -'); do
+      if [ -f "$dir/maps/$map.pms" ]; then echo "$map" >> "$dir/playhub_maps.txt"; else echo "PlayHub: There is no map $map. It is left out."; fi
+  done
+  if [ ! -s "$dir/playhub_maps.txt" ]; then
+      (cd "$dir/maps" 2> /dev/null && printf '%s\n' *.pms) | sed 's/\.pms$//' |
+          if [ -n "$kind" ]; then grep "^$kind"; else grep -v _; fi > "$dir/playhub_maps.txt"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Soldat Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: In the game, type /adminlog and this password to become an admin. Leave empty for no admins
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  WELCOME_MESSAGE:
+    default: Welcome
+  PUBLIC:
+    type: boolean
+    label: Show in Server List
+    section: Access
+    default: true
+  MAX_SPECTATORS:
+    type: integer
+    label: Most Spectators
+    section: Access
+    default: 10
+    min: 0
+    max: 32
+  MAX_PING:
+    type: integer
+    label: Highest Ping
+    section: Access
+    description: Players with a slower connection are kicked
+    default: 400
+    min: 50
+    max: 999
+  VOTE_PERCENT:
+    type: integer
+    label: Votes Needed (%)
+    section: Access
+    description: To kick someone or to change the map
+    default: 60
+    min: 1
+    max: 100
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [ctf, dm, tdm, pointmatch, rambo, inf, htf]
+    enum_labels:
+      ctf: Capture the Flag
+      dm: Deathmatch
+      tdm: Team Deathmatch
+      pointmatch: Pointmatch
+      rambo: Rambomatch
+      inf: Infiltration
+      htf: Hold the Flag
+    default: ctf
+  MAPS:
+    label: Maps
+    section: Game
+    description: Played in this order, separated by commas. Leave empty for all of the game's own maps for this mode
+    placeholder: ctf_Ash, ctf_Laos, ctf_X
+  SCORE_LIMIT:
+    type: integer
+    label: Score Limit
+    section: Game
+    description: "Leave empty for the game's own: 10 flags in Capture the Flag, 30 in Deathmatch, 60 to 90 in the other team modes"
+    min: 1
+    max: 9999
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    default: 10
+    min: 1
+    max: 1440
+  RESPAWN_SECONDS:
+    type: integer
+    label: Wait Before Coming Back (seconds)
+    section: Game
+    default: 3
+    min: 0
+    max: 60
+  BALANCE_TEAMS:
+    type: boolean
+    label: Keep Teams Even
+    section: Game
+    default: true
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    default: false
+  REALISTIC:
+    type: boolean
+    label: Realistic Mode
+    section: Game
+    description: Weapons hurt more, players see less and falls hurt
+    default: false
+  SURVIVAL:
+    type: boolean
+    label: Survival Mode
+    section: Game
+    description: Dead players wait for the next round
+    default: false
+  BULLET_TIME:
+    type: boolean
+    label: Bullet Time
+    section: Game
+    default: false
+  BLOCKED_WEAPONS:
+    label: Weapons Not Allowed
+    section: Weapons
+    description: "Separated by commas: Desert Eagles, MP5, AK74, Steyr AUG, Spas12, Ruger77, M79, Barrett, Minimi, Minigun, Socom, Knife, Chainsaw, LAW"
+  MAX_GRENADES:
+    type: integer
+    label: Grenades
+    section: Weapons
+    default: 3
+    min: 0
+    max: 5
+  STATIONARY_GUNS:
+    type: boolean
+    label: Fixed Machine Guns
+    section: Weapons
+    description: On maps that have places for them
+    default: false
+  BONUS_FREQUENCY:
+    label: Bonuses
+    section: Weapons
+    description: Flamethrower, invisibility, berserker, vest and cluster grenades
+    enum: ["0", "1", "2", "3", "4", "5"]
+    enum_labels:
+      "0": None
+      "1": Very few
+      "2": Few
+      "3": Normal
+      "4": Many
+      "5": Very many
+    default: "0"
+  BOTS:
+    type: integer
+    label: Bots
+    section: Bots
+    description: Spread over both teams
+    default: 0
+    min: 0
+    max: 16
+  BOT_DIFFICULTY:
+    label: Bot Difficulty
+    section: Bots
+    enum: ["300", "200", "100", "50", "10"]
+    enum_labels:
+      "300": Stupid
+      "200": Poor
+      "100": Normal
+      "50": Hard
+      "10": Impossible
+    default: "100"
+  BOT_CHAT:
+    type: boolean
+    label: Bots Talk
+    section: Bots
+    default: false
