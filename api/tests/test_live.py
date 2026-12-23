@@ -233,6 +233,17 @@ class TestPlayers:
         live.poll_once()
         assert live.get_live(server_id)["players"] is None
 
+    def test_steam_games_are_queried_on_their_status_port(self, add_server, docker_fake, pings, monkeypatch):
+        monkeypatch.setitem(live.GAMES, "palworld", {
+            **live.GAMES["palworld"], "status_query": "a2s", "status_port": "query",
+            "ports": [{"name": "query", "port": 27015, "protocol": "udp", "env": None}]})
+        monkeypatch.setattr(live.a2s, "query", lambda host, port: {"online": port, "max": 32, "version": host})
+        server_id = add_server(name="pal1", game_type="palworld", container_id="cid-pal", port=10007)
+        docker_fake.add_container("pal1", id="cid-pal")
+        live.poll_once()
+        assert pings == []
+        assert live.get_live(server_id)["players"] == {"online": 10008, "max": 32, "version": docker_runtime.GAME_HOST}
+
     def test_games_without_a_status_query_are_not_pinged(self, add_server, docker_fake, pings):
         server_id = add_server(name="pal1", game_type="palworld", container_id="cid-pal")
         docker_fake.add_container("pal1", id="cid-pal")

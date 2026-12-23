@@ -21,7 +21,8 @@ from typing import Optional
 from sqlalchemy import select, update
 
 from app.database import SessionLocal
-from app.internal.config import GAMES
+from app.internal import a2s
+from app.internal.config import GAMES, status_port_offset
 from app.internal.events import record_event
 from app.internal.mcping import ping
 from app.internal.runtime import Inspection, ServerRef, Stats, Status, get_runtime, runtime_name
@@ -116,10 +117,13 @@ def _reconcile(db, server: Server, found: Inspection) -> None:
 
 
 def _players(runtime, server: ServerRef, game_type: str) -> Optional[dict]:
-    if (GAMES.get(game_type) or {}).get("status_query") != "minecraft" or not server.port:
+    game = GAMES.get(game_type)
+    if game is None or game["status_query"] == "none" or not server.port:
         return None
+    query = ping if game["status_query"] == "minecraft" else a2s.query
     try:
-        return ping(*runtime.ping_address(server))
+        host, port = runtime.ping_address(server)
+        return query(host, port + status_port_offset(game))
     except Exception:
         return None  # not accepting connections yet (still booting) or unreachable
 

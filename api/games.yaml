@@ -28,6 +28,8 @@ common_fields:
     max: 100
 
 minecraft:
+  name: "Minecraft: Java Edition"
+  category: Survival & Sandbox
   image: itzg/minecraft-server
   internal_port: 25565
   protocol: tcp
@@ -74,6 +76,7 @@ minecraft:
   docker_override: {}
 
 palworld:
+  category: Survival & Sandbox
   image: thijsvanloef/palworld-server-docker:latest
   internal_port: 8211
   # Palworld's game port is UDP.

@@ -3,7 +3,7 @@ import docker
 import pytest
 
 from tasks import docker_backend, gamejobs as jobs
-from tasks.docker_backend import DockerBackend
+from tasks.docker_backend import DockerBackend, _run_kwargs
 
 ENV = {"EULA": "true", "MAX_PLAYERS": "20"}
 PORTS = {"25565/tcp": "10000"}
@@ -18,6 +18,18 @@ def spec(env=ENV, image=IMAGE, data_path="/data"):
 
 def api_error(explanation):
     return docker.errors.APIError("500 Server Error", explanation=explanation)
+
+
+class TestRunKwargs:
+    def test_further_ports_and_command(self):
+        kwargs = _run_kwargs("s", {**spec(), "protocol": "both", "command": ["sh", "-c", "x"], "ports": [
+            {"name": "query", "port": 10001, "internal_port": 27015, "protocol": "udp"}]})
+        assert kwargs["ports"] == {"25565/tcp": "10000", "25565/udp": "10000", "27015/udp": "10001"}
+        # The image's own command would otherwise be added to the entrypoint.
+        assert (kwargs["entrypoint"], kwargs["command"]) == (["sh", "-c", "x"], [])
+
+    def test_jobs_queued_before_games_could_have_several_ports(self):
+        assert _run_kwargs("s", spec())["ports"] == {"25565/tcp": "10000"}
 
 
 class TestErrorMessage:

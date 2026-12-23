@@ -19,12 +19,13 @@ from app.internal.config import (
     GAMES,
     EnvironmentValidationError,
     public_game,
+    server_spec,
     validate_environment,
 )
 from app.internal.events import record_event
 from app.internal.live import get_live
 from app.internal.runtime import NO_RUNTIME_MESSAGE, runtime_name
-from app.models.servers import TRANSITIONAL_STATES, Server, ServerEvent, ServerShare, release_name_and_port
+from app.models.servers import TRANSITIONAL_STATES, Server, ServerEvent, ServerPort, ServerShare, release_name_and_port
 from app.models.users import User, user_to_dict
 
 router = APIRouter(
@@ -68,6 +69,7 @@ def server_to_dict(serv, viewer_uid: str, owner=None, shared_with=None, with_his
         "Created": _iso(serv.created),
         "GameType": serv.game_type,
         "ID": serv.container_id if serv.container_id else serv.name,
+        "GameName": game.get("name", serv.game_type),
         "Image": game.get("image", "unknown"),
         "Name": serv.name,
         "State": serv.state or "running",
@@ -169,20 +171,6 @@ def enqueue_for(redis_queue, user, func: str, *args):
     return redis_queue.enqueue(func, *args, job_timeout=JOB_TIMEOUT_SECONDS, meta={"owner_id": user.uid})
 
 
-def server_spec(game: dict, container_env: dict, port: int) -> dict:
-    """Everything the worker needs to run a server, whichever runtime it uses."""
-    return {
-        "game_type": game["game_type"],
-        "image": game["image"],
-        "env": container_env,
-        "port": port,
-        "internal_port": game["internal_port"],
-        "protocol": game["protocol"],
-        "data_path": game["data_path"],
-        "resources": game["resources"],
-    }
-
-
 def signed_in_with_runtime(user: CurrentUser):
     """The signed-in user, or 503 if there is nothing to run servers on."""
     if runtime_name() == "none":
@@ -273,16 +261,19 @@ def _add_server(db, user, payload: CreateServerPayload) -> Server:
     decided by the user. A request running at the same time (e.g. in another API
     replica) may take the port or name first, which the unique columns catch.
     """
+    port_count = 1 + len(GAMES[payload.game_type]["ports"])
     for _ in range(PORT_ATTEMPTS):
+        port = get_next_available_port(requested_port=None, db=db, count=port_count)
         server = Server(
             created=datetime.datetime.now(datetime.timezone.utc),
             game_type=payload.game_type,
             container_id="",
             name=payload.name,
             state="starting",
-            port=get_next_available_port(requested_port=None, db=db),
+            port=port,
             owner_id=user.uid,
-            config=payload.settings
+            config=payload.settings,
+            ports=[ServerPort(port=port + i) for i in range(port_count)],
         )
         db.add(server)
         try:
@@ -379,7 +370,7 @@ def update_settings(server_id: str, body: SettingsUpdateRequest, user: RuntimeUs
     db.commit()
 
     job = enqueue_for(redis_queue, user, "tasks.gamejobs.recreate_server", server.id, server.name,
-                      server_spec(game, container_env, server.port))
+                      server_spec(game, container_env, server.port, len(server.ports) or 1))
     return {"msg": {"job_id": job.id, "changed": changed}}
 
 

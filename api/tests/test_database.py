@@ -179,6 +179,7 @@ class TestStartup:
         with engine.begin() as conn:
             conn.execute(text("DROP TABLE server_events"))
             conn.execute(text("DROP TABLE server_shares"))
+            conn.execute(text("DROP TABLE server_ports"))
             conn.execute(text("DROP TABLE servers"))
             conn.execute(text(
                 "CREATE TABLE servers (id INTEGER PRIMARY KEY, created TIMESTAMP, game_type VARCHAR, "

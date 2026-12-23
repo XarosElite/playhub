@@ -18,12 +18,13 @@ from rq import get_current_job
 from urllib3.exceptions import HTTPError
 
 from tasks.db import is_deleted
-from tasks.runtime import RolledBack, ServerDeleted
+from tasks.runtime import RolledBack, ServerDeleted, protocols
 
 logger = logging.getLogger("rq.worker")
 
 NAME_ANNOTATION = "playhub/server-name"
 PORT_ANNOTATION = "playhub/port"
+STORAGE_ANNOTATION = "playhub/storage"
 CONTAINER = "game"
 
 # How long a game gets to save and shut down before Kubernetes kills it.
@@ -185,13 +186,26 @@ def _resources(settings, overrides) -> k8s.V1ResourceRequirements:
     return k8s.V1ResourceRequirements(requests={"cpu": cpu_request, "memory": memory_request}, limits=limits)
 
 
+def _container_ports(spec) -> list[k8s.V1ContainerPort]:
+    """The game port comes first. The names of the others hold their public port, for build_service."""
+    ports = []
+    for entry in [spec, *spec.get("ports", [])]:
+        for protocol in protocols(entry):
+            ports.append(k8s.V1ContainerPort(name=f"{entry['port']}-{protocol}" if ports else CONTAINER,
+                                             container_port=int(entry["internal_port"]), protocol=protocol.upper()))
+    return ports
+
+
 def build_secret(server_id, name, spec) -> k8s.V1Secret:
     return k8s.V1Secret(metadata=_metadata(server_id, name, spec["game_type"]),
                         string_data={key: str(value) for key, value in spec["env"].items()})
 
 
 def build_stateful_set(settings, server_id, name, spec) -> k8s.V1StatefulSet:
-    metadata = _metadata(server_id, name, spec["game_type"], {PORT_ANNOTATION: str(spec["port"])})
+    metadata = _metadata(server_id, name, spec["game_type"], {
+        PORT_ANNOTATION: str(spec["port"]),
+        STORAGE_ANNOTATION: str((spec.get("resources") or {}).get("storage") or settings.storage_size),
+    })
     volumes = mounts = None
     if spec.get("data_path"):
         claim = k8s.V1PersistentVolumeClaimVolumeSource(claim_name=object_name(server_id))
@@ -202,8 +216,8 @@ def build_stateful_set(settings, server_id, name, spec) -> k8s.V1StatefulSet:
         name=CONTAINER,
         image=spec["image"],
         env_from=[k8s.V1EnvFromSource(secret_ref=k8s.V1SecretEnvSource(name=object_name(server_id)))],
-        ports=[k8s.V1ContainerPort(name=CONTAINER, container_port=int(spec["internal_port"]),
-                                   protocol=spec["protocol"].upper())],
+        command=spec.get("command"),
+        ports=_container_ports(spec),
         resources=_resources(settings, spec.get("resources") or {}),
         volume_mounts=mounts,
     )
@@ -231,31 +245,36 @@ def build_claim(settings, stateful_set) -> k8s.V1PersistentVolumeClaim | None:
     """The claim a server's StatefulSet refers to, or None if the game keeps no data."""
     if not stateful_set.spec.template.spec.volumes:
         return None
+    size = stateful_set.metadata.annotations.get(STORAGE_ANNOTATION) or settings.storage_size
     return k8s.V1PersistentVolumeClaim(
         metadata=_metadata_like(stateful_set),
         spec=k8s.V1PersistentVolumeClaimSpec(
             access_modes=["ReadWriteOnce"],
             storage_class_name=settings.storage_class,
-            resources=k8s.V1VolumeResourceRequirements(requests={"storage": settings.storage_size}),
+            resources=k8s.V1VolumeResourceRequirements(requests={"storage": size}),
         ),
     )
 
 
 def build_service(settings, stateful_set) -> k8s.V1Service:
-    """The Service that makes a server's StatefulSet reachable on the server's port."""
+    """The Service that makes a server's StatefulSet reachable on the server's ports."""
     metadata = _metadata_like(stateful_set)
     metadata.annotations.update(settings.service_annotations)
-    port = int(stateful_set.metadata.annotations[PORT_ANNOTATION])
-    container_port = stateful_set.spec.template.spec.containers[0].ports[0]
+
+    def service_port(container_port) -> k8s.V1ServicePort:
+        port = int(stateful_set.metadata.annotations[PORT_ANNOTATION] if container_port.name == CONTAINER
+                   else container_port.name.split("-")[0])
+        return k8s.V1ServicePort(
+            name=container_port.name, port=port, target_port=container_port.container_port,
+            protocol=container_port.protocol, node_port=port if settings.service_type == "NodePort" else None,
+        )
+
     is_load_balancer = settings.service_type == "LoadBalancer"
     return k8s.V1Service(metadata=metadata, spec=k8s.V1ServiceSpec(
         type=settings.service_type,
         load_balancer_class=settings.load_balancer_class if is_load_balancer else None,
         selector=dict(stateful_set.spec.selector.match_labels),
-        ports=[k8s.V1ServicePort(
-            name=CONTAINER, port=port, target_port=container_port.container_port, protocol=container_port.protocol,
-            node_port=port if settings.service_type == "NodePort" else None,
-        )],
+        ports=[service_port(p) for p in stateful_set.spec.template.spec.containers[0].ports],
     ))
 
 

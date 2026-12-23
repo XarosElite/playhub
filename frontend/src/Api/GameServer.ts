@@ -156,16 +156,27 @@ export interface EnvironmentFieldSchema {
     description?: string;
     placeholder?: string;
     enum?: (string | number)[];
+    // Text to show instead of an enum value, keyed by the value as text.
+    enum_labels?: Record<string, string>;
+    // Heading to show the field under.
+    section?: string;
     min?: number;
     max?: number;
 }
 
+export type PortProtocol = 'tcp' | 'udp' | 'both';
+
 // Game catalog types returned by GET /servers/games
 export interface GameCatalogType {
     game_type: string;
+    // Display name.
+    name: string;
+    category?: string | null;
+    // Something to know before creating a server.
+    note?: string | null;
     image: string;
     internal_port: number;
-    protocol: 'tcp' | 'udp';
+    protocol: PortProtocol;
     // Whether live player counts are available for this game.
     supports_players: boolean;
     common_fields: Record<string, EnvironmentFieldSchema>;
@@ -226,6 +237,8 @@ export interface ServerLiveType {
 export interface TopLevelServerType {
     Created: string;
     GameType: string;
+    // The game's display name.
+    GameName: string;
     ID: string;
     Image: string;
     Name: string;
@@ -235,7 +248,7 @@ export interface TopLevelServerType {
     Ports: {
         primary_port: number;
     };
-    Protocol: 'tcp' | 'udp';
+    Protocol: PortProtocol;
     SupportsPlayers: boolean;
     // Present only while the server is running.
     Live: ServerLiveType | null;

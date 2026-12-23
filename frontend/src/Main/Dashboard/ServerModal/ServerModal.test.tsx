@@ -35,7 +35,7 @@ async function chooseGame(user: ReturnType<typeof userEvent.setup>, label: strin
 describe('ServerModal', () => {
   it('loads the game catalog when opened', async () => {
     setup();
-    await chooseGame(userEvent.setup(), 'MINECRAFT');
+    await chooseGame(userEvent.setup(), 'Minecraft');
     expect(api.getGames).toHaveBeenCalledOnce();
   });
 
@@ -52,7 +52,7 @@ describe('ServerModal', () => {
 
   it('renders the chosen game’s settings with their defaults', async () => {
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     expect(screen.getByLabelText(/Server Name/)).toHaveValue('');
     expect(screen.getByLabelText('Max Players')).toHaveValue('20');
     expect(screen.getByRole('checkbox', { name: /Accept Minecraft EULA/ })).toBeChecked();
@@ -63,8 +63,8 @@ describe('ServerModal', () => {
 
   it('switching games resets the fields', async () => {
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
-    await chooseGame(user, 'PALWORLD');
+    await chooseGame(user, 'Minecraft');
+    await chooseGame(user, 'Palworld');
     expect(screen.queryByText('Accept Minecraft EULA')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Max Players')).toHaveValue('32');
     expect(screen.getByLabelText('Server Password')).toHaveAttribute('type', 'password');
@@ -72,7 +72,7 @@ describe('ServerModal', () => {
 
   it('submit stays disabled until the server has a name', async () => {
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
     await user.type(screen.getByLabelText(/Server Name/), 'my-world');
     expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
@@ -80,7 +80,7 @@ describe('ServerModal', () => {
 
   it('creates the server, then closes as soon as it is queued', async () => {
     const { user, closeHandler, onCreated } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), '  my-world ');
     await user.clear(screen.getByLabelText('Max Players'));
     await user.type(screen.getByLabelText('Max Players'), '8');
@@ -99,7 +99,7 @@ describe('ServerModal', () => {
 
   it('validates the name before sending', async () => {
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), 'my world!');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText('Can only contain letters, numbers, ".", "_", or "-"')).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe('ServerModal', () => {
 
   it('validates settings before sending', async () => {
     const { user } = setup();
-    await chooseGame(user, 'PALWORLD');
+    await chooseGame(user, 'Palworld');
     await user.type(screen.getByLabelText(/Server Name/), 'pals');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText('Required')).toBeInTheDocument(); // Admin Token
@@ -121,7 +121,7 @@ describe('ServerModal', () => {
       response: { status: 422, data: { detail: { msg: 'Invalid server settings', fields: { MAX_PLAYERS: 'Must be at most 50' } } } },
     });
     const { user, closeHandler } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), 'my-world');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText('Must be at most 50')).toBeInTheDocument();
@@ -133,7 +133,7 @@ describe('ServerModal', () => {
   it('shows plain error messages', async () => {
     api.createServer.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { detail: "The name 'my-world' is already taken" } } });
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), 'my-world');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText("The name 'my-world' is already taken")).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('ServerModal', () => {
   it('a create job that fails later is reported', async () => {
     api.createServer.mockImplementation(async (_payload, onQueued?: () => void) => { onQueued?.(); return false; });
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), 'my-world');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText("my-world couldn't be created. Check its status for details.")).toBeInTheDocument();
@@ -151,7 +151,7 @@ describe('ServerModal', () => {
   it('shows progress while queueing', async () => {
     api.createServer.mockReturnValue(new Promise(() => {}));
     const { user } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.type(screen.getByLabelText(/Server Name/), 'my-world');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(await screen.findByText('Queueing your game server...')).toBeInTheDocument();
@@ -160,9 +160,34 @@ describe('ServerModal', () => {
 
   it('cancel closes and resets', async () => {
     const { user, closeHandler } = setup();
-    await chooseGame(user, 'MINECRAFT');
+    await chooseGame(user, 'Minecraft');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(closeHandler).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByLabelText(/Server Name/)).not.toBeInTheDocument());
+  });
+
+  it('finds games by typing, below their categories', async () => {
+    api.getGames.mockResolvedValue([MINECRAFT, PALWORLD, { ...PALWORLD, game_type: 'q3', name: 'Quake III Arena', category: 'Shooters' }]);
+    const { user } = setup();
+    await user.click(await screen.findByRole('textbox', { name: 'Game' }));
+    expect(await screen.findByText('Survival & Sandbox')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Game' }), 'quake');
+    expect(screen.getAllByRole('option', { hidden: true }).map(o => o.textContent)).toEqual(['Quake III Arena']);
+  });
+
+  it('shows notes, sections and readable options', async () => {
+    api.getGames.mockResolvedValue([{
+      ...PALWORLD, game_type: 'q3', name: 'Quake III Arena', note: 'Downloads 1 GB first.', common_fields: {},
+      fields: {
+        MODE: { type: 'integer', label: 'Mode', required: false, default: 4, section: 'Match', enum: [0, 4], enum_labels: { 4: 'Capture the Flag' } },
+        MOTD: { type: 'string', label: 'Welcome', required: false, default: null },
+      },
+    }]);
+    const { user } = setup();
+    await chooseGame(user, 'Quake III Arena');
+    expect(screen.getByText('Downloads 1 GB first.')).toBeInTheDocument();
+    expect(screen.getByText('Match')).toBeInTheDocument();
+    expect(screen.getByText('Game Specific Parameters')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Mode' })).toHaveValue('Capture the Flag');
   });
 });
