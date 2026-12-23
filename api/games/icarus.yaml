@@ -73,7 +73,7 @@ setup: |
   # Under Wine only SIGINT (Ctrl+C) lets a program save and quit; SIGTERM just ends it.
   cat >> /home/steam/server/functions.sh <<'EOF'
   shutdown_server() {
-      pkill -INT -f '^[A-Z]:.*IcarusServer-Win64-Shipping' || return 0
+      pkill -INT -f '^[A-Z]:.*IcarusServer-Win64-Shipping' || { pkill -u steam; return 0; }
       for _ in $(seq 60); do
           pgrep -f '^[A-Z]:.*IcarusServer-Win64-Shipping' >/dev/null || return 0
           sleep 1

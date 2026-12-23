@@ -36,7 +36,7 @@
    "--set",
    "WHITELIST=Bob",
    "--set",
-   "DLC_SPACE_AGE=false",
+   "DLC_SPACE_AGE=true",
    "--set",
    "WORLD_NAME=Test world",
    "--set",

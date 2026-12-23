@@ -5,7 +5,7 @@ name: Factorio
 category: Building & Simulation
 image: factoriotools/factorio:stable
 note: >-
-  Space Age is on by default, and then only players who own that expansion can join.
+  If you turn on Space Age, only players who own that expansion can join.
   Turn it off before the first start if someone doesn't have it.
 internal_port: 34197
 protocol: udp
@@ -185,7 +185,7 @@ fields:
     label: Space Age Expansion
     description: >-
       Everyone who joins must own it if this is on. Turning it off later removes its content from the world
-    default: true
+    default: false
   ADMINS:
     label: Admins
     description: Factorio usernames, separated by commas. Upper and lower case matter
@@ -199,6 +199,10 @@ fields:
     section: Factorio Account
     description: Needs the username and token below. Without it, players connect with the address
     default: false
+  TAGS:
+    label: Tags in the Public List
+    section: Factorio Account
+    description: Separated by commas
   USERNAME:
     label: Factorio Username
     section: Factorio Account

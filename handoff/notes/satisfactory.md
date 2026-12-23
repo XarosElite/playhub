@@ -5,3 +5,5 @@
 - Ports: GAME_PORT udp+tcp (no remapping), RELIABLE_PORT tcp.
 - Name, passwords, autosave etc. are only settable over the server's HTTPS API: plan is a background script from `setup` using -ini:Engine:[SystemSettings]:FG.DedicatedServer.AllowInsecureLocalAccess=1 (wiki Dedicated_servers/HTTPS_API).
 - ServerSettings.<port>.sav is named after the port.
+- API facts checked on real 1.2.5 servers: github Naftaliro/kestrels-nest docs/SATISFACTORY.md, TheCrowBro/Valheim-Easy-Server- internal/games/satisfactory/FACTS.md; option names/values: TrollyLoki/jicsit server-https/*.java. All names also found in the server's own .so files.
+- Design (changed): no AllowInsecureLocalAccess. A perl script (no jq in the image) claims the server, keeps an API token in the volume, sets name/passwords/options, creates or loads the world; `setup` stays PID 1 and saves the world on stop.

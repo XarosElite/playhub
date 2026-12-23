@@ -1,6 +1,6 @@
 # icarus: handoff notes
 
-Status: yaml written, NOT yet checked (no dry run, setup not tested). Test plan not written yet.
+Status: yaml with stop fix and test plan (tests/icarus.json) written, dry run fine, setup tested (twice, awkward, emptied). Last check running: start and stop with the stand-in program.
 
 Done
 - `api/games/icarus.yaml`, image indifferentbroccoli/icarus-server-docker (scripts in the image are identical to its GitHub main). Game runs in Wine 11.
@@ -17,9 +17,9 @@ Findings
 - AsyncTaskTimeout=60 in Engine.ini comes from mornedhels/icarus-server and the AMP template.
 
 Left
-- Stopping: image runs `kill -SIGTERM "$(pidof wine-preloader)"`; suspected to fail with several Wine processes and not to save. Checking with sig.sh; the fix belongs in `setup` (SIGINT, as sons_of_the_forest.yaml).
-- Dry run, setup test (twice, awkward values, emptied again), tests/icarus.json.
+- Stopping: the image looks for wine-preloader, which never gives one process; setup replaces its shutdown_server with SIGINT to the exe. Results in scratchpad/icarus/e2e.txt (with setup) and raw.txt (without).
 
 Doubts
 - Max players above 8: official wiki says 8, hosts say the limit was lifted. Field allows 20.
 - Save file assumed to be Prospects/<name>.json (official wiki, migrating page); needs a real run.
+- The Wine folder is made anew in each new container: 850 MB, about 5 minutes on this slow disk.

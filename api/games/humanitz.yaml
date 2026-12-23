@@ -1,14 +1,13 @@
-# Everything but the ports is set in HumanitZServer/GameServerSettings.ini. The game
+# The server uses Epic's online services. It opens a Steam query port (27015) but never
+# answers on it, so there is no status query. Everything but the port is set in HumanitZServer/GameServerSettings.ini. The game
 # comes with a REF_GameServerSettings.ini that explains every key and has the defaults.
 name: HumanitZ
 category: Survival & Sandbox
-note: The first start downloads about 1.2 GB. The server needs about 5 GB of memory.
+note: The first start downloads about 1.2 GB. The server uses about 4 GB of memory, also when nobody is playing.
 image: indifferentbroccoli/humanitz-server-docker:latest
 internal_port: 7777
 protocol: udp
 port_env: PORT
-ports:
-  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
 data_path: /home/steam/server-files
 status_query: none
 env:
@@ -42,7 +41,7 @@ setup: |
   world_name=$(printf %s "$WORLD_NAME" | tr -cd 'A-Za-z0-9_-')
   text SaveName "${world_name:-DedicatedSaveMP}"
   text SearchID "$SEARCH_ID"
-  host RCONEnabled false
+  host RCONEnabled true; text RCONPass probe-only
   host MaxPlayers "$MAX_PLAYERS"
   host ReserveSlots "$RESERVED_SLOTS"
   host NoDeathFeedback "$ANNOUNCE_DEATHS"
@@ -119,11 +118,6 @@ setup: |
   else
     rm -f "$dir/WelcomeMessage.txt"
   fi
-
-  # The name in Steam's server list is an option of the game. The image has a variable
-  # for it, but loses it when it switches to the user steam.
-  printf %s "$name" > /home/steam/server/steam_name
-  sed -i 's|"${STEAM_SERVER_NAME}"|"$(cat /home/steam/server/steam_name)"|' /home/steam/server/start.sh
 common_fields:
   - field: SERVER_NAME
     description: Name shown in the server browser. Avoid the word "Official", or the server may not start

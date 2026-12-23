@@ -1,0 +1,52 @@
+{
+ "download_gb": 0.6,
+ "runs": [
+  [
+   "--restart",
+   "--follow",
+   "--timeout",
+   "1800",
+   "--exec",
+   "tr '\\0' ' ' < /proc/$(pgrep -x CoreKeeperServe | head -1)/cmdline; echo; ps axo rss,pcpu,args | grep -E '[C]oreKeeperServer|[X]vfb'",
+   "--exec",
+   "cat /data/serverfiles/gamedata/ckserver/ServerConfig.json /data/serverfiles/gamedata/ckserver/Admins.json; ls -laR /data/serverfiles/gamedata/ckserver | head -60; cat /data/serverfiles/GameInfo.txt | sed 's/IP: .*/IP: (hidden)/; /;;/d'"
+  ],
+  [
+   "--follow",
+   "--timeout",
+   "1800",
+   "--set",
+   "SERVER_NAME=Bob's \"Big\" $HOME & Co; a/b",
+   "--set",
+   "SERVER_PASSWORD=p&a$s/\"w 'x",
+   "--set",
+   "MAX_PLAYERS=5",
+   "--set",
+   "GAME_ID=PlayHubTestGame1234",
+   "--set",
+   "WORLD_MODE=1",
+   "--set",
+   "WORLD_SEED=a \"b\" $c&/",
+   "--set",
+   "WORLD_SLOT=3",
+   "--set",
+   "SEASON=3",
+   "--set",
+   "GUEST_MODE=true",
+   "--set",
+   "NETWORK_SEND_RATE=15",
+   "--set",
+   "CROSSPLAY=Steam",
+   "--set",
+   "ACTIVATE_CONTENT=GuaranteedOases,BiomeStatues",
+   "--set",
+   "ADMIN_STEAM_IDS=76561198000000001, 76561198000000002",
+   "--exec",
+   "tr '\\0' ' ' < /proc/$(pgrep -x CoreKeeperServe | head -1)/cmdline; echo; ps axo rss,pcpu,args | grep -E '[C]oreKeeperServer|[X]vfb'",
+   "--exec",
+   "cat /data/serverfiles/gamedata/ckserver/ServerConfig.json /data/serverfiles/gamedata/ckserver/Admins.json; ls -laR /data/serverfiles/gamedata/ckserver | head -60; cat /data/serverfiles/GameInfo.txt | sed 's/IP: .*/IP: (hidden)/; /;;/d'",
+   "--exec",
+   "sleep 30; cd /app; gosu linuxgsm ./ckserver stop; ls -la /data/serverfiles/gamedata/ckserver/worlds; tail -n 40 /data/log/console/ckserver-console.log"
+  ]
+ ]
+}

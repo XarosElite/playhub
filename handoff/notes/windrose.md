@@ -6,3 +6,4 @@
 - Alternative: official native Linux image windroseserver/windroseserver (same build, uid 1000, 2.2 GB, game included, volume R5/Saved).
 - Found by running it: R5WorldDescriptionUpdater.exe copies WorldDescription.json into RocksDB_v2_Backups/Worlds/<id>/<id>_<version>_Latest.zip, from which the server loads at start. Fails without that zip.
 - Windrose+ (opt-in mod, supported by the image): XP can only go up, or its build stops the server; so `setup` keeps the highest value. Switching it off must remove dwmapi.dll and its .pak.
+- Written: api/games/windrose.yaml, tests/windrose.json (3 runs, third with Windrose+). Dry run fine. Testing `setup` with a stand-in for the game and the real updater.
