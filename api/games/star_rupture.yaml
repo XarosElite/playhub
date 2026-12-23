@@ -87,10 +87,10 @@ setup: |
 
   # Added by PlayHub
   generate_password_files() { :; }
-  game_pid() {
+  game_pid() {  # not xvfb-run, which has the game's command line as well
     local pid
-    for pid in $(pgrep -f StarRuptureServerEOS); do
-      case "$(readlink "/proc/$pid/exe")" in */wine*) echo "$pid" ;; esac
+    for pid in $(pgrep -u steam -f StarRuptureServerEOS); do
+      tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q xvfb-run || echo "$pid"
     done
   }
   shutdown_server() {
@@ -105,6 +105,7 @@ setup: |
     else
       LogSuccess "The server stopped after $count seconds"
     fi
+    pkill -TERM -u steam  # in case anything is left, as the image waits for it
     return 0
   }
   SCRIPT

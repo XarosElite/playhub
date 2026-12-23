@@ -28,8 +28,10 @@ me=str(os.getpid()); born=time.time(); need=min(need,6.0); Q=R+"/waiting"; os.ma
 def first_waiter():
     times=[time.time()]
     for x in os.listdir(Q):
-        if os.path.exists(f"/proc/{x}"): times.append(os.path.getmtime(f"{Q}/{x}")+1)
-        else: os.path.exists(f"{Q}/{x}") and os.remove(f"{Q}/{x}")
+        try:
+            if os.path.exists(f"/proc/{x}"): times.append(os.path.getmtime(f"{Q}/{x}")+1)
+            else: os.remove(f"{Q}/{x}")
+        except FileNotFoundError: pass  # another run just cleaned it up
     return min(times)
 def claim(d):
     if any(x["game"]==game for x in d.values()): return "busy"

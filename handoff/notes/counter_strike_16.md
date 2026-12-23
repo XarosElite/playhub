@@ -16,3 +16,7 @@ Status: READY TO TEST. api/games/counter_strike_16.yaml and scratchpad/tests/cou
 - That the 32-bit server starts in this Ubuntu 26.04 image, that the status query answers, and memory (384Mi/1Gi is a guess).
 - RCON shares the game's UDP port and can't be split off. It is off unless a password is set.
 - No bots, no Metamod or AMX Mod X.
+
+## Final report
+READY TO TEST. Port 27015/udp (follows the public port), 39 settings, about 2 GB with the image. Rechecked against the newer brief: nothing here works
+around shared code. No containers or processes left. Next: the real test from the queue.

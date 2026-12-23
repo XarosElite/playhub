@@ -17,3 +17,4 @@ Doubts: volume must be writable by uid 30000 on Kubernetes (no fsGroup in shared
 Final report: READY TO TEST. 47 settings, port 30000/udp (listens on the public one), about 0.2 GB to download for both runs.
 Verified in the image without starting the game: setup on first and later starts, awkward values, emptied values, odd blocks in minetest.conf, mods added and removed, an own mod folder kept, and all ten games download and are found by `luantiserver --gameid list`.
 Not verified: a real start, the admin password mod, and joining with a client.
+After the pause: reread BRIEF.md, nothing had to change. Dry runs of both test plan runs pass. No containers, volumes or processes left.
