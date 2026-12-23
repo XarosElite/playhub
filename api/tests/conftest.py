@@ -9,20 +9,29 @@ against a real database instead, e.g.
 (docker-compose.test.yml at the repo root does this with a throwaway Postgres).
 
 External services are replaced by in-memory fakes:
-* Firebase: ID tokens are verified by the real google-auth code where it
-  matters (see test_firebase_auth.py); elsewhere tokens are "token-<name>"
-  strings issued by the `users` fixture.
+* Sign-in: test_auth_flow.py signs in through a fake OIDC provider with real
+  keys (tests/fake_oidc.py); elsewhere the `tokens` fixture issues session
+  cookies directly.
 * Redis/RQ: FakeQueue records enqueued jobs (test_rq_integration.py uses a
   real RQ queue on fakeredis).
 * Game runtime: Docker, with FakeDocker (tests/fakes.py) as its client. The
   Kubernetes runtime has its own fakes (tests/fake_kubernetes.py).
 """
 import os
-import time
 
 # Must be set before the app is imported: auth reads it at import time.
-os.environ["FIREBASE_PROJECT_ID"] = "playhub-test"
-os.environ.pop("VITE_FIREBASE_PROJECT_ID", None)
+AUTH_ENV = {
+    "OIDC_PROVIDERS": "google,authentik",
+    "OIDC_GOOGLE_CLIENT_ID": "google-client",
+    "OIDC_GOOGLE_CLIENT_SECRET": "google-secret",
+    "OIDC_AUTHENTIK_ISSUER": "https://auth.example.test/application/o/playhub/",
+    "OIDC_AUTHENTIK_CLIENT_ID": "authentik-client",
+    "OIDC_AUTHENTIK_CLIENT_SECRET": "authentik-secret",
+    "OIDC_AUTHENTIK_NAME": "Asgard",
+    "PUBLIC_URL": "https://playhub.example.test",
+    "SESSION_SECRET": "test-session-secret-0123456789abcdef",
+}
+os.environ.update(AUTH_ENV)
 os.environ["AUTH_ALLOWED_EMAILS"] = ""
 os.environ["GAME_RUNTIME"] = "docker"
 for name in ("GAME_PORT_MIN", "GAME_PORT_MAX", "GAME_PUBLIC_HOST", "KUBE_NAMESPACE", "KUBE_SERVICE_TYPE", "REDIS_URL"):
@@ -44,13 +53,13 @@ import app.internal.runtime.docker_runtime as docker_runtime
 import app.internal.users as users_module
 import app.routers.server_streams as server_streams
 from app.database import Base
+from app.internal import sessions
 from app.models.servers import Server, ServerEvent, ServerShare  # noqa: F401 – registers tables
-from app.models.users import User  # noqa: F401 – registers tables
+from app.models.users import User, UserIdentity  # noqa: F401 – registers tables
 
 from tests.fakes import FakeDocker, FakeQueue
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-PROJECT_ID = "playhub-test"
 
 
 # ---------------------------------------------------------------------------
@@ -121,59 +130,38 @@ def db(SessionLocal):
 # Auth
 # ---------------------------------------------------------------------------
 class TokenRegistry:
-    """
-    Stands in for Firebase: maps fake ID tokens to the claims
-    google-auth would return after verifying a real one.
-    """
+    """Issues session cookies like the ones people get by signing in (see test_auth_flow.py for the real flow)."""
 
-    def __init__(self):
-        self.claims: dict[str, dict] = {}
-        self.calls = 0
-
-    def issue(self, uid, email=None, name=None, picture=None, email_verified=True, expires_in=3600, **extra):
-        token = f"token-{uid}"
-        self.claims[token] = {
-            "iss": f"https://securetoken.google.com/{PROJECT_ID}",
-            "aud": PROJECT_ID,
+    def issue(self, uid, email=None, name=None, picture=None, email_verified=True, expires_in=3600,
+              provider="google"):
+        return sessions.sign(sessions.SESSION_COOKIE, {
             "sub": uid,
+            "idp": provider,
             "email": email,
             "email_verified": email_verified,
             "name": name,
             "picture": picture,
-            "exp": time.time() + expires_in,
-            **extra,
-        }
-        return token
-
-    def verify(self, token, request, audience=None, clock_skew_in_seconds=0):
-        self.calls += 1
-        if token not in self.claims:
-            raise ValueError("Could not verify token signature.")
-        return dict(self.claims[token])
+        }, AUTH_ENV["SESSION_SECRET"], expires_in)
 
 
 @pytest.fixture(autouse=True)
 def _reset_module_state(monkeypatch):
     """Module-level caches would otherwise leak between tests."""
-    auth._token_cache.clear()
     users_module._last_recorded.clear()
     with live._lock:
         live._live.clear()
         live._history.clear()
     live._pending_since.clear()
     monkeypatch.setattr(runtime, "_runtime", None)
-    monkeypatch.setattr(auth, "FIREBASE_PROJECT_ID", PROJECT_ID)
+    monkeypatch.setattr(auth, "settings", auth.load_settings(AUTH_ENV))
     monkeypatch.setattr(auth, "ALLOWED_EMAILS", set())
     yield
-    auth._token_cache.clear()
     users_module._last_recorded.clear()
 
 
 @pytest.fixture
-def tokens(monkeypatch):
-    registry = TokenRegistry()
-    monkeypatch.setattr(auth.id_token, "verify_firebase_token", registry.verify)
-    return registry
+def tokens():
+    return TokenRegistry()
 
 
 class Person:
@@ -182,7 +170,7 @@ class Person:
         self.email = email
         self.name = name
         self.token = token
-        self.headers = {"Authorization": f"Bearer {token}"}
+        self.headers = {"Cookie": f"{sessions.SESSION_COOKIE}={token}"}
 
 
 @pytest.fixture

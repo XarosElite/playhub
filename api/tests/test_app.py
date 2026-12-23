@@ -1,9 +1,10 @@
-"""App wiring: startup/shutdown, CORS and error format (app/__init__.py)."""
+"""App wiring: startup/shutdown, cross-origin access and error format (app/__init__.py)."""
 import pytest
 from fastapi.testclient import TestClient
 
 import app as app_package
 from app.internal import events
+from app.internal.runtime import RuntimeConfigError
 from app.models.servers import Server, ServerEvent
 
 
@@ -16,6 +17,14 @@ def test_startup_initialises_the_database_and_monitor(SessionLocal, queue, docke
     with TestClient(app_package.create_app()):
         assert calls == ["auth", "db", "monitor"]
     assert calls[-1] == "stop"
+
+
+def test_startup_fails_on_an_unknown_runtime(SessionLocal, monkeypatch):
+    monkeypatch.setenv("GAME_RUNTIME", "podman")
+    monkeypatch.setattr(app_package, "start_monitor", lambda: pytest.fail("monitor started with an invalid runtime"))
+    with pytest.raises(RuntimeConfigError, match="GAME_RUNTIME must be one of"):
+        with TestClient(app_package.create_app()):
+            pass
 
 
 def test_startup_fails_if_the_database_never_comes_up(SessionLocal, monkeypatch):
@@ -36,15 +45,12 @@ def test_served_under_api(app):
     assert app.title == "Playhub Api"
 
 
-def test_cors_allows_any_origin(client):
-    response = client.options("/servers/", headers={
-        "Origin": "http://192.168.4.25:4201",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "Authorization",
-    })
-    assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] in ("*", "http://192.168.4.25:4201")
-    assert "authorization" in response.headers["access-control-allow-headers"].lower()
+def test_no_cors_headers(client, alice):
+    headers = {"Origin": "https://evil.example"}
+    response = client.get("/servers/", headers={**alice.headers, **headers})
+    assert "access-control-allow-origin" not in response.headers
+    preflight = client.options("/servers/", headers={**headers, "Access-Control-Request-Method": "GET"})
+    assert not any(h.startswith("access-control-") for h in preflight.headers)
 
 
 def test_validation_errors_have_a_consistent_shape(client, alice):
