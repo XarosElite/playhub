@@ -46,5 +46,5 @@ while not isinstance(r:=change(claim),tuple):
     if time.time()-t>86400: sys.exit("gave up waiting for RAM")
     time.sleep(5)
 os.remove(f"{Q}/{me}")
-try: sys.exit(run(["--port",str(21000+20*r[1]),*args]))
+try: sys.exit(run(["--port",str(22000+20*r[1]),*args]))
 finally: change(lambda d:d.pop(me,None))

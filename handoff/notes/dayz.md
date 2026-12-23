@@ -1,5 +1,5 @@
 # DayZ (`dayz`) handoff notes
-Status: research done, yaml in progress. Working files: scratchpad/dayz.
+Status: written. Setup tested in the image with the real mission files (defaults, odd values, emptied values, second map, broken json). The game itself can't run here (needs a Steam login).
 
 ## Findings
 - App 223350 has a Linux depot (223352). Sizes from api.steamcmd.net: 2.3 GB download, 5.9 GB installed.
