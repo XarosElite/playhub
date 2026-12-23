@@ -49,3 +49,7 @@ unreal_tournament_2004 ca54a9ea3db629c864426b5aeefb75f1235d4e63 FAILED runs=[1] 
 euro_truck_simulator_2 cfc36cacf1e6749f2d326572f15a7537c2236118 FAILED runs=[-2] 18:45
 quake_live 8d57a8f851efc2cd4360e07e2560e0eb9cc3ad8f FAILED runs=[-2] 18:45
 american_truck_simulator 275b5b42bff8b7fe063a15570658c1a8b1766e60 FAILED runs=[-2] 18:45
+battlefield_1942 f0f0eb0941214fd239eab3b1443928e921dc9302 OK runs=[0, 0] 18:47
+factorio fadf1c7b733941ce8dbf170114cf41521a7721f4 OK runs=[0, 0, 0] 18:48
+windrose 834f5d7be71964ded006848c2b97a99a1eec49d6 OK runs=[0, 0, 0] 18:48
+assetto_corsa a7a94033276c19e991378c3002cda7c74d03a84f OK runs=[0, 0] 18:48
