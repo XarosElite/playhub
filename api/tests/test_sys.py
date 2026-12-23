@@ -49,6 +49,11 @@ class TestIp:
         assert client.get("/sys/ip", headers=alice.headers).json() == {"msg": {"ip": "203.0.113.7"}}
         assert asked == ["https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"]
 
+    def test_configured_address(self, client, alice, monkeypatch):
+        monkeypatch.setattr(sys_router.requests, "get", lambda *args, **kwargs: pytest.fail("looked up the public IP"))
+        monkeypatch.setenv("GAME_PUBLIC_HOST", " play.example.com ")
+        assert client.get("/sys/ip", headers=alice.headers).json() == {"msg": {"ip": "play.example.com"}}
+
     def test_empty_answers_are_skipped(self, client, alice, monkeypatch):
         answers = iter([FakeResponse(200, "  "), FakeResponse(200, "198.51.100.2")])
         monkeypatch.setattr(sys_router.requests, "get", lambda url, timeout: next(answers))

@@ -8,27 +8,21 @@ they connect (see authenticate_websocket).
 """
 import asyncio
 import json
-import os
-import socket
 import threading
 import time
 
-import docker
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
 from app.database import SessionLocal
 from app.internal.auth import WEBSOCKET_UNAUTHORIZED, authenticate_websocket
+from app.internal.runtime import ServerRef, get_runtime
 from app.routers.servers import find_server, list_accessible_servers, serialize_servers
 
 router = APIRouter(prefix="/servers", tags=["servers"])
 
 LIVE_PUSH_SECONDS = 2
 LOG_TAIL_LINES = 300
-
-
-def _docker_client():
-    return docker.DockerClient(base_url=os.environ.get("DOCKER_HOST", "tcp://docker-proxy:2375"))
 
 
 async def _close_if_expired(websocket: WebSocket, user) -> bool:
@@ -87,9 +81,7 @@ async def server_logs_websocket(websocket: WebSocket, server_id: str):
         return
 
     try:
-        client = _docker_client()
-        stream = client.api.logs(server.container_id or server.name, stream=True, follow=True,
-                                 tail=LOG_TAIL_LINES, timestamps=False)
+        stream = await run_in_threadpool(lambda: get_runtime().logs(ServerRef.of(server), LOG_TAIL_LINES))
     except Exception as e:
         await websocket.send_text(f"\033[31mUnable to read logs: {e}\033[0m\r\n")
         await websocket.close()
@@ -99,7 +91,7 @@ async def server_logs_websocket(websocket: WebSocket, server_id: str):
     queue: asyncio.Queue = asyncio.Queue()
 
     def pump():
-        # Blocking iteration over the Docker log stream, handed to the event loop.
+        # Blocking iteration over the log stream, handed to the event loop.
         try:
             for chunk in stream:
                 loop.call_soon_threadsafe(queue.put_nowait, chunk)
@@ -133,7 +125,6 @@ async def server_logs_websocket(websocket: WebSocket, server_id: str):
             task.cancel()
         try:
             stream.close()
-            client.close()
         except Exception:
             pass
         try:
@@ -157,53 +148,16 @@ async def server_terminal_websocket(websocket: WebSocket, server_id: str):
         await websocket.close()
         return
 
-
     try:
-        docker_client = _docker_client()
+        session = await run_in_threadpool(lambda: get_runtime().terminal(ServerRef.of(server)))
     except Exception as e:
-        await websocket.send_text(f"\r\n\033[31mError connecting to Docker API: {e}\033[0m\r\n")
+        await websocket.send_text(f"\r\n\033[31m{e}\033[0m\r\n")
         await websocket.close()
         return
 
-    target = server.container_id or server.name
-    exec_cmd = ["/bin/sh"]
-    try:
-        exec_inst = docker_client.api.exec_create(
-            container=target,
-            cmd=exec_cmd,
-            stdin=True,
-            stdout=True,
-            stderr=True,
-            tty=True
-        )
-        sock = docker_client.api.exec_start(exec_inst["Id"], detach=False, tty=True, stream=False, socket=True)
-    except Exception:
-        try:
-            exec_inst = docker_client.api.exec_create(
-                container=target,
-                cmd=["/bin/bash"],
-                stdin=True,
-                stdout=True,
-                stderr=True,
-                tty=True
-            )
-            sock = docker_client.api.exec_start(exec_inst["Id"], detach=False, tty=True, stream=False, socket=True)
-        except Exception as ex:
-            await websocket.send_text(f"\r\n\033[31mError starting container terminal exec session: {ex}\033[0m\r\n")
-            await websocket.close()
-            return
-
-    raw_sock = sock._sock if hasattr(sock, '_sock') else sock
-
-    async def read_docker():
-        def _recv():
-            try:
-                return raw_sock.recv(4096)
-            except Exception:
-                return None
-
+    async def read_output():
         while True:
-            data = await asyncio.to_thread(_recv)
+            data = await asyncio.to_thread(session.recv)
             if not data:
                 break
             try:
@@ -217,14 +171,14 @@ async def server_terminal_websocket(websocket: WebSocket, server_id: str):
         except Exception:
             pass
 
-    read_task = asyncio.create_task(read_docker())
+    read_task = asyncio.create_task(read_output())
 
     try:
         while True:
             msg = await websocket.receive_text()
             def _send():
                 try:
-                    raw_sock.sendall(msg.encode('utf-8'))
+                    session.send(msg.encode('utf-8'))
                 except Exception:
                     pass
             await asyncio.to_thread(_send)
@@ -232,14 +186,6 @@ async def server_terminal_websocket(websocket: WebSocket, server_id: str):
         pass
     finally:
         read_task.cancel()
-        # shutdown() (unlike close()) wakes the thread blocked in recv() and
-        # tells Docker the session is over, so the shell in the container exits.
-        try:
-            raw_sock.shutdown(socket.SHUT_RDWR)
-        except Exception:
-            pass
-        try:
-            raw_sock.close()
-        except Exception:
-            pass
-
+        # In a thread, because it may have to wait for the connection. Shielded, so
+        # the shell is ended even if the server is shutting down.
+        await asyncio.shield(run_in_threadpool(session.close))

@@ -7,10 +7,14 @@ import json
 import time
 
 import pytest
+from kubernetes.client import ApiClient
 from starlette.websockets import WebSocketDisconnect
 
 import app.internal.auth as auth
+import app.internal.runtime.docker_runtime as docker_runtime
 import app.routers.server_streams as streams
+from app.internal.runtime import get_runtime
+from tests.fake_kubernetes import FakeKubernetes
 from tests.fakes import FakeLogStream
 
 
@@ -200,7 +204,7 @@ class TestTerminal:
     def test_docker_unavailable(self, client, alice, running_server, monkeypatch):
         def broken():
             raise ConnectionError("proxy down")
-        monkeypatch.setattr(streams, "_docker_client", broken)
+        monkeypatch.setattr(docker_runtime, "new_docker_client", broken)
         with client.websocket_connect("/servers/mc1/terminal", headers=alice.headers) as ws:
             assert "Error connecting to Docker API: proxy down" in ws.receive_text()
             receive_close(ws)
@@ -240,3 +244,44 @@ class TestTerminal:
             docker_fake.api.exec_sockets[0].exit_shell()
             assert "Session ended" in ws.receive_text()
             receive_close(ws)
+
+
+class TestNoRuntime:
+    @pytest.mark.parametrize("path", ["/servers/mc1/logs", "/servers/mc1/terminal"])
+    def test_says_why_there_is_nothing_to_show(self, client, alice, running_server, docker_fake, monkeypatch, path):
+        monkeypatch.setenv("GAME_RUNTIME", "none")
+        with client.websocket_connect(path, headers=alice.headers) as ws:
+            assert "No game runtime is configured (set GAME_RUNTIME)" in ws.receive_text()
+            receive_close(ws)
+        assert docker_fake.api.logs_calls == docker_fake.api.exec_commands == []
+
+
+class TestKubernetes:
+    """The routes with the Kubernetes runtime (see test_kubernetes_runtime.py for the runtime itself)."""
+
+    @pytest.fixture
+    def cluster(self, running_server, get_server_row, set_state, monkeypatch):
+        server_id = get_server_row("mc1").id
+        set_state("mc1", "running", container_id=f"gs-{server_id}")
+        monkeypatch.setenv("GAME_RUNTIME", "kubernetes")
+        fake = FakeKubernetes()
+        fake.add_server(server_id)
+        runtime = get_runtime()
+        runtime._configuration = fake.configuration()
+        monkeypatch.setattr(runtime, "_exec_client", lambda: ApiClient(fake.configuration("exec")))
+        yield fake
+        fake.close()
+
+    def test_logs(self, client, alice, cluster):
+        cluster.log_chunks = [b"Done!\n"]
+        with client.websocket_connect("/servers/mc1/logs", headers=alice.headers) as ws:
+            assert ws.receive_text() == "Done!\n"
+            assert "Log stream ended" in ws.receive_text()
+
+    def test_leaving_the_terminal_ends_the_shell(self, client, alice, cluster):
+        with client.websocket_connect("/servers/mc1/terminal", headers=alice.headers) as ws:
+            assert ws.receive_text() == "/ # "
+            ws.send_text("ls\n")
+            assert ws.receive_text() == "echo:ls\n"
+        assert cluster.exec_ended.wait(5)
+        assert cluster.exec_received == [b"ls\n", b"\x03", b"\x04"]

@@ -12,7 +12,7 @@ class Server(Base):
     name = Column(String, unique=True, index=True)
     state = Column(String, index=True)
     port = Column(Integer, unique=True, index=True)
-    owner_id = Column(String, nullable=True, index=True)  # Firebase user ID of the creator
+    owner_id = Column(String, nullable=True, index=True)  # uid of the user who created it (users.uid)
     config = Column(JSON, nullable=True)  # Stores server parameters/environment settings
     # Why the server is in its current state, e.g. the error when it failed.
     status_message = Column(Text, nullable=True)

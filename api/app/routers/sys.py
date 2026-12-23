@@ -1,4 +1,5 @@
 import datetime
+import os
 import socket
 import psutil
 import requests
@@ -41,8 +42,13 @@ def get_system_info():
 @router.get('/ip')
 def get_system_ip():
     """
-    Returns public router/WAN IP address.
+    Returns the address players connect to: GAME_PUBLIC_HOST if set (which may
+    be a hostname), otherwise the public router/WAN IP address.
     """
+    public_host = os.environ.get("GAME_PUBLIC_HOST", "").strip()
+    if public_host:
+        return {"msg": {"ip": public_host}}
+
     public_ip_services = [
         "https://api.ipify.org",
         "https://ifconfig.me/ip",

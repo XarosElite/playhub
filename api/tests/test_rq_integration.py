@@ -1,6 +1,6 @@
 """
 The API with a real RQ queue (on fakeredis): jobs are enqueued the way the
-docker-executer worker expects to receive them, and status polling reads real
+worker expects to receive them, and status polling reads real
 RQ job state.
 """
 import fakeredis
@@ -36,14 +36,15 @@ def create(client, person, name="mc1", **body):
     return response.json()["msg"]["job_id"]
 
 
-def test_create_enqueues_the_worker_job(rq_client, alice, rq_queue, redis):
+def test_create_enqueues_the_worker_job(rq_client, alice, rq_queue, redis, get_server_row):
     job_id = create(rq_client, alice)
     assert rq_queue.job_ids == [job_id]
     job = Job.fetch(job_id, connection=redis)
-    assert job.func_name == "tasks.dockerjobs.create_server"
-    name, env, ports, image, data_path = job.args
-    assert (name, ports, image, data_path) == ("mc1", {"25565/tcp": "10000"}, "itzg/minecraft-server", "/data")
-    assert env["EULA"] == "true"
+    assert job.func_name == "tasks.gamejobs.create_server"
+    server_id, name, spec = job.args
+    assert (server_id, name) == (get_server_row("mc1").id, "mc1")
+    assert (spec["port"], spec["image"], spec["env"]["EULA"]) == (10000, "itzg/minecraft-server", "true")
+    assert job.timeout == 900
     assert job.kwargs == {}
     assert job.meta == {"owner_id": alice.uid}
 
@@ -54,11 +55,11 @@ def test_jobs_are_queued_in_order(rq_client, alice, rq_queue, set_state):
     rq_client.post("/servers/mc1", headers=alice.headers, json={"Action": 2})
     rq_client.delete("/servers/mc1", headers=alice.headers)
     assert [job.func_name for job in rq_queue.jobs] == [
-        "tasks.dockerjobs.create_server",
-        "tasks.dockerjobs.stop_server",
-        "tasks.dockerjobs.delete_server",
+        "tasks.gamejobs.create_server",
+        "tasks.gamejobs.stop_server",
+        "tasks.gamejobs.delete_server",
     ]
-    assert rq_queue.jobs[2].args == ("mc1",)
+    assert rq_queue.jobs[2].args == (rq_queue.jobs[0].args[0], "mc1")
 
 
 @pytest.mark.parametrize("status, code", [
@@ -95,15 +96,15 @@ def test_a_worker_runs_the_job_and_polling_sees_it_finish(rq_client, alice, rq_q
 
     calls = []
     tasks = types.ModuleType("tasks")
-    dockerjobs = types.ModuleType("tasks.dockerjobs")
-    dockerjobs.create_server = lambda *args: calls.append(args) or "Finished"
-    tasks.dockerjobs = dockerjobs
+    gamejobs = types.ModuleType("tasks.gamejobs")
+    gamejobs.create_server = lambda *args: calls.append(args) or "Finished"
+    tasks.gamejobs = gamejobs
     monkeypatch.setitem(sys.modules, "tasks", tasks)
-    monkeypatch.setitem(sys.modules, "tasks.dockerjobs", dockerjobs)
+    monkeypatch.setitem(sys.modules, "tasks.gamejobs", gamejobs)
 
     job_id = create(rq_client, alice)
     SimpleWorker([rq_queue], connection=redis).work(burst=True)
-    assert calls and calls[0][0] == "mc1"
+    assert calls and calls[0][1] == "mc1"
     assert rq_client.get(f"/job/{job_id}", headers=alice.headers).json() == {"msg": {"status": 3}}
 
 
@@ -115,11 +116,11 @@ def test_a_failing_job_is_reported_failed(rq_client, alice, rq_queue, redis, mon
         raise RuntimeError("image pull failed")
 
     tasks = types.ModuleType("tasks")
-    dockerjobs = types.ModuleType("tasks.dockerjobs")
-    dockerjobs.create_server = boom
-    tasks.dockerjobs = dockerjobs
+    gamejobs = types.ModuleType("tasks.gamejobs")
+    gamejobs.create_server = boom
+    tasks.gamejobs = gamejobs
     monkeypatch.setitem(sys.modules, "tasks", tasks)
-    monkeypatch.setitem(sys.modules, "tasks.dockerjobs", dockerjobs)
+    monkeypatch.setitem(sys.modules, "tasks.gamejobs", gamejobs)
 
     job_id = create(rq_client, alice)
     SimpleWorker([rq_queue], connection=redis).work(burst=True)
