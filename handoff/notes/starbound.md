@@ -20,3 +20,7 @@ setup twice with awkward values, emptied again, broken JSON, missing config, mis
 - From LinuxGSM's core_dl.sh: a failing login is tried about 10 times per install, and lib/linuxgsm.sh repeats that after a minute. Steam may
   rate-limit the address. A shared fix would be to wait longer or stop when the log says the login failed.
 - Steam Guard codes can't be entered.
+
+## Final report
+CAN'T BE TESTED HERE. Image ghcr.io/gameservermanagers/gameserver:sb, port 21025 TCP (game) + UDP (query), 20 settings, about 1.8 GB with the image.
+Setup and dry run are tested, the real server was never downloaded or started. Before a real test: a Steam account that owns Starbound, with Steam Guard off.

@@ -60,6 +60,13 @@ setup: |
   tf showLogs off
   # Unset, these have default passwords in the image, which it refuses to start with.
   export SERVER_PASSWORD= ADMIN_PASSWORD=
+  # TEMPORARY DIAGNOSIS
+  sed -i '1a set -x' /scripts/servermanager.sh
+  if [ ! -e /home/steam/steamcmd/real.sh ]; then
+    mv /home/steam/steamcmd/steamcmd.sh /home/steam/steamcmd/real.sh
+    printf '%s\n' '#!/bin/bash' 'if [ ! -e /tmp/failed ]; then touch /tmp/failed; /home/steam/steamcmd/real.sh +login anonymous +quit; echo FORCED FAIL; exit 8; fi' 'exec /home/steam/steamcmd/real.sh "$@"' > /home/steam/steamcmd/steamcmd.sh
+    chmod 755 /home/steam/steamcmd/steamcmd.sh
+  fi
 common_fields:
   - field: SERVER_NAME
     default: PlayHub The Forest Server

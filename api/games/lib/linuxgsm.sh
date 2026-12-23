@@ -12,14 +12,16 @@ mkdir -p "$ph_lgsm_dir"
     done
     printf '%s\n' "$PLAYHUB_LGSM_CONFIG"
 } > "$ph_lgsm_dir/common.cfg"
+# Steam blocks an address for a while after many failed logins, so games that need an account wait longer.
+case "$PLAYHUB_LGSM_CONFIG" in *steamuser=*) ph_retry=15 ;; *) ph_retry=1 ;; esac
 unset PLAYHUB_LGSM_CONFIG
 # xz would unpack on every core of the machine at once, which takes more memory than small games get.
 export XZ_DEFAULTS=-T1
 if [ ! -f /data/.playhub-installed ]; then
     # LinuxGSM takes any file in serverfiles for a finished install, also after a failed one.
     /bin/bash /app/entrypoint.sh auto-install || {
-        echo "PlayHub: the game could not be installed, see above. Trying again in a minute."
-        sleep 60
+        echo "PlayHub: the game could not be installed, see above. Trying again in $ph_retry minute(s)."
+        sleep $((ph_retry * 60))
         exit 1
     }
     touch /data/.playhub-installed
