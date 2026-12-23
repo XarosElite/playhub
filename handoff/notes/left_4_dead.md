@@ -1,9 +1,16 @@
 # Left 4 Dead (`left_4_dead`) handoff notes
 
-Status: in progress, game not started.
+Status: READY TO TEST. The game was never started. Yaml and test plan (scratchpad/tests/left_4_dead.json) are written.
 
-- Image ghcr.io/gameservermanagers/gameserver:l4d (LinuxGSM name l4dserver, Steam app 222840, anonymous).
-- LinuxGSM settings: port, clientport, defaultmap, maxplayers. Game settings: /data/serverfiles/left4dead/cfg/server.cfg.
-- Cvars are checked against server.so/engine.so, fetched with DepotDownloader into scratchpad/l4dwork/dl.
+- Image ghcr.io/gameservermanagers/gameserver:l4d (LinuxGSM name l4dserver, Steam app 222840, anonymous; steamcmd starts the 8.76 GB download without problems).
+- UDP 27015 only, moved to the public port with port_env. RCON is TCP on the same number, not published, and its password is emptied.
+- Cvar names, defaults and cheat flags were read from the server's own server.so and engine.so (constructor calls in the disassembly).
+- The game fixes maxplayers at 18 and the number of people at 4 (8 in Versus), so there is no Max Players field.
+- server.cfg runs at every map. It runs cfg/playhub.cfg, written at every start. Map, mode, difficulty and motdfile are on the command line, so votes last.
+- Most gameplay cvars are cheats: the game refuses them without sv_cheats 1. They are in the section Cheats.
+- Map names per mode come from left4dead/missions/*.txt; all 105 combinations of mode, campaign and chapter give a map that exists and is listed for that mode.
+- sv_allow_lobby_connect_only is 0 (the game's default is 1), or nobody could join by address.
 
-Left: yaml, dry run, setup test, scratchpad/tests/left_4_dead.json, remove scratchpad/l4dwork.
+Tested in the image without the game: LinuxGSM config, setup with defaults, awkward values twice, values emptied.
+Left: the real test. Check there that the start options and cvars are taken over.
+Doubts: region numbers are from Valve's general documentation, not from the server files. A lobby brings its own map, mode and difficulty.
