@@ -26,6 +26,7 @@ linuxgsm:
     gamemode="${GAME_WORLD}"
     maxplayers="${MAX_PLAYERS}"
     servername="PlayHub"
+    adminpassword=""
     servercfgdir="/data/serverfiles"
     servercfgfullpath="/data/serverfiles/server.cfg"
     preexecutable="/bin/bash /data/playhub-run.sh"
