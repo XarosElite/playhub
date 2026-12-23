@@ -4,7 +4,7 @@
 name: StarRupture
 category: Survival & Sandbox
 image: indifferentbroccoli/starrupture-server-docker:latest
-note: Downloads about 3 GB on the first start and needs 25 GB of disk space, so it can take 10 minutes or more. For up to 4 players. Join with the public address and port, as the game can't connect to a local address.
+note: Downloads about 3 GB on the first start and needs 25 GB of disk space, so it can take 10 minutes or more. For up to 4 players. Join with the public address and port, as the game can't connect to a local address. The world may keep running while nobody is online.
 internal_port: 7777
 protocol: udp
 # Players are sent to the port the server listens on, so it is the public one.
@@ -87,10 +87,10 @@ setup: |
 
   # Added by PlayHub
   generate_password_files() { :; }
-  game_pid() {  # not xvfb-run, which has the game's command line as well
+  game_pid() {  # not xvfb-run and start.exe, which have the game's name in their command line as well
     local pid
     for pid in $(pgrep -u steam -f StarRuptureServerEOS); do
-      tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q xvfb-run || echo "$pid"
+      tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qE 'xvfb-run|start\.exe' || echo "$pid"
     done
   }
   shutdown_server() {

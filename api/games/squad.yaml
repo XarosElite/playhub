@@ -1,0 +1,483 @@
+# LinuxGSM installs the game (14 GB) into /data. The game only reads the files in
+# SquadGame/ServerConfig. A game update can put the original files back and restarts
+# the game by itself, so playhub-run.sh checks them before every start of the game.
+name: Squad
+category: Shooters
+note: The first start downloads about 14 GB. Without a licence from the makers, the server is listed under Custom Browser in the game.
+image: ghcr.io/gameservermanagers/gameserver:squad
+internal_port: 7787
+protocol: udp
+port_env: GAME_PORT
+# The makers ask for the port after the game port too. Players wait in line on the beacon port while they join.
+ports:
+  - {name: raw, port: 7788, protocol: udp, env: RAW_PORT}
+  - {name: beacon, port: 15000, protocol: udp, env: BEACON_PORT}
+  - {name: query, port: 27165, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 40Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    preexecutable="/bin/bash /data/playhub-run.sh"
+    startparameters="-MultiHome=${ip} -Port=${GAME_PORT} -QueryPort=${QUERY_PORT} -beaconport=${BEACON_PORT}"
+    [ -z "${TICK_RATE}" ] || startparameters="${startparameters} FIXEDMAXTICKRATE=${TICK_RATE}"
+    workshopmods="${WORKSHOP_MODS}"
+setup: |
+  dir=/data/serverfiles/SquadGame/ServerConfig
+  mine=/data/playhub-config   # the files as PlayHub made them, empty for those it left alone
+  orig=$mine/original         # the game's own versions of the files that PlayHub fills itself
+  mark='// Changed by PlayHub. What is set in PlayHub is put back at every start.'
+  mkdir -p "$dir" "$orig"
+
+  cat > /data/playhub-run.sh <<'EOF'
+  #!/bin/bash
+  # Written by PlayHub at every start. Puts back the settings if a game update replaced the files, and starts the game.
+  for file in /data/playhub-config/*.cfg; do
+      [ -s "$file" ] || continue
+      target="/data/serverfiles/SquadGame/ServerConfig/${file##*/}"
+      grep -q '^// Changed by PlayHub' "$file" && grep -qs '^// Changed by PlayHub' "$target" || cat "$file" > "$target"
+  done
+  exec "$@"
+  EOF
+
+  text() { printf '%s' "$1" | tr -d '\r\n'; }
+  # items TEXT: the parts of a comma separated list, one per line, without spaces around them.
+  items() { printf '%s\n' "$1" | tr -d '\r' | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d'; }
+  marked() { grep -qs '^// Changed by PlayHub' "$1"; }
+  # active FILE: its lines that aren't comments.
+  active() { tr -d '\r' < "$1" | grep -vE '^[[:space:]]*(//|#|$)'; }
+
+  # change FILE: starts changing single settings in a file, which keeps the owner's other ones.
+  change() {
+      cfg=$dir/$1
+      touch "$cfg"
+      if ! marked "$cfg"; then
+          { echo "$mark"; cat "$cfg"; } > "$mine/$1"
+          cat "$mine/$1" > "$cfg"
+      fi
+  }
+  set_to() { ph_line "$cfg" "$1" "$1=$(text "$2")"; }
+  # own FILE: prints the game's (or the owner's) version of a file that PlayHub may have filled.
+  own() {
+      if marked "$dir/$1" || { [ -s "$mine/$1" ] && cmp -s "$mine/$1" "$dir/$1"; }; then
+          cat "$orig/$1" 2> /dev/null
+      elif [ -f "$dir/$1" ]; then
+          cat "$dir/$1"
+      fi
+  }
+  # replace FILE TEXT: fills a file with TEXT, or with its own version if TEXT is empty.
+  replace() {
+      own "$1" > /data/playhub-config/own.tmp
+      cat /data/playhub-config/own.tmp > "$orig/$1"
+      if [ -n "$2" ]; then
+          printf '%s\n' "$2" > "$mine/$1"
+          cat "$mine/$1" > "$dir/$1"
+      else
+          : > "$mine/$1"
+          cat "$orig/$1" > "$dir/$1"
+      fi
+  }
+
+  change Server.cfg
+  # The game removes one pair of quotes around a value, so quotes inside are fine.
+  set_to ServerName "\"$(text "$SERVER_NAME")\""
+  # The game reads this one too, but its own file doesn't have it.
+  set_to ServerPassword "$([ -z "$SERVER_PASSWORD" ] || printf '"%s"' "$(text "$SERVER_PASSWORD")")"
+  set_to ShouldAdvertise "$PUBLIC_LISTING"
+  set_to MaxPlayers "$MAX_PLAYERS"
+  set_to NumReservedSlots "$RESERVED_SLOTS"
+  set_to PublicQueueLimit "$QUEUE_LIMIT"
+  set_to JoiningPlayerTimeout "$JOIN_TIMEOUT"
+  set_to Tags "$SERVER_TAGS"
+  set_to Rules "$RULE_TAGS"
+  set_to MapRotationMode "$MAP_ROTATION"
+  set_to RandomizeAtStart "$RANDOMIZE_AT_START"
+  set_to AllowTeamChanges "$ALLOW_TEAM_CHANGES"
+  set_to PreventTeamChangeIfUnbalanced "$PREVENT_UNBALANCED_TEAMS"
+  set_to NumPlayersDiffForTeamChanges "$MAX_TEAM_DIFFERENCE"
+  set_to AllianceEnabled "$ALLIANCE_RESTRICTIONS"
+  set_to RejoinSquadDelayAfterKick "$SQUAD_REJOIN_DELAY"
+  set_to ServerMessageInterval "$MESSAGE_INTERVAL"
+  set_to TKAutoKickEnabled "$TEAMKILL_AUTO_KICK"
+  set_to AutoTKBanNumberTKs "$TEAMKILL_LIMIT"
+  set_to AutoTKBanTime "$((TEAMKILL_BAN_MINUTES * 60))"
+  set_to VehicleKitRequirementDisabled "$VEHICLES_WITHOUT_KIT"
+  set_to VehicleClaimingDisabled "$DISABLE_VEHICLE_CLAIMING"
+  set_to TimeBetweenMatches "$TIME_BETWEEN_MATCHES"
+  set_to TimeBeforeVote "$TIME_BEFORE_VOTE"
+  set_to PrepTimeStandard "$PREP_TIME"
+  set_to PrepTimeSmallScale "$PREP_TIME_SMALL"
+  set_to AllowPublicClientsToRecord "$ALLOW_RECORDING"
+  cat "$cfg" > "$mine/Server.cfg"
+
+  change VoteConfig.cfg
+  set_to LayerOptionsNumber "$VOTE_LAYER_OPTIONS"
+  set_to LayerVoteDuration "$VOTE_LAYER_SECONDS"
+  set_to TeamVoteOptionsNumber "$VOTE_FACTION_OPTIONS"
+  set_to TeamVote_Duration "$VOTE_FACTION_SECONDS"
+  set_to AutoSelectFactions "$AUTO_SELECT_FACTIONS"
+  set_to SymmetricalMatchUp "$SYMMETRICAL_MATCHUP"
+  set_to LowPlayerCountThreshold "$LOW_PLAYER_COUNT"
+  set_to FirstLayer "$FIRST_LAYER"
+  cat "$cfg" > "$mine/VoteConfig.cfg"
+
+  change CustomOptions.cfg
+  set_to SeedPlayersThreshold "$SEED_PLAYERS"
+  # The countdown goes on if a few leave again. The game's own numbers are 50 and 45.
+  set_to SeedMinimumPlayersToLive "$((SEED_PLAYERS > 10 ? SEED_PLAYERS - 5 : SEED_PLAYERS - 1))"
+  set_to SeedTargetPlayerCount "$SEED_BOTS"
+  set_to SeedInitialTickets "$SEED_TICKETS"
+  cat "$cfg" > "$mine/CustomOptions.cfg"
+
+  layers=$(items "$LAYERS")
+  if [ -z "$layers" ] && [ -n "$GAME_MODE" ]; then
+      # The game's list also names the layers it leaves out, as comments.
+      layers=$(own LayerVoting.cfg | tr -d '\r' | sed 's,^//,,' | grep -E "^[A-Za-z]+_${GAME_MODE}_v[0-9]+")
+  fi
+  # Factions after the layer choose the teams in a rotation, but would be excluded from a vote.
+  vote=${layers:+$(echo "$mark"; printf '%s\n' "$layers" | sed 's/[[:space:]|].*//')}
+  replace LayerVoting.cfg "$vote"
+  replace LayerVotingLowPlayers.cfg "$vote"   # the vote uses this one when few players are on
+  own LayerRotation.cfg > /data/playhub-config/own.tmp
+  if [ -z "$layers" ] && ! active /data/playhub-config/own.tmp > /dev/null; then
+      # The game's own list for a rotation is empty, so it gets the layers of the vote.
+      layers=$(active "$dir/LayerVoting.cfg")
+  fi
+  replace LayerRotation.cfg "${layers:+$(echo "$mark"; printf '%s\n' "$layers" | sed 's/|.*//')}"
+
+  # exclude FILE LIST: the file's own lines, with those of LIST below them.
+  exclude() {
+      list=$(items "$2")
+      replace "$1" "${list:+$(echo "$mark"; own "$1"; printf '\n%s\n' "$list")}"
+  }
+  exclude ExcludedFactions.cfg "$EXCLUDED_FACTIONS"
+  exclude ExcludedLevels.cfg "$EXCLUDED_MAPS"
+
+  # Players see these two as they are, so there is no mark in them.
+  lines() { printf '%s' "$1" | tr -d '\r' | sed 's/[[:space:]]*|[[:space:]]*/\n/g'; }
+  replace MOTD.cfg "$(lines "$WELCOME_MESSAGE")"
+  replace ServerMessages.cfg "$(lines "$SERVER_MESSAGES")"
+
+  # PlayHub's admins are a block at the end, the owner's own lines stay above it.
+  people() { printf '%s' "$1" | tr -cs '0-9' '\n' | grep -E '^[0-9]{17}$' | sort -u | sed "s/.*/Admin=&:$2/"; }
+  touch "$dir/Admins.cfg"
+  {
+      tr -d '\r' < "$dir/Admins.cfg" | sed '/^\/\/ Changed by PlayHub/,/^\/\/ PlayHub end/d'
+      echo "$mark"
+      echo 'Group=PlayHubAdmin:changemap,pause,cheat,private,balance,chat,kick,ban,config,cameraman,immune,reserve,demos,clientdemos,debug,teamchange,forceteamchange,canseeadminchat'
+      echo 'Group=PlayHubReserved:reserve'
+      people "$ADMIN_STEAM_IDS" PlayHubAdmin
+      people "$RESERVED_STEAM_IDS" PlayHubReserved
+      echo '// PlayHub end'
+  } > "$mine/Admins.cfg"
+  cat "$mine/Admins.cfg" > "$dir/Admins.cfg"
+
+  # LinuxGSM installs, updates and removes the mods.
+  if [ -n "$WORKSHOP_MODS" ] || [ -f /data/data/squadserver-workshop.txt ]; then
+      /bin/bash /app/entrypoint.sh workshop-update || echo "PlayHub: the Workshop mods could not be updated, see above"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Squad Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    description: The game is made for up to 100. More players need more memory and a faster processor
+    default: 40
+    min: 2
+    max: 100
+fields:
+  PUBLIC_LISTING:
+    type: boolean
+    label: Show in Server Browser
+    default: true
+  ADMIN_STEAM_IDS:
+    label: Admins
+    description: SteamID64 numbers, separated by commas. They can use the admin commands in the game's console
+    placeholder: "76561198000000000"
+  WELCOME_MESSAGE:
+    label: Welcome Message
+    description: Shown to players who join. Use | for a new line. Leave empty for the game's own
+  SERVER_MESSAGES:
+    label: Repeated Messages
+    description: Shown one after the other during the game, separated by |. Leave empty for the game's own
+  MESSAGE_INTERVAL:
+    type: integer
+    label: Time Between Messages (seconds)
+    default: 300
+    min: 10
+    max: 86400
+  SERVER_TAGS:
+    label: Browser Tags
+    description: Help players find the server, separated by spaces. The game's wiki lists them under Server Configuration
+    placeholder: language_en mode_aas playstyle_relaxed exp_newplayer
+  RULE_TAGS:
+    label: Rule Tags
+    description: Rules shown in the server browser, separated by spaces. The server doesn't enforce them
+    placeholder: rule_play_objective rule_no_main_camping
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    description: Steam Workshop numbers of mods or collections, separated by commas. Players need the same mods
+    placeholder: "1234567890"
+  TICK_RATE:
+    type: integer
+    label: Highest Tick Rate
+    description: How often per second the server updates the game. Leave empty for the game's own
+    min: 10
+    max: 60
+
+  RESERVED_SLOTS:
+    type: integer
+    label: Reserved Slots
+    section: Joining
+    description: Places kept free for admins and the players below
+    default: 0
+    min: 0
+    max: 100
+  RESERVED_STEAM_IDS:
+    label: Players with a Reserved Slot
+    section: Joining
+    description: SteamID64 numbers, separated by commas
+  QUEUE_LIMIT:
+    type: integer
+    label: Queue Length
+    section: Joining
+    description: Players who can wait for a place when the server is full. 0 for no queue, -1 for no limit
+    default: 25
+    min: -1
+    max: 1000
+  JOIN_TIMEOUT:
+    type: integer
+    label: Time to Join (seconds)
+    section: Joining
+    description: Players from the queue who take longer to load lose their place
+    default: 90
+    min: 30
+    max: 3600
+
+  MAP_ROTATION:
+    label: Next Map
+    section: Maps
+    description: A layer is a map with a game mode, e.g. Narva_AAS_v1
+    enum: [LayerList_Vote, LayerList, LayerList_Randomized, LevelList, LevelList_Randomized]
+    enum_labels:
+      LayerList_Vote: Players vote
+      LayerList: List of layers, in order
+      LayerList_Randomized: List of layers, random
+      LevelList: All maps, in order
+      LevelList_Randomized: All maps, random
+    default: LayerList_Vote
+  GAME_MODE:
+    label: Game Mode
+    section: Maps
+    description: Only play layers of this game mode. Not used with a list of layers below, or with "All maps"
+    enum: [AAS, RAAS, Invasion, Insurgency, TC, Destruction, Skirmish, Seed]
+    enum_labels:
+      AAS: Advance and Secure
+      RAAS: Random Advance and Secure
+      TC: Territory Control
+      Skirmish: Skirmish (small)
+      Seed: Seed (small, with bots)
+  LAYERS:
+    label: Layers
+    section: Maps
+    description: The layers to vote on or play, separated by commas. Leave empty for the game's own. Without a vote, two factions can follow the layer
+    placeholder: Narva_AAS_v1, Gorodok_RAAS_v1 USA RGF
+  FIRST_LAYER:
+    label: First Layer
+    section: Maps
+    description: Played after every start when players vote. Leave empty for the first one of the list
+    placeholder: Sumari_Seed_v1
+  RANDOMIZE_AT_START:
+    type: boolean
+    label: Shuffle at Start
+    section: Maps
+    default: true
+  EXCLUDED_MAPS:
+    label: Excluded Maps
+    section: Maps
+    description: Never played, separated by commas
+    placeholder: Kohat, Tallil
+  EXCLUDED_FACTIONS:
+    label: Excluded Factions
+    section: Maps
+    description: Never played, separated by commas. +Armored leaves out all armored units, USA+Armored only those of the USA
+    placeholder: WPMC, +AirAssault
+
+  VOTE_LAYER_OPTIONS:
+    type: integer
+    label: Layers to Choose From
+    section: Voting
+    default: 6
+    min: 2
+    max: 6
+  VOTE_LAYER_SECONDS:
+    type: integer
+    label: Layer Vote (seconds)
+    section: Voting
+    default: 30
+    min: 20
+    max: 90
+  VOTE_FACTION_OPTIONS:
+    type: integer
+    label: Factions to Choose From
+    section: Voting
+    default: 3
+    min: 2
+    max: 6
+  VOTE_FACTION_SECONDS:
+    type: integer
+    label: Faction Vote (seconds)
+    section: Voting
+    default: 30
+    min: 20
+    max: 60
+  AUTO_SELECT_FACTIONS:
+    type: boolean
+    label: Skip the Faction Vote
+    section: Voting
+    description: The server picks the factions
+    default: false
+  SYMMETRICAL_MATCHUP:
+    type: boolean
+    label: Same Unit Type for Both Teams
+    section: Voting
+    default: false
+  LOW_PLAYER_COUNT:
+    type: integer
+    label: Small Layers Below (players)
+    section: Voting
+    description: With fewer players, the vote offers Seed and Skirmish layers. 0 to always offer the big ones
+    default: 30
+    min: 0
+    max: 100
+
+  PREP_TIME:
+    type: integer
+    label: Preparation Time (seconds)
+    section: Match
+    description: Before a match starts. Doesn't affect Invasion, Insurgency, Destruction and Skirmish
+    default: 240
+    min: 60
+    max: 300
+  PREP_TIME_SMALL:
+    type: integer
+    label: Preparation Time in Skirmish (seconds)
+    section: Match
+    default: 180
+    min: 60
+    max: 300
+  TIME_BETWEEN_MATCHES:
+    type: integer
+    label: Time Between Matches (seconds)
+    section: Match
+    description: When there is no vote
+    default: 60
+    min: 10
+    max: 600
+  TIME_BEFORE_VOTE:
+    type: integer
+    label: Time Before the Vote (seconds)
+    section: Match
+    description: How long the result of the match is shown first
+    default: 60
+    min: 10
+    max: 600
+  ALLOW_TEAM_CHANGES:
+    type: boolean
+    label: Allow Team Changes
+    section: Match
+    default: true
+  PREVENT_UNBALANCED_TEAMS:
+    type: boolean
+    label: Keep Teams Balanced
+    section: Match
+    description: Players can't change to a team that is already larger
+    default: true
+  MAX_TEAM_DIFFERENCE:
+    type: integer
+    label: Allowed Team Difference
+    section: Match
+    description: How many players more a team can have when teams are kept balanced
+    default: 3
+    min: 1
+    max: 50
+  ALLIANCE_RESTRICTIONS:
+    type: boolean
+    label: No Fights Between Allies
+    section: Match
+    description: Factions of the same alliance don't play against each other
+    default: false
+  SQUAD_REJOIN_DELAY:
+    type: integer
+    label: Squad Rejoin Delay (seconds)
+    section: Match
+    description: After being kicked from a squad
+    default: 180
+    min: 0
+    max: 3600
+  VEHICLES_WITHOUT_KIT:
+    type: boolean
+    label: Vehicles Without the Right Kit
+    section: Match
+    description: Anyone can drive tanks and fly helicopters
+    default: false
+  DISABLE_VEHICLE_CLAIMING:
+    type: boolean
+    label: Turn Off Vehicle Claiming
+    section: Match
+    default: false
+  ALLOW_RECORDING:
+    type: boolean
+    label: Players Can Record Replays
+    section: Match
+    default: false
+
+  TEAMKILL_AUTO_KICK:
+    type: boolean
+    label: Kick for Team Kills
+    section: Team Kills
+    default: true
+  TEAMKILL_LIMIT:
+    type: integer
+    label: Team Kills Until Kick
+    section: Team Kills
+    default: 7
+    min: 1
+    max: 100
+  TEAMKILL_BAN_MINUTES:
+    type: integer
+    label: Ban Time (minutes)
+    section: Team Kills
+    default: 5
+    min: 1
+    max: 525600
+
+  SEED_PLAYERS:
+    type: integer
+    label: Players to Go Live
+    section: Seed Mode
+    description: Seed layers are warm-up matches. The real match starts with this many players
+    default: 50
+    min: 2
+    max: 100
+  SEED_BOTS:
+    type: integer
+    label: Fill Up With Bots (players)
+    section: Seed Mode
+    description: Bots join until this many are playing. They leave when the match goes live
+    default: 40
+    min: 0
+    max: 100
+  SEED_TICKETS:
+    type: integer
+    label: Tickets per Team
+    section: Seed Mode
+    default: 100
+    min: 1
+    max: 10000

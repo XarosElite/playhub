@@ -1,0 +1,411 @@
+# LinuxGSM installs the game into /data and starts it with one JSON file. The game checks
+# that file strictly: a key it doesn't know or a value out of range stops the server.
+# All keys and limits, checked against the server itself:
+# https://github.com/nick100lay/arma-reforger-server-config-utils
+name: Arma Reforger
+category: Shooters
+note: The first start downloads about 9 GB, which can take half an hour or more. Needs 4 GB of memory or more.
+image: ghcr.io/gameservermanagers/gameserver:armar
+internal_port: 2001
+protocol: udp
+# The server tells the game's server list this port.
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 17777, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 8Gi
+  storage: 30Gi
+linuxgsm:
+  config: |
+    maxfps="${SERVER_FPS}"
+setup: |
+  cfg=/data/serverfiles/armarserver_config.json
+  jq -e 'type == "object"' "$cfg" > /dev/null 2>&1 || {
+      [ ! -s "$cfg" ] || { echo "PlayHub: $cfg is not valid JSON, keeping it as $cfg.invalid"; cp "$cfg" "$cfg.invalid"; }
+      echo '{}' > "$cfg"
+  }
+  # Without a password of its own, the server gets one that nobody knows.
+  PH_RANDOM="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" jq '
+    def text($k): env[$k] // "";
+    def set($k): text($k) | test("\\S");
+    def n($k): env[$k] | tonumber;
+    def b($k): env[$k] == "true";
+    # The game wants whole numbers without a decimal point, and no key at all for "not set".
+    def optional($key; $k): if set($k) then {($key): n($k)} else {} end;
+    def words($k): text($k) | [splits("[\\s,;]+") | select(. != "")];
+
+    (text("CUSTOM_SCENARIO") | gsub("^\\s+|\\s+$"; "")) as $custom
+    | (if $custom | test("^\\{[0-9A-Fa-f]{16}\\}.+\\.conf$") then $custom else env.SCENARIO end) as $scenario
+    | (set("START_HOUR") or b("RANDOM_START_TIME") or b("RANDOM_START_WEATHER") or b("WEATHER_CHANGES")) as $own_time
+
+    # No remote console: its port would be open to everyone.
+    | del(.rcon)
+    | .bindAddress = "0.0.0.0" | .bindPort = n("GAME_PORT") | .publicPort = n("GAME_PORT")
+    | .a2s = {address: "0.0.0.0", port: n("QUERY_PORT")}
+    | .game += {
+        name: (text("SERVER_NAME") | until(utf8bytelength <= 100; .[:-1])),
+        password: text("SERVER_PASSWORD"),
+        passwordAdmin: (text("ADMIN_PASSWORD") | gsub("\\s"; "") | if . == "" then env.PH_RANDOM else . end),
+        admins: (words("ADMIN_IDS") | unique | .[:20]),
+        scenarioId: $scenario,
+        maxPlayers: n("MAX_PLAYERS"),
+        visible: b("LIST_SERVER"),
+        crossPlatform: b("CROSS_PLATFORM"),
+        mods: [text("MODS") | scan("(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])(?:\\s*=\\s*([0-9]+(?:\\.[0-9]+)*))?")
+               | {modId: (.[0] | ascii_upcase)} + (if .[1] then {version: .[1]} else {} end)]
+      }
+    | del(.game.gameProperties.serverMinGrassDistance)
+    | .game.gameProperties += ({
+        serverMaxViewDistance: n("VIEW_DISTANCE"),
+        networkViewDistance: n("NETWORK_VIEW_DISTANCE"),
+        battlEye: b("BATTLEYE"),
+        disableThirdPerson: (b("THIRD_PERSON") | not),
+        VONDisableUI: (b("VOICE_UI") | not),
+        VONDisableDirectSpeechUI: (b("DIRECT_SPEECH_UI") | not),
+        VONCanTransmitCrossFaction: b("CROSS_FACTION_RADIO")
+      } + (if n("MIN_GRASS_DISTANCE") > 0 then {serverMinGrassDistance: ([n("MIN_GRASS_DISTANCE"), 50] | max)} else {} end))
+    | .game.gameProperties.persistence += {
+        autoSaveInterval: n("AUTOSAVE_MINUTES"),
+        saveRetention: n("SAVES_KEPT"),
+        loadSessionSave: b("CONTINUE_SAVE"),
+        keepSessionSave: b("KEEP_FINISHED_SAVES")
+      }
+    # What is not set here stays as the scenario has it.
+    | del(.game.gameProperties.missionHeader | .m_bOverrideScenarioTimeAndWeather, .m_iStartingHours, .m_iStartingMinutes,
+          .m_bRandomStartingDaytime, .m_bRandomStartingWeather, .m_bRandomWeatherChanges, .m_fDayTimeAcceleration,
+          .m_fNightTimeAcceleration, .m_fXpMultiplier, .m_eStartingRank, .m_iStartingHQSupplies, .m_iMinimumBaseSupplies,
+          .m_iMaximumBaseSupplies, .m_iControlPointsCap, .m_fVictoryTimeout, .m_bIgnoreMinimumVehicleRank)
+    | .game.gameProperties.missionHeader += (
+        (if $own_time then {
+            m_bOverrideScenarioTimeAndWeather: true,
+            m_bRandomStartingDaytime: b("RANDOM_START_TIME"),
+            m_bRandomStartingWeather: b("RANDOM_START_WEATHER"),
+            m_bRandomWeatherChanges: b("WEATHER_CHANGES")
+          } else {} end)
+        + (if set("START_HOUR") then {m_iStartingHours: n("START_HOUR"), m_iStartingMinutes: 0} else {} end)
+        + optional("m_fDayTimeAcceleration"; "DAY_SPEED")
+        + optional("m_fNightTimeAcceleration"; "NIGHT_SPEED")
+        + optional("m_fXpMultiplier"; "XP_MULTIPLIER")
+        + optional("m_eStartingRank"; "STARTING_RANK")
+        + optional("m_iStartingHQSupplies"; "HQ_SUPPLIES")
+        + optional("m_iMinimumBaseSupplies"; "BASE_SUPPLIES_MIN")
+        + optional("m_iMaximumBaseSupplies"; "BASE_SUPPLIES_MAX")
+        + optional("m_iControlPointsCap"; "CONTROL_POINTS")
+        + optional("m_fVictoryTimeout"; "VICTORY_SECONDS")
+        + (if b("ANY_RANK_VEHICLES") then {m_bIgnoreMinimumVehicleRank: true} else {} end))
+    | if .game.gameProperties.missionHeader == {} then del(.game.gameProperties.missionHeader) else . end
+    | .operating += {
+        aiLimit: n("AI_LIMIT"),
+        disableAI: (b("AI_ENABLED") | not),
+        playerSaveTime: n("PLAYER_SAVE_SECONDS"),
+        slotReservationTimeout: n("SLOT_RESERVATION_SECONDS"),
+        joinQueue: {maxSize: n("JOIN_QUEUE")}
+      }
+  ' "$cfg" > "$cfg.playhub" && cat "$cfg.playhub" > "$cfg" || { echo "PlayHub: could not write $cfg"; exit 1; }
+  rm -f "$cfg.playhub"
+  if [ -n "$CUSTOM_SCENARIO" ] && ! jq -e '.game.scenarioId != env.SCENARIO' "$cfg" > /dev/null; then
+      echo "PlayHub: using the scenario from the list, as the custom one is the same or is not like {0123456789ABCDEF}Missions/Name.conf"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Arma Reforger Server
+    description: Name shown in the in-game server browser, up to 100 characters
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: "Admins type #login and this password in the chat. No spaces. Leave empty to only allow the admins below"
+  - field: MAX_PLAYERS
+    default: 16
+    max: 128
+fields:
+  ADMIN_IDS:
+    label: Admins
+    description: Steam IDs or Bohemia identity IDs, separated by commas, up to 20. They need no password
+    placeholder: 76561198000000001, 76561198000000002
+  LIST_SERVER:
+    type: boolean
+    label: Show in Server Browser
+    default: true
+  CROSS_PLATFORM:
+    type: boolean
+    label: Allow Console Players
+    description: Lets Xbox and PlayStation players join. PlayStation players can't join a server with mods
+    default: false
+  BATTLEYE:
+    type: boolean
+    label: BattlEye Anti-Cheat
+    default: true
+  JOIN_QUEUE:
+    type: integer
+    label: Join Queue Size
+    description: Players who can wait while the server is full. 0 for no queue
+    default: 0
+    min: 0
+    max: 50
+  SLOT_RESERVATION_SECONDS:
+    type: integer
+    label: Keep Slot After Kick (seconds)
+    description: Time in which a player who was kicked for a bad connection gets their place back
+    default: 60
+    min: 5
+    max: 300
+
+  SCENARIO:
+    section: Scenario
+    description: Each scenario has its own saved game
+    enum:
+      - "{ECC61978EDCC2B5A}Missions/23_Campaign.conf"
+      - "{C700DB41F0C546E1}Missions/23_Campaign_NorthCentral.conf"
+      - "{28802845ADA64D52}Missions/23_Campaign_SWCoast.conf"
+      - "{94992A3D7CE4FF8A}Missions/23_Campaign_Western.conf"
+      - "{FDE33AFE2ED7875B}Missions/23_Campaign_Montignac.conf"
+      - "{C41618FD18E9D714}Missions/23_Campaign_Arland.conf"
+      - "{9C6054B42A044DEC}Missions/23_Campaign_Cain.conf"
+      - "{0220741028718E7F}Missions/23_Campaign_HQC_Everon.conf"
+      - "{68D1240A11492545}Missions/23_Campaign_HQC_Arland.conf"
+      - "{BB5345C22DD2B655}Missions/23_Campaign_HQC_Cain.conf"
+      - "{DFAC5FABD11F2390}Missions/26_CombatOpsEveron.conf"
+      - "{DAA03C6E6099D50F}Missions/24_CombatOps.conf"
+      - "{CB347F2F10065C9C}Missions/CombatOpsCain.conf"
+      - "{59AD59368755F41A}Missions/21_GM_Eden.conf"
+      - "{2BBBE828037C6F4B}Missions/22_GM_Arland.conf"
+      - "{F45C6C15D31252E6}Missions/27_GM_Cain.conf"
+      - "{3F2E005F43DBD2F8}Missions/CAH_Briars_Coast.conf"
+      - "{F1A1BEA67132113E}Missions/CAH_Castle.conf"
+      - "{589945FB9FA7B97D}Missions/CAH_Concrete_Plant.conf"
+      - "{9405201CBD22A30C}Missions/CAH_Factory.conf"
+      - "{1CD06B409C6FAE56}Missions/CAH_Forest.conf"
+      - "{7C491B1FCC0FF0E1}Missions/CAH_LeMoule.conf"
+      - "{6EA2E454519E5869}Missions/CAH_Military_Base.conf"
+      - "{2B4183DF23E88249}Missions/CAH_Morton.conf"
+    enum_labels:
+      "{ECC61978EDCC2B5A}Missions/23_Campaign.conf": Conflict, Everon
+      "{C700DB41F0C546E1}Missions/23_Campaign_NorthCentral.conf": Conflict, Northern Everon
+      "{28802845ADA64D52}Missions/23_Campaign_SWCoast.conf": Conflict, Southern Everon
+      "{94992A3D7CE4FF8A}Missions/23_Campaign_Western.conf": Conflict, Western Everon
+      "{FDE33AFE2ED7875B}Missions/23_Campaign_Montignac.conf": Conflict, Montignac
+      "{C41618FD18E9D714}Missions/23_Campaign_Arland.conf": Conflict, Arland
+      "{9C6054B42A044DEC}Missions/23_Campaign_Cain.conf": Conflict, Kolguyev
+      "{0220741028718E7F}Missions/23_Campaign_HQC_Everon.conf": HQ Commander, Everon
+      "{68D1240A11492545}Missions/23_Campaign_HQC_Arland.conf": HQ Commander, Arland
+      "{BB5345C22DD2B655}Missions/23_Campaign_HQC_Cain.conf": HQ Commander, Kolguyev
+      "{DFAC5FABD11F2390}Missions/26_CombatOpsEveron.conf": Combat Ops (co-op), Everon
+      "{DAA03C6E6099D50F}Missions/24_CombatOps.conf": Combat Ops (co-op), Arland
+      "{CB347F2F10065C9C}Missions/CombatOpsCain.conf": Combat Ops (co-op), Kolguyev
+      "{59AD59368755F41A}Missions/21_GM_Eden.conf": Game Master, Everon
+      "{2BBBE828037C6F4B}Missions/22_GM_Arland.conf": Game Master, Arland
+      "{F45C6C15D31252E6}Missions/27_GM_Cain.conf": Game Master, Kolguyev
+      "{3F2E005F43DBD2F8}Missions/CAH_Briars_Coast.conf": Capture & Hold, Briars
+      "{F1A1BEA67132113E}Missions/CAH_Castle.conf": Capture & Hold, Montfort Castle
+      "{589945FB9FA7B97D}Missions/CAH_Concrete_Plant.conf": Capture & Hold, Concrete Plant
+      "{9405201CBD22A30C}Missions/CAH_Factory.conf": Capture & Hold, Almara Factory
+      "{1CD06B409C6FAE56}Missions/CAH_Forest.conf": Capture & Hold, Simon's Wood
+      "{7C491B1FCC0FF0E1}Missions/CAH_LeMoule.conf": Capture & Hold, Le Moule
+      "{6EA2E454519E5869}Missions/CAH_Military_Base.conf": Capture & Hold, Camp Blake
+      "{2B4183DF23E88249}Missions/CAH_Morton.conf": Capture & Hold, Morton
+    default: "{ECC61978EDCC2B5A}Missions/23_Campaign.conf"
+  CUSTOM_SCENARIO:
+    label: Scenario From a Mod
+    section: Scenario
+    description: Used instead of the one above. Its ID is on the mod's Workshop page under Scenarios
+    placeholder: "{0123456789ABCDEF}Missions/Name.conf"
+  MODS:
+    label: Workshop Mods
+    section: Scenario
+    description: Mod IDs from the Arma Reforger Workshop, separated by commas, with =1.2.3 after one for a fixed version. Players get them when they join
+    placeholder: 5965770215E93269, 5965550F24A0C152=1.0.6
+
+  CONTINUE_SAVE:
+    type: boolean
+    label: Continue Saved Game
+    section: Saved Game
+    description: Go on where the server stopped. If off, every start begins a new game
+    default: true
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Save Every (minutes)
+    section: Saved Game
+    description: 0 to turn it off
+    default: 10
+    min: 0
+    max: 60
+  SAVES_KEPT:
+    type: integer
+    label: Saves to Keep
+    section: Saved Game
+    default: 10
+    min: 1
+    max: 128
+  KEEP_FINISHED_SAVES:
+    type: boolean
+    label: Keep Saves of Finished Games
+    section: Saved Game
+    default: false
+  PLAYER_SAVE_SECONDS:
+    type: integer
+    label: Save Players Every (seconds)
+    section: Saved Game
+    default: 120
+    min: 10
+    max: 3600
+
+  THIRD_PERSON:
+    type: boolean
+    label: Third-Person View
+    section: Rules
+    default: true
+  CROSS_FACTION_RADIO:
+    type: boolean
+    label: Talk on Enemy Radios
+    section: Rules
+    description: If off, players can only listen on a radio of the other side
+    default: false
+  VOICE_UI:
+    type: boolean
+    label: Show Who Is Talking on the Radio
+    section: Rules
+    default: true
+  DIRECT_SPEECH_UI:
+    type: boolean
+    label: Show Who Is Talking Nearby
+    section: Rules
+    default: true
+  AI_ENABLED:
+    type: boolean
+    label: Computer Soldiers
+    section: Rules
+    description: Combat Ops needs them
+    default: true
+  AI_LIMIT:
+    type: integer
+    label: Most Computer Soldiers
+    section: Rules
+    description: Fewer need less processor time. -1 for no limit
+    default: -1
+    min: -1
+    max: 1000
+  XP_MULTIPLIER:
+    type: number
+    label: Experience Multiplier
+    section: Rules
+    description: Leave empty for the scenario's own
+    placeholder: "1"
+    min: 0
+    max: 100
+
+  START_HOUR:
+    type: integer
+    label: Start Hour
+    section: Time and Weather
+    description: 0 to 23. Leave empty for the scenario's own
+    min: 0
+    max: 23
+  RANDOM_START_TIME:
+    type: boolean
+    label: Random Start Time
+    section: Time and Weather
+    default: false
+  RANDOM_START_WEATHER:
+    type: boolean
+    label: Random Weather at the Start
+    section: Time and Weather
+    default: false
+  WEATHER_CHANGES:
+    type: boolean
+    label: Changing Weather
+    section: Time and Weather
+    description: If all four settings up to here are left alone, the scenario decides
+    default: false
+  DAY_SPEED:
+    type: number
+    section: Time and Weather
+    description: 1 is real time, 12 is twelve times as fast. Leave empty for the scenario's own
+    min: 0.1
+    max: 12
+  NIGHT_SPEED:
+    type: number
+    section: Time and Weather
+    description: Same for the night
+    min: 0.1
+    max: 12
+
+  STARTING_RANK:
+    type: integer
+    label: Starting Rank
+    section: Conflict
+    description: Leave empty for the scenario's own. This section only works in Conflict and HQ Commander
+    enum: [1, 2, 3, 4, 5, 6, 7, 8]
+    enum_labels: {1: Private, 2: Corporal, 3: Sergeant, 4: Lieutenant, 5: Captain, 6: Major, 7: Colonel, 8: General}
+  ANY_RANK_VEHICLES:
+    type: boolean
+    label: Vehicles for Every Rank
+    section: Conflict
+    default: false
+  CONTROL_POINTS:
+    type: integer
+    label: Control Points to Win
+    section: Conflict
+    description: Leave empty for the scenario's own, 2 to 5 depending on the map. Too many and nobody can win
+    min: 1
+    max: 50
+  VICTORY_SECONDS:
+    type: number
+    label: Hold Them For (seconds)
+    section: Conflict
+    description: Leave empty for the scenario's own
+    min: 1
+    max: 86400
+  HQ_SUPPLIES:
+    type: integer
+    label: Supplies at the Main Base
+    section: Conflict
+    description: At the start of a game. Leave empty for the scenario's own
+    min: 0
+    max: 100000
+  BASE_SUPPLIES_MIN:
+    type: integer
+    label: Least Supplies at Small Bases
+    section: Conflict
+    description: Each base starts with a random amount between this and the next one
+    min: 0
+    max: 100000
+  BASE_SUPPLIES_MAX:
+    type: integer
+    label: Most Supplies at Small Bases
+    section: Conflict
+    min: 0
+    max: 100000
+
+  VIEW_DISTANCE:
+    type: integer
+    label: View Distance (meters)
+    section: Performance
+    default: 1600
+    min: 500
+    max: 10000
+  NETWORK_VIEW_DISTANCE:
+    type: integer
+    label: Player and Vehicle Distance (meters)
+    section: Performance
+    description: How far away players and vehicles are sent to a player
+    default: 1500
+    min: 500
+    max: 5000
+  MIN_GRASS_DISTANCE:
+    type: integer
+    label: Least Grass Distance (meters)
+    section: Performance
+    description: Stops players from turning off the grass others hide in. 50 to 150, or 0 to let players choose
+    default: 0
+    min: 0
+    max: 150
+  SERVER_FPS:
+    type: integer
+    label: Server FPS Limit
+    section: Performance
+    default: 60
+    min: 20
+    max: 120

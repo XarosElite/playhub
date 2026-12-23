@@ -1,0 +1,534 @@
+# Steam only gives the server (app 233780) and Workshop mods to a real account, not to an anonymous login. The
+# server needs any account, mods need one that owns Arma 3. LinuxGSM downloads the mods at each start and adds
+# them and their keys. Settings are in serverfiles/cfg/arma3server.server.cfg, the custom difficulty is in the
+# server's profile below /data/profiles, where missions also save their progress.
+name: Arma 3
+category: Shooters
+note: Needs a Steam login with Steam Guard turned off, so better use a second account than your own. The account only has to own Arma 3 if you want Workshop mods. Check the login before you create the server, as Steam blocks repeated failed logins. Downloads about 2.5 GB at the first start
+image: ghcr.io/gameservermanagers/gameserver:arma3
+internal_port: 2302
+protocol: udp
+port_env: GAME_PORT
+# The game works these out itself: always the two ports after the first one. It also uses the two after those,
+# one is reserved for voice and the other is BattlEye's, which players don't connect to.
+ports:
+  - {name: query, port: 2303, protocol: udp, env: QUERY_PORT}
+  - {name: steam, port: 2304, protocol: udp, env: STEAM_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 8Gi
+  # 6 GB for the game, 17 GB more with the Creator DLCs, and mods.
+  storage: 40Gi
+env:
+  # No Steam login every hour. The game and its mods are updated at each start.
+  UPDATE_CHECK: "0"
+linuxgsm:
+  # The Creator DLCs are in a Steam branch of their own. The list of mods ends up in a shell command, hence the \;
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+    port="${GAME_PORT}"
+    workshopmods="${WORKSHOP_MODS}"
+    playhub_dlcs=" $(printf '%s' "${CREATOR_DLCS}" | tr 'A-Z,;' 'a-z  ') "
+    for playhub_dlc in csla ef gm rf spe vn ws; do
+        case "$playhub_dlcs" in *" $playhub_dlc "*) mods="${mods:+$mods\\;}$playhub_dlc"; branch="creatordlc" ;; esac
+    done
+    extraparams="-name=server -profiles=/data/profiles -world=empty -limitFPS=${SERVER_FPS}"
+setup: |
+  if [ ! -f /data/serverfiles/arma3server_x64 ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Is the Steam login right? Trying again in 15 minutes."
+      sleep 900
+      exit 1
+  fi
+
+  # Missions from the web. Those taken off the list are deleted again.
+  list=/data/playhub-missions.txt
+  mkdir -p /data/serverfiles/mpmissions && touch "$list"
+  : > "$list.new"
+  set -f
+  for url in $(printf '%s' "$MISSION_URLS" | tr ',' ' '); do
+      file=${url%%[?#]*}
+      file=$(printf '%s' "${file##*/}" | sed 's/%20/_/g')
+      case "$url" in http://* | https://*) ;; *) echo "PlayHub: $url is not a web address, skipped."; continue ;; esac
+      case "$file" in
+          *[!A-Za-z0-9._-]* | .* | -*) echo "PlayHub: skipped $url, the file name has unusual characters."; continue ;;
+          *?.?*.pbo) ;;
+          *) echo "PlayHub: skipped $url, it must end in a name like Mission.Altis.pbo."; continue ;;
+      esac
+      if ! grep -qxF "$file $url" "$list" || [ ! -s "/data/serverfiles/mpmissions/$file" ]; then
+          echo "PlayHub: downloading mission $file"
+          if curl -fsSL --connect-timeout 15 --max-time 600 -o /data/playhub-download "$url"; then
+              mv -f /data/playhub-download "/data/serverfiles/mpmissions/$file"
+          else
+              rm -f /data/playhub-download
+              echo "PlayHub: could not download $url"
+              [ -s "/data/serverfiles/mpmissions/$file" ] || continue
+          fi
+      fi
+      echo "$file $url" >> "$list.new"
+  done
+  while read -r file url; do
+      cut -d ' ' -f 1 "$list.new" | grep -qxF "$file" || rm -f "/data/serverfiles/mpmissions/$file"
+  done < "$list"
+  mv -f "$list.new" "$list"
+
+  # The game wants quotes doubled.
+  text() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\r\n' | sed 's/"/""/g')"; }
+  # Players above a limit are kicked, 0 is no limit: limit KEY VALUE
+  limit() { [ "$2" -eq 0 ] || echo "$1 = $2;"; }
+  flag() { [ "$1" -eq 0 ] && echo 0 || echo 1; }
+  # An empty admin password could let anyone log in as admin.
+  [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+
+  cfg=/data/serverfiles/cfg/arma3server.server.cfg
+  mkdir -p /data/serverfiles/cfg && touch "$cfg"
+  # Takes the settings below out of the file, also those over several lines, and leaves the owner's other ones.
+  awk '
+      BEGIN {
+          n = split("hostname password passwordadmin admins maxplayers motd motdinterval votemissionplayers votethreshold" \
+              " disablevon voncodecquality persistent battleye verifysignatures kickduplicate allowedfilepatching" \
+              " forceddifficulty forcerotorlibsimulation maxping maxpacketloss maxdesync disconnecttimeout" \
+              " kickclientsonslownetwork lobbyidletimeout randommissionorder autoselectmission", names, " ")
+          for (i = 1; i <= n; i++) managed[names[i]] = 1
+      }
+      /^\/\/ PlayHub: / { next }
+      !inside {
+          line = tolower($0); sub(/^[ \t]+/, "", line)
+          class = line ~ /^class[ \t]+missions([^a-z0-9_]|$)/
+          name = line; sub(/[^a-z0-9_].*/, "", name)
+          rest = substr(line, length(name) + 1)
+          if (!class && !(name in managed && rest ~ /^[ \t]*(\[[ \t]*\])?[ \t]*(=|\r?$)/)) { print; next }
+          inside = 1; depth = 0; quoted = 0
+      }
+      {
+          for (i = 1; i <= length($0); i++) {
+              c = substr($0, i, 1)
+              if (c == "\"") quoted = !quoted
+              else if (quoted) continue
+              else if (substr($0, i, 2) == "//") break
+              else if (c == "{") depth++
+              else if (c == "}") { depth--; if (class && depth <= 0) { inside = 0; break } }
+              else if (c == ";" && depth <= 0) { inside = 0; break }
+          }
+      }
+  ' "$cfg" > /data/playhub-server.cfg
+  {
+      echo "// PlayHub: everything from here on is written at every start. Put your own settings above."
+      echo "hostname = $(text "$SERVER_NAME");"
+      echo "password = $(text "$SERVER_PASSWORD");"
+      echo "passwordAdmin = $(text "$ADMIN_PASSWORD");"
+      echo "admins[] = {$(printf '%s' "$ADMIN_IDS" | tr -cs '0-9' '\n' | sed -n 's/^[0-9]\{17\}$/"&"/p' | paste -sd ,)};"
+      echo "maxPlayers = $MAX_PLAYERS;"
+      echo "motd[] = {$(printf '%s' "$MOTD" | tr -d '\r\n' | tr '|' '\n' | sed 's/^ *//; s/ *$//; s/"/""/g; s/.*/"&"/' | paste -sd ,)};"
+      echo "motdInterval = $MOTD_INTERVAL;"
+      echo "voteMissionPlayers = $VOTE_MISSION_PLAYERS;"
+      echo "voteThreshold = $VOTE_THRESHOLD;"
+      echo "disableVoN = $VOICE_CHAT;"
+      echo "vonCodecQuality = $VOICE_QUALITY;"
+      echo "persistent = $PERSISTENT;"
+      echo "BattlEye = $BATTLEYE;"
+      echo "verifySignatures = $VERIFY_SIGNATURES;"
+      echo "kickDuplicate = $KICK_DUPLICATE;"
+      echo "allowedFilePatching = $ALLOWED_FILE_PATCHING;"
+      echo "forcedDifficulty = \"$DIFFICULTY\";"
+      echo "forceRotorLibSimulation = $FLIGHT_MODEL;"
+      limit maxPing "$MAX_PING"
+      limit maxPacketLoss "$MAX_PACKET_LOSS"
+      limit maxDesync "$MAX_DESYNC"
+      echo "disconnectTimeout = $DISCONNECT_TIMEOUT;"
+      echo "kickClientsOnSlowNetwork[] = {$(flag "$MAX_PING"), $(flag "$MAX_PACKET_LOSS"), $(flag "$MAX_DESYNC"), 1};"
+      echo "lobbyIdleTimeout = $LOBBY_IDLE_TIMEOUT;"
+      rotation=$(printf '%s\n' "$MISSIONS" | tr -d '\r"' | tr ',' '\n' | sed 's/^ *//; s/ *$//; s/\.pbo$//; /^$/d' | {
+          count=0
+          while IFS= read -r mission; do
+              count=$((count + 1))
+              printf '    class Mission%s { template = "%s"; difficulty = "%s"; class Params {}; };\n' "$count" "$mission" "$DIFFICULTY"
+          done
+      })
+      if [ -n "$rotation" ]; then
+          echo "randomMissionOrder = $RANDOM_MISSION_ORDER;"
+          echo "autoSelectMission = 1;"
+          printf 'class Missions {\n%s\n};\n' "$rotation"
+      fi
+  } >> /data/playhub-server.cfg
+  cat /data/playhub-server.cfg > "$cfg" && rm -f /data/playhub-server.cfg
+
+  net=/data/serverfiles/cfg/arma3server.network.cfg
+  ph_line "$net" MaxBandwidth "MaxBandwidth=$((MAX_BANDWIDTH * 1000000));"
+  ph_line "$net" MaxCustomFileSize "MaxCustomFileSize=$((MAX_CUSTOM_FILE_SIZE * 1024));"
+
+  # Only used by the custom difficulty. Progress of missions is in another file in this folder.
+  mkdir -p /data/profiles/home/server
+  cat > /data/profiles/home/server/server.Arma3Profile <<EOF
+  version=1;
+  blood=1;
+  class DifficultyPresets
+  {
+      class CustomDifficulty
+      {
+          class Options
+          {
+              reducedDamage = $REDUCED_DAMAGE;
+              groupIndicators = $GROUP_INDICATORS;
+              friendlyTags = $FRIENDLY_TAGS;
+              enemyTags = $ENEMY_TAGS;
+              detectedMines = $DETECTED_MINES;
+              commands = $COMMAND_ICONS;
+              waypoints = $WAYPOINTS;
+              weaponInfo = $WEAPON_INFO;
+              stanceIndicator = $STANCE_INDICATOR;
+              staminaBar = $STAMINA_BAR;
+              weaponCrosshair = $CROSSHAIR;
+              visionAid = $VISION_AID;
+              thirdPersonView = $THIRD_PERSON;
+              cameraShake = $CAMERA_SHAKE;
+              scoreTable = $SCORE_TABLE;
+              deathMessages = $DEATH_MESSAGES;
+              vonID = $VOICE_NAMES;
+              mapContentFriendly = $MAP_FRIENDLY;
+              mapContentEnemy = $MAP_ENEMY;
+              mapContentMines = $MAP_MINES;
+              tacticalPing = $TACTICAL_PING;
+              autoReport = $AUTO_REPORT;
+              multipleSaves = 1;
+          };
+          aiLevelPreset = $AI_LEVEL;
+      };
+      class CustomAILevel
+      {
+          skillAI = $AI_SKILL;
+          precisionAI = $AI_PRECISION;
+      };
+  };
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Arma 3 Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: "Type #login and this password in the chat to become admin. Leave empty for no password login"
+  - field: MAX_PLAYERS
+    default: 32
+    max: 128
+    description: The mission can allow fewer
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name, not the email address or profile name. Only has to own Arma 3 for Workshop mods
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+
+  ADMIN_IDS:
+    label: Admin Steam IDs
+    section: Admins and Messages
+    description: "Steam IDs (17 digits), separated by commas. They can type #login without a password"
+    placeholder: "76561198000000000"
+  MOTD:
+    label: Welcome Messages
+    section: Admins and Messages
+    description: Shown one after the other. Separate messages with |
+    placeholder: Welcome|Be nice to each other
+  MOTD_INTERVAL:
+    type: integer
+    label: Time Between Messages (seconds)
+    section: Admins and Messages
+    default: 5
+    min: 1
+    max: 3600
+
+  MISSIONS:
+    label: Missions
+    section: Missions
+    description: Names of missions, separated by commas, played in this order. Leave empty to let the players choose. The game comes with MP_COOP_m01.Stratis (escape), MP_CombatPatrol_01.Altis, MP_ZGM_m11.Altis (Zeus), MP_Warlords_official_01.Altis and more
+    placeholder: MP_CombatPatrol_01.Altis
+  MISSION_URLS:
+    label: Mission Downloads
+    section: Missions
+    description: Web addresses of mission files ending in a name like Mission.Altis.pbo, separated by commas. Add the name without .pbo to Missions to play it
+    placeholder: https://example.com/Mission.Altis.pbo
+  RANDOM_MISSION_ORDER: &switch
+    type: boolean
+    label: Random Order
+    section: Missions
+    true_value: "1"
+    false_value: "0"
+    default: false
+  PERSISTENT:
+    <<: *switch
+    label: Keep Mission Running When Empty
+    description: Off ends the mission when the last player leaves, and its progress can be lost
+    default: true
+  LOBBY_IDLE_TIMEOUT:
+    type: integer
+    label: Longest Wait in the Lobby (seconds)
+    section: Missions
+    description: The mission then starts without an admin
+    default: 300
+    min: 30
+    max: 86400
+  VOTE_MISSION_PLAYERS:
+    type: integer
+    label: Players Needed to Choose a Mission
+    section: Missions
+    default: 1
+    min: 1
+    max: 128
+  VOTE_THRESHOLD:
+    type: number
+    label: Votes Needed
+    section: Missions
+    description: Share of the players, 0.33 is a third
+    default: 0.33
+    min: 0
+    max: 1
+
+  DIFFICULTY:
+    section: Difficulty
+    description: Custom uses the settings under Custom Difficulty
+    enum: [Recruit, Regular, Veteran, Custom]
+    default: Regular
+  FLIGHT_MODEL:
+    type: integer
+    label: Helicopter Flight Model
+    section: Difficulty
+    enum: [0, 1, 2]
+    enum_labels: {0: Players choose, 1: Advanced, 2: Standard}
+    default: 0
+
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    section: Mods
+    description: Numbers of Steam Workshop mods or collections, separated by commas. Include the mods they need. Players need the same mods
+    placeholder: "450814997"
+  CREATOR_DLCS:
+    label: Creator DLCs
+    section: Mods
+    description: "Short names, separated by commas: csla, ef, gm, rf, spe, vn (S.O.G. Prairie Fire), ws. Downloads about 17 GB more. These are paid DLCs that players need too"
+    placeholder: vn, ws
+
+  VERIFY_SIGNATURES:
+    type: boolean
+    label: Only Allow Signed Mods
+    section: Security
+    description: Kicks players with changed files or mods the server doesn't have
+    true_value: "2"
+    false_value: "0"
+    default: true
+  BATTLEYE:
+    <<: *switch
+    label: BattlEye Anti-Cheat
+    section: Security
+    default: true
+  KICK_DUPLICATE:
+    <<: *switch
+    label: Kick Duplicate Game IDs
+    section: Security
+    default: true
+  ALLOWED_FILE_PATCHING:
+    type: integer
+    label: Players With File Patching
+    section: Security
+    description: For mod developers. Lets players join who run the game with unpacked files
+    enum: [0, 2]
+    enum_labels: {0: Not allowed, 2: Allowed}
+    default: 0
+
+  VOICE_CHAT:
+    type: boolean
+    section: Connection
+    true_value: "0"
+    false_value: "1"
+    default: true
+  VOICE_QUALITY:
+    type: integer
+    section: Connection
+    description: 1 to 30. Higher needs more bandwidth
+    default: 3
+    min: 1
+    max: 30
+  MAX_PING:
+    type: integer
+    label: Highest Ping (ms)
+    section: Connection
+    description: Players above it are kicked. 0 for no limit
+    default: 0
+    min: 0
+    max: 5000
+  MAX_PACKET_LOSS:
+    type: integer
+    label: Highest Packet Loss (%)
+    section: Connection
+    description: Players above it are kicked. 0 for no limit
+    default: 0
+    min: 0
+    max: 100
+  MAX_DESYNC:
+    type: integer
+    label: Highest Desync
+    section: Connection
+    description: Players above it are kicked. 0 for no limit
+    default: 0
+    min: 0
+    max: 100000
+  DISCONNECT_TIMEOUT:
+    type: integer
+    label: Wait for Lost Players (seconds)
+    section: Connection
+    description: How long a player can lose the connection before being removed
+    default: 90
+    min: 5
+    max: 90
+  MAX_BANDWIDTH:
+    type: integer
+    label: Highest Bandwidth (Mbit/s)
+    section: Connection
+    description: For the whole server
+    default: 100
+    min: 6
+    max: 1000
+  MAX_CUSTOM_FILE_SIZE:
+    type: integer
+    label: Largest Custom Face or Sound (KB)
+    section: Connection
+    description: 0 for no custom faces and sounds
+    default: 0
+    min: 0
+    max: 10240
+  SERVER_FPS:
+    type: integer
+    label: Server FPS Limit
+    section: Connection
+    description: Higher can feel smoother and needs more CPU
+    default: 50
+    min: 5
+    max: 1000
+
+  # The defaults are those of Regular.
+  THIRD_PERSON:
+    type: integer
+    label: Third Person View
+    section: Custom Difficulty
+    enum: [0, 1, 2]
+    enum_labels: {0: "Off", 1: "On", 2: Only in vehicles}
+    default: 1
+  REDUCED_DAMAGE: &custom
+    <<: *switch
+    label: Reduced Damage
+    section: Custom Difficulty
+  CROSSHAIR:
+    <<: *custom
+    label: Crosshair
+    default: true
+  VISION_AID:
+    <<: *custom
+    label: Vision Aid
+  STAMINA_BAR:
+    <<: *custom
+    label: Stamina Bar
+    default: true
+  CAMERA_SHAKE:
+    <<: *custom
+    label: Camera Shake
+    default: true
+  GROUP_INDICATORS: &distance
+    type: integer
+    label: Group Markers
+    section: Custom Difficulty
+    enum: [0, 1, 2]
+    enum_labels: {0: Never, 1: When near, 2: Always}
+    default: 1
+  FRIENDLY_TAGS:
+    <<: *distance
+    label: Name Tags of Friends
+  ENEMY_TAGS:
+    <<: *distance
+    label: Name Tags of Enemies
+    default: 0
+  DETECTED_MINES:
+    <<: *distance
+    label: Markers on Detected Mines
+  COMMAND_ICONS: &fade
+    type: integer
+    label: Command Icons
+    section: Custom Difficulty
+    enum: [0, 1, 2]
+    enum_labels: {0: Never, 1: Fade out, 2: Always}
+    default: 1
+  WAYPOINTS:
+    <<: *fade
+    label: Waypoints
+    default: 2
+  WEAPON_INFO:
+    <<: *fade
+    label: Weapon Info
+    default: 2
+  STANCE_INDICATOR:
+    <<: *fade
+    label: Stance Indicator
+    default: 2
+  MAP_FRIENDLY:
+    <<: *custom
+    label: Friends on the Map
+    default: true
+  MAP_ENEMY:
+    <<: *custom
+    label: Known Enemies on the Map
+    default: true
+  MAP_MINES:
+    <<: *custom
+    label: Mines on the Map
+    default: true
+  TACTICAL_PING:
+    type: integer
+    label: Tactical Ping
+    section: Custom Difficulty
+    enum: [0, 1, 3]
+    enum_labels: {0: "Off", 1: "On", 3: Also on the map}
+    default: 1
+  SCORE_TABLE:
+    <<: *custom
+    label: Score Table
+    default: true
+  DEATH_MESSAGES:
+    <<: *custom
+    label: Death Messages
+    default: true
+  VOICE_NAMES:
+    <<: *custom
+    label: Show Who Is Talking
+    default: true
+  AUTO_REPORT:
+    <<: *custom
+    label: Automatic Reports
+    description: Soldiers call out enemies they see by themselves
+    default: true
+  AI_LEVEL:
+    type: integer
+    label: AI Level
+    section: Custom Difficulty
+    description: Custom uses the two settings below
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Low, 1: Normal, 2: High, 3: Custom}
+    default: 1
+  AI_SKILL: &skill
+    type: number
+    label: AI Skill
+    section: Custom Difficulty
+    description: How well AI soldiers think and react, from 0 to 1
+    default: 0.5
+    min: 0
+    max: 1
+  AI_PRECISION:
+    <<: *skill
+    label: AI Aim
+    description: How well AI soldiers shoot, from 0 to 1
