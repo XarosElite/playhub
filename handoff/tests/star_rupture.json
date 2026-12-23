@@ -1,0 +1,36 @@
+{
+ "download_gb": 3.8,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "3600",
+   "--set",
+   "SAVE_GAME_INTERVAL=60",
+   "--exec",
+   "sleep 240; ls -laR /home/steam/server-files/StarRupture/Saved/SaveGames; ps -eo pid,rss,args | grep -i [S]tarRuptureServer | cut -c1-250"
+  ],
+  [
+   "--timeout",
+   "3600",
+   "--set",
+   "SESSION_NAME=It's a \"Test\" & $5",
+   "--set",
+   "SERVER_PASSWORD=p \"q' $HOME & /x",
+   "--set",
+   "SAVE_GAME_INTERVAL=60",
+   "--set",
+   "AUTOSAVES_TO_KEEP=3",
+   "--set",
+   "MANUAL_SAVES_TO_KEEP=5",
+   "--exec",
+   "cat /home/steam/server-files/DSSettings.txt /home/steam/server-files/StarRupture/Saved/Config/WindowsServer/Engine.ini",
+   "--exec",
+   "ls -la /home/steam/server-files",
+   "--exec",
+   "sh -c 'sleep 420; ls -laR /home/steam/server-files/StarRupture/Saved/SaveGames; ps -eo pid,rss,args | grep -i starrupture | cut -c1-250'",
+   "--exec",
+   "sh -c 'cat /home/steam/server-files/StarRupture/Saved/Logs/*.log | grep -iE \"dssettings|session|save|AutoSaveCount|password|RemoteControl|EOS|error\" | tail -n 80'"
+  ]
+ ]
+}

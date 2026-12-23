@@ -33,7 +33,7 @@ setup: |
   else
       cs motdfile motd.txt
   fi
-  maps=$(printf %s "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
+  maps=$(printf %s "$MAP_CYCLE" | tr -s ',; \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
   if [ -n "$maps" ]; then
       printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
       cs mapcyclefile mapcycle_playhub.txt
@@ -91,7 +91,11 @@ fields:
   START_MAP:
     label: First Map
     section: Maps
-    enum: [de_dust2]
+    enum:
+      [as_oilrig, cs_747, cs_assault, cs_backalley, cs_estate, cs_havana, cs_italy, cs_militia,
+       cs_office, cs_siege, de_airstrip, de_aztec, de_cbble, de_chateau, de_dust, de_dust2,
+       de_inferno, de_nuke, de_piranesi, de_prodigy, de_storm, de_survivor, de_torn, de_train,
+       de_vertigo]
     default: de_dust2
   MAP_CYCLE:
     label: Map Rotation

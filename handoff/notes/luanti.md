@@ -13,3 +13,7 @@ How it works (from the engine source 5.18.1 and the games' settingtypes.txt):
 
 Tested in the image without the game: see the end. Test plan: tests/luanti.json.
 Doubts: volume must be writable by uid 30000 on Kubernetes (no fsGroup in shared code). Mods' dependencies are not downloaded, the form says to list them. Memory (512Mi/2Gi) is an estimate.
+
+Final report: READY TO TEST. 47 settings, port 30000/udp (listens on the public one), about 0.2 GB to download for both runs.
+Verified in the image without starting the game: setup on first and later starts, awkward values, emptied values, odd blocks in minetest.conf, mods added and removed, an own mod folder kept, and all ten games download and are found by `luantiserver --gameid list`.
+Not verified: a real start, the admin password mod, and joining with a client.
