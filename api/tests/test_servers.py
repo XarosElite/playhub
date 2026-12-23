@@ -107,7 +107,7 @@ class TestList:
         assert server["SharedWith"] is None
 
     def test_game_removed_from_catalog(self, client, alice, db):
-        db.add(Server(name="old", game_type="terraria", state="exited", port=10070, owner_id=alice.uid))
+        db.add(Server(name="old", game_type="no_such_game", state="exited", port=10070, owner_id=alice.uid))
         db.commit()
         [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
         assert (server["Image"], server["Protocol"], server["SupportsPlayers"]) == ("unknown", "tcp", False)
@@ -409,7 +409,7 @@ class TestCreate:
                                json={"name": 123, "game_type": "minecraft", "environment": {}})
         assert response.status_code == 422
 
-    @pytest.mark.parametrize("game_type", [None, "terraria", 5, ""])
+    @pytest.mark.parametrize("game_type", [None, "no_such_game", 5, ""])
     def test_unsupported_game(self, client, alice, queue, game_type):
         response = client.post("/servers/create", headers=alice.headers,
                                json={"name": "mc1", "game_type": game_type, "environment": {}})
@@ -649,11 +649,11 @@ class TestSettings:
         assert response.status_code == 409
 
     def test_game_no_longer_in_catalog(self, client, alice, db):
-        db.add(Server(name="old", game_type="terraria", state="running", port=10070, owner_id=alice.uid, config={}))
+        db.add(Server(name="old", game_type="no_such_game", state="running", port=10070, owner_id=alice.uid, config={}))
         db.commit()
         response = client.put("/servers/old/settings", headers=alice.headers, json={"environment": {}})
         assert response.status_code == 400
-        assert response.json()["detail"] == "Unsupported game_type: terraria"
+        assert response.json()["detail"] == "Unsupported game_type: no_such_game"
 
     def test_shared_user_can_view_and_change(self, client, alice, bob, running_server, queue, db):
         client.get("/auth/me", headers=bob.headers)

@@ -29,7 +29,7 @@ setup: |
   dir=/data/serverfiles/tf/cfg
   ph_line "$dir/tf2server.cfg" "exec playhub.cfg" "exec playhub.cfg"
   tf() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
-  names() { printf %s "$1" | tr -s ', \t\r\n' '\n' | tr -cd "$2\n" | sed '/^$/d'; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
   # The game ignores messages over 2048 bytes.
   [ -z "$MOTD" ] || printf '%s\n' "$MOTD" | head -c 2000 > "$dir/motd_playhub.txt"
   maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_/.-')

@@ -252,7 +252,7 @@ class TestPlayers:
         assert live.get_live(server_id)["players"] is None
 
     def test_games_removed_from_the_catalog(self, add_server, docker_fake, pings):
-        server_id = add_server(game_type="terraria")
+        server_id = add_server(game_type="no_such_game")
         docker_fake.add_container("mc1", id="cid-mc1")
         live.poll_once()
         assert pings == []
