@@ -34,8 +34,9 @@ def unverified_email_help(provider: str, email: Optional[str]) -> str:
     if not email:
         return f"{provider} sent no email address (is the email scope allowed for this client?)"
     return (
-        f"{provider} doesn't say that {email!r} is verified. If it only has emails you trust, "
-        f"set OIDC_{provider.upper()}_TRUST_EMAIL=true"
+        f"{provider} doesn't say that {email!r} is verified. Have it send email_verified for checked "
+        f"addresses, or set OIDC_{provider.upper()}_TRUST_EMAIL=true, but only if nobody can choose or "
+        f"change their own address there (otherwise they could take over someone else's account)"
     )
 
 
