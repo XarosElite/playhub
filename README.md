@@ -187,7 +187,7 @@ OIDC_AUTHENTIK_CLIENT_ID=...
 OIDC_AUTHENTIK_CLIENT_SECRET=...
 ```
 
-Authentik may report emails as not verified, while `AUTH_ALLOWED_EMAILS` and [moving accounts](#moving-from-firebase) need verified ones. `OIDC_AUTHENTIK_TRUST_EMAIL=true` makes PlayHub accept them. **Only set it if people can't change their own email address in Authentik**: otherwise they could enter someone else's and take over that person's account.
+Authentik may report emails as not verified, while `AUTH_ALLOWED_EMAILS` and [moving accounts](#moving-from-firebase) need verified ones. `OIDC_AUTHENTIK_TRUST_EMAIL=true` makes PlayHub accept them. **Only set it if people can't change their own email address in Authentik, or choose one that nobody checks when they sign up** (e.g. through an invitation): otherwise they could enter someone else's and take over that person's account. The safer way is an `email` scope mapping in Authentik that returns `email_verified: true` only for addresses you have checked.
 
 ### Other providers
 
