@@ -5,7 +5,7 @@ Status: [ ] waiting, [~] running, [x] done (with result)
 [x] quake3 (done by main, RUN OK)
 [t] minecraft [t] minecraft_bedrock [t] valheim [t] palworld [t] seven_days_to_die [t] project_zomboid [t] ark_survival_evolved [t] ark_survival_ascended [t] rust [t] conan_exiles
 [dup of conan_exiles] conan_exiles_enhanced (bOSS images/C) [t] the_forest C [t] sons_of_the_forest C [n] dont_starve_together L:dst [t] humanitz IB [t] v_rising IB:vrising [t] enshrouded IB [t] soulmask IB [t] icarus IB [t] vintage_story IB:vintagestory
-[t] necesse L:nec [t] unturned L:unt [t] hurtworld L:hw [t] craftopia L:ct [t] core_keeper L:ck [t] eco IB [t] bellwright IB (bOSS = Indifferent Broccoli) [~] windrose IB [t] factorio C/didstopia [~] satisfactory IB
+[t] necesse L:nec [t] unturned L:unt [t] hurtworld L:hw [t] craftopia L:ct [t] core_keeper L:ck [t] eco IB [t] bellwright IB (bOSS = Indifferent Broccoli) [t] windrose IB [t] factorio C/didstopia [~] satisfactory IB
 [t] terraria IB [n] starbound L:sb [~] stationeers L:st [~] colony_survival L:col [~] mindustry C [~] openra L:orar [~] luanti L:luanti [ ] wurm_unlimited L:wurm [ ] rising_world L:rw [ ] avorion L:av
 [ ] star_rupture IB (bOSS = Indifferent Broccoli) [ ] romestead IB (bOSS = Indifferent Broccoli) [ ] counter_strike_2 joedwards32/cs2 [ ] counter_strike_16 L:cs [ ] counter_strike_source L:css [ ] team_fortress_2 L:tf2 [ ] left_4_dead L:l4d [ ] left_4_dead_2 L:l4d2 [ ] insurgency L:ins [ ] insurgency_sandstorm L:inss
 [ ] squad L:squad [ ] squad_44 L:squad44 [ ] arma_3 L:arma3 [ ] arma_reforger L:armar [ ] dayz L:dayz [ ] scp_secret_laboratory IB:scpsl [ ] garrys_mod L:gmod [ ] no_more_room_in_hell L:nmrih [ ] killing_floor L:kf [ ] killing_floor_2 L:kf2
@@ -30,3 +30,4 @@ AFTER ALL: review yamls, fix tests listed by minecraft/palworld agents, run all 
 - soulmask: 8184 of 8192 MB used, stop took 132 s (killed at 120?): does it save on stop? ask its agent when its test ends
 - starbound: needs a Steam account owning the game, Steam Guard off, password stored in plain text -> TELL USER (suggest a separate account)
 - icarus/ark_sa: check vm.max_map_count on the k8s nodes
+- memory lines before 11:05 on 12-23 include file cache; later ones also show the game's own use

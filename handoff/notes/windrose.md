@@ -12,7 +12,7 @@
 STATUS: READY TO TEST. The game itself was never started.
 Image: indifferentbroccoli/windrose-server-docker:latest (Wine, 4.7 GB unpacked, kept). No privileged mode or host network. Runs as root, then as uid 1000.
 Ports: one, 7777 on TCP and UDP, `port_env: SERVER_PORT`. Players use Direct Connection with address and port; invite codes can't be combined with it. No status query (none documented).
-Settings: 21 (3 common, 18 own): world name, difficulty, 9 custom rules, save recovery, and 5 rates from the opt-in mod Windrose+.
+Settings: 22 (3 common, 19 own): world name, difficulty, 10 custom rules, save recovery, and the opt-in mod Windrose+ with 5 rates.
 Download: about 2.5 GB (image 1.6, game 0.9; 3 GB on disk). Resources: 6Gi request, 16Gi limit, 20Gi storage. The developers say 8 GB RAM for 2 players, 16 for 10; the test runner caps it at 8Gi.
 Verified: keys, ranges and defaults against the developers' server guide and the image's scripts. `setup` ran in the image through its real start scripts and the game's real R5WorldDescriptionUpdater.exe, with a stand-in for the game: first start, unchanged restart, awkward values, emptied values. Windrose+ really installed with all rates at 1; turning it off removes its DLL and .pak files. Dry run fine.
 Not verified: that the game takes the settings over, when it opens the ports, real RAM use, seccomp, and Windrose+ building a .pak with other rates (run 3 covers that).

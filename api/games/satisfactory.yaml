@@ -307,12 +307,17 @@ setup: |
       "FG.AgreeToCrashUpload" => flag("SEND_CRASH_REPORTS"),
     }});
     world();
-    # Sending any of these turns Creative Mode on for good. After it was on, they are switched off once.
-    if (on("CREATIVE_MODE") || load("creative") ne "") {
-      my $on = on("CREATIVE_MODE");
-      change($on ? "set the Creative Mode options" : "switched the Creative Mode options off", "ApplyAdvancedGameSettings",
-             {appliedAdvancedGameSettings => {map { $_ => $on ? flag($rules{$_}) : "False" } keys %rules}})
-        && ($on ? store("creative", "on") : unlink("$own/creative"));
+    # Sending any of these turns Creative Mode on for good. In worlds where that was done, they are
+    # switched off once, and other worlds are left alone.
+    my $on = on("CREATIVE_MODE");
+    my %creative = map { $_ => 1 } split(/\n/, load("creative"));
+    my $world = state_now()->{activeSessionName} || "";
+    if ($on || $creative{$world}) {
+      if (change($on ? "set the Creative Mode options" : "switched the Creative Mode options off", "ApplyAdvancedGameSettings",
+                 {appliedAdvancedGameSettings => {map { $_ => $on ? flag($rules{$_}) : "False" } keys %rules}})) {
+        $on ? $creative{$world} = 1 : delete $creative{$world};
+        store("creative", join("\n", sort keys %creative));
+      }
     }
     say_it("the server is set up");
   }

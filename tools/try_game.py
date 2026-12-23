@@ -123,8 +123,9 @@ def main():
         if ok:
             memory = container.stats(stream=False)["memory_stats"]
             used = memory.get("usage", 0) - memory.get("stats", {}).get("inactive_file", 0)  # without the file cache
+            own = memory.get("stats", {}).get("anon", 0)  # what the processes themselves hold; files in use are extra
             _, size = container.exec_run(["du", "-sh", spec["data_path"] or "/tmp"], user="root")
-            print(f"--- Memory now {used / 2**20:.0f} MB of {limit / 2**20:.0f} MB. Data: {size.decode(errors='replace').split()[0]}")
+            print(f"--- Memory now {used / 2**20:.0f} MB of {limit / 2**20:.0f} MB (the game itself {own / 2**20:.0f} MB). Data: {size.decode(errors='replace').split()[0]}")
         if ok and args.restart:
             started = time.monotonic()
             backend.stop(0, name)
