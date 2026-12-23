@@ -6,4 +6,3 @@ cd /tmp/claude-1000/s/563019185463/scratchpad
 pgrep -f testqueue.py >/dev/null || echo "!! test queue is not running"
 cat results/SUMMARY 2>/dev/null | awk '{r[$1]=$3" "$4" "$5} END {for (g in r) print g, r[g]}'; echo "testing: $(cat ram.json)"
 
-bash /tmp/claude-1000/s/563019185463/scratchpad/save.sh

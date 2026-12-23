@@ -3,7 +3,7 @@
 # Its AdminPassword, UpdatePort and UseSteamP2P do nothing on a dedicated server.
 name: Stationeers
 category: Survival & Sandbox
-note: Downloads about 2 GB at the first start (5 GB installed). Starting takes a few minutes
+note: Downloads about 4.6 GB at the first start (5 GB installed). Starting takes a few minutes
 image: ghcr.io/gameservermanagers/gameserver:st
 internal_port: 27016
 protocol: udp

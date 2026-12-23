@@ -17,3 +17,7 @@ Status: READY TO TEST. api/games/colony_survival.yaml and scratchpad/tests/colon
 ## Doubts, for the real test
 - Whether Ctrl+C (LinuxGSM's stop) saves: look for "OnQuit complete" in gamedata/logs/server. Autosave limits a loss to about 5 minutes.
 - Memory (1Gi/4Gi is a guess), SQLite on NFS, joining with a real client.
+
+## Final report
+READY TO TEST. Image :col, one port (27005 TCP, public port used inside too), 33 settings, about 1.2 GB (image 1 GB, game under 0.2 GB).
+Every setting was found in the game's config files and its use checked in the decompiled server. Nothing was tested with a running game.
