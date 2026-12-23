@@ -134,21 +134,30 @@ setup: |
       sed -i "s/^Rules:.*/&\n\t$game|rules\/playhub.yaml/" "$mod/mod.yaml"
 
   # Players know maps by name or by their number on resource.openra.net, the server only by a hash.
+  # Reading the names of all maps takes a while on a slow disk, so they are kept per release.
+  index=/data/playhub/support/maps-$game.txt
+  if [ "$(head -n 1 "$index" 2>/dev/null)" != "$build" ]; then
+      {
+          echo "$build"
+          for file in "$mod"/maps/*; do
+              if [ -d "$file" ]; then cat "$file/map.yaml"; else unzip -p "$file" map.yaml; fi 2>/dev/null |
+                  tr -d '\r' | sed -n "s|^Title:[ \t]*\(.*\)|$file\t\1|p" | head -n 1
+          done
+      } > "$index.new" && mv "$index.new" "$index"
+  fi
   map_hash() {
-      local file title hash= wanted=${1,,}
+      local file title hash=
       if [[ $1 =~ ^[0-9]+$ ]]; then
-          hash=$(curl -fsSL --max-time 20 "https://resource.openra.net/map/id/$1/" |
+          hash=$(curl -fsSL --retry 2 --max-time 30 "https://resource.openra.net/map/id/$1/" |
               jq -r --arg mod "$game" '.[0] | select(.game_mod == $mod) | .map_hash')
       else
-          for file in "$mod"/maps/*; do
-              if [ -d "$file" ]; then title=$(cat "$file/map.yaml"); else title=$(unzip -p "$file" map.yaml); fi 2>/dev/null
-              title=$(sed -n 's/^Title:[ \t]*//p' <<<"$title" | head -n 1 | tr -d '\r')
-              [ "${title,,}" = "$wanted" ] || continue
-              hash=$(./OpenRA.Utility "$game" --map-hash "$file" | grep -oE '^[0-9a-f]{40}$')
+          while IFS=$'\t' read -r file title; do
+              [ "${title,,}" = "${1,,}" ] || continue
+              hash=$(./OpenRA.Utility "$game" --map-hash "$file" </dev/null | grep -oE '^[0-9a-f]{40}$')
               break
-          done
+          done < "$index"
       fi
-      [ -n "$hash" ] && echo "$hash" || { echo "PlayHub: there is no map \"$1\" for this game, leaving it out" >&2; return 1; }
+      [ -n "$hash" ] && echo "$hash" || { echo "PlayHub: map \"$1\" was not found for this game, leaving it out" >&2; return 1; }
   }
   IFS=, read -ra names <<<"$map_pool"
   pool=
@@ -242,7 +251,7 @@ fields:
   SHORT_GAME:
     type: boolean
     section: Match
-    description: Players are defeated when they lose all their buildings
+    description: Players are defeated when their bases are destroyed
     default: true
   CRATES:
     type: boolean
@@ -263,7 +272,7 @@ fields:
     type: boolean
     label: Separate Team Starts
     section: Match
-    description: Teams without chosen starting positions start far from each other
+    description: Players without a chosen starting position start as far as possible from enemies
     default: true
   BUILD_OFF_ALLIES:
     type: boolean
