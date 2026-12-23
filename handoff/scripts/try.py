@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """try-game.sh for many agents at once: hands out RAM and ports. Usage: try.py <game> [try-game options]"""
 import fcntl, json, os, re, shutil, subprocess, sys, tempfile, time
-R="/tmp/claude-1000/s/563019185463/scratchpad"; W=R+"/wt/games"; F=R+"/ram.json"; BUDGET=9.0; MAX=8.0; SPARE=2.5
+R="/tmp/claude-1000/s/563019185463/scratchpad"; W=R+"/wt/games"; F=R+"/ram.json"; BUDGET=11.0; MAX=8.0; SPARE=2.5
 game=sys.argv[1]; args=sys.argv[2:]
 def run(extra):
     # A copy with only this game, so another game's unfinished file can't get in the way.

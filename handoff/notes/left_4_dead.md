@@ -14,3 +14,5 @@ Status: READY TO TEST. The game was never started. Yaml and test plan (scratchpa
 Tested in the image without the game: LinuxGSM config, setup with defaults, awkward values twice, values emptied.
 Left: the real test. Check there that the start options and cvars are taken over.
 Doubts: region numbers are from Valve's general documentation, not from the server files. A lobby brings its own map, mode and difficulty.
+
+Final report: 47 settings, about 9.8 GB to download (image 1.04 GB, game 8.76 GB), volume 20 GB, memory 512 MB to 2 GB (an estimate, not measured).
