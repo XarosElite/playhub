@@ -5,18 +5,22 @@
    "--restart",
    "--timeout",
    "2400",
+   "--ready",
+   "Session created",
    "--exec",
    "cd /home/steam/server-files/HumanitZServer; sleep 45; tr '\\0' ' ' < /proc/$(pgrep -f HumanitZServer-Linux-Shipping | head -1)/cmdline; echo; grep -E 'VmRSS|VmHWM' /proc/$(pgrep -f HumanitZServer-Linux-Shipping | head -1)/status; cat /proc/net/udp | awk '{print $2}'",
    "--exec",
    "cd /home/steam/server-files/HumanitZServer; ls -la . ; find Saved -type f | head -40; du -sh /home/steam/server-files",
    "--exec",
-   "cd /home/steam/server-files/HumanitZServer; tr -d '\\r' < REF_GameServerSettings.ini | diff - GameServerSettings.ini | grep '^[<>]' | grep -v AdminPass | head -80; file GameServerSettings.ini 2>/dev/null || od -c GameServerSettings.ini | head -3",
+   "cd /home/steam/server-files/HumanitZServer; tr -d '\\r' < REF_GameServerSettings.ini | diff - GameServerSettings.ini | grep '^>' | grep -v AdminPass; cat AdminList.txt WelcomeMessage.txt; file GameServerSettings.ini 2>/dev/null || od -c GameServerSettings.ini | head -3",
    "--exec",
-   "cd /home/steam/server-files/HumanitZServer; grep -aiE 'settings|servername|session|maxplayers|savename|admin|error|port' Saved/Logs/*.log | cut -c1-250 | tail -60"
+   "cd /home/steam/server-files/HumanitZServer; grep -aiE 'KaiHelper|LogHZ|error' Saved/Logs/*.log | cut -c1-250 | tail -60"
   ],
   [
    "--timeout",
    "2400",
+   "--ready",
+   "Session created",
    "--follow",
    "--set",
    "SERVER_NAME=Bob's \"Big\" & $HOME a/b",
@@ -49,9 +53,9 @@
    "--exec",
    "cd /home/steam/server-files/HumanitZServer; ls -la . ; find Saved -type f | head -40; du -sh /home/steam/server-files",
    "--exec",
-   "cd /home/steam/server-files/HumanitZServer; tr -d '\\r' < REF_GameServerSettings.ini | diff - GameServerSettings.ini | grep '^[<>]' | grep -v AdminPass | head -80; file GameServerSettings.ini 2>/dev/null || od -c GameServerSettings.ini | head -3",
+   "cd /home/steam/server-files/HumanitZServer; tr -d '\\r' < REF_GameServerSettings.ini | diff - GameServerSettings.ini | grep '^>' | grep -v AdminPass; cat AdminList.txt WelcomeMessage.txt; file GameServerSettings.ini 2>/dev/null || od -c GameServerSettings.ini | head -3",
    "--exec",
-   "cd /home/steam/server-files/HumanitZServer; grep -aiE 'settings|servername|session|maxplayers|savename|admin|error|port' Saved/Logs/*.log | cut -c1-250 | tail -60"
+   "cd /home/steam/server-files/HumanitZServer; grep -aiE 'KaiHelper|LogHZ|error' Saved/Logs/*.log | cut -c1-250 | tail -60"
   ]
  ]
 }

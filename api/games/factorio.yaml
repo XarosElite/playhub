@@ -6,7 +6,6 @@ category: Building & Simulation
 image: factoriotools/factorio:stable
 note: >-
   If you turn on Space Age, only players who own that expansion can join.
-  Turn it off before the first start if someone doesn't have it.
 internal_port: 34197
 protocol: udp
 port_env: PORT

@@ -48,7 +48,7 @@ setup: |
   export TMODLOADER_VERSION="${TMODLOADER_VERSION:+v$TMODLOADER_VERSION}"
   export TMODLOADER_VERSION="${TMODLOADER_VERSION:-latest}"
   # Ids or links, separated by anything.
-  export WORKSHOP_MODS="$(printf %s "$WORKSHOP_MODS" | tr -cs 0-9 ,)"
+  export WORKSHOP_MODS="$(printf %s "$WORKSHOP_MODS" | grep -oE '[0-9]{6,}' | tr '\n' ,)"
 
   # The name is also the file name.
   WORLD_NAME=$(line "$WORLD_NAME" | tr -d '/\\$%~:*?"<>|' | sed 's/^[ .]*//; s/ *$//')

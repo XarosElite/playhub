@@ -26,3 +26,8 @@ Check the arguments in the official README in serverfiles; write yaml; test setu
 - Server is 0.6 GB.
 
 ## Update 3: yaml written (api/games/core_keeper.yaml). Left: test setup in the image, tests json, clean-up (volume, containers, image sdk:8.0). Query port = game port + 1 (SteamPlatform.cs InitializeServer).
+
+## Final: READY TO TEST (game never started yet)
+setup tested in the image: twice, awkward values, emptied values, admin removed, damaged files. tests/core_keeper.json written. Clean-up done.
+Check in the test log: does `-logfile -` show the game's log; does the A2S status answer on the query port; does Ctrl+C (LinuxGSM stopmode 2) save the world; memory use (2Gi/6Gi is an estimate); ServerConfig.json still has our values.
+Left out: mods (need a mod.io API key), world generation parameters (only as a file copied from the game: worldgenparams), hashed seed.
