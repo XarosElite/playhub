@@ -1,0 +1,206 @@
+# The dedicated server only exists for Windows; the image runs it with Wine. The
+# image only passes on the name, ports and prospect as start options, and its
+# MAX_PLAYERS does nothing, so all but the name and ports go in ServerSettings.ini.
+# The game writes that file too (LastProspectName), so PlayHub only changes its own lines.
+# Keys: https://github.com/RocketWerkz/IcarusDedicatedServer/wiki/Server-Config-&-Launch-Parameters
+name: Icarus
+category: Survival & Sandbox
+note: The first start downloads about 7 GB.
+image: indifferentbroccoli/icarus-server-docker
+internal_port: 17777
+protocol: udp
+port_env: DEFAULT_PORT
+ports:
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+data_path: /home/steam/server-files
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 25Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  # Keeps the worlds and settings on the volume, in the folder the game's own guide uses.
+  USER_DIR: "Z:/home/steam/server-files/Icarus/"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  saved=/home/steam/server-files/Icarus/Saved
+  ini=$saved/Config/WindowsServer/ServerSettings.ini
+  icarus() {
+    value="$(printf %s "$2" | tr -d '\000-\037\177')"
+    case "$value" in *[!A-Za-z0-9_.-]*) value="\"$(ph_escape_quotes "$value")\"" ;; esac
+    ph_ini "$ini" /Script/Icarus.DedicatedServerSettings "$1" "$value"
+  }
+  # With an empty admin password, everyone who types /AdminLogin becomes admin.
+  [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  icarus SessionName "$SERVER_NAME"
+  icarus JoinPassword "$SERVER_PASSWORD"
+  icarus AdminPassword "$ADMIN_PASSWORD"
+  icarus MaxPlayers "$MAX_PLAYERS"
+  icarus ShutdownIfNotJoinedFor "$NOT_JOINED_SECONDS"
+  icarus ShutdownIfEmptyFor "$EMPTY_SECONDS"
+  icarus AllowNonAdminsToLaunchProspects "$ANYONE_CAN_LAUNCH"
+  icarus AllowNonAdminsToDeleteProspects "$ANYONE_CAN_DELETE"
+  icarus FiberFoliageRespawn "$FIBER_RESPAWN"
+  icarus LargeStonesRespawn "$STONE_RESPAWN"
+  icarus GameSaveFrequency "$SAVE_MINUTES"
+  icarus SaveGameOnExit "$SAVE_ON_EXIT"
+  ph_ini "$saved/Config/WindowsServer/Engine.ini" OnlineSubsystemSteam AsyncTaskTimeout "$STEAM_TIMEOUT"
+
+  # A chosen prospect is created on the first start and loaded on every later one.
+  type="$(printf %s "$MISSION" | tr -cd 'A-Za-z0-9_')"
+  [ -n "$type" ] || type="$PROSPECT"
+  save="$(printf %s "$PROSPECT_NAME" | tr -c 'A-Za-z0-9_-' _)"
+  save="${save:-PlayHub}"
+  load="" create="" resume="$RESUME_PROSPECT"
+  if [ "$type" != lobby ]; then
+    resume=False
+    if [ -f "$saved/PlayerData/DedicatedServer/Prospects/$save.json" ]; then
+      load="$save"
+    else
+      create="$type $DIFFICULTY $HARDCORE $save"
+    fi
+  fi
+  ph_ini "$ini" /Script/Icarus.DedicatedServerSettings LoadProspect "$load"
+  ph_ini "$ini" /Script/Icarus.DedicatedServerSettings CreateProspect "$create"
+  ph_ini "$ini" /Script/Icarus.DedicatedServerSettings ResumeProspect "$resume"
+  unset ADMIN_PASSWORD SERVER_PASSWORD
+
+  # The name is a start option. A " would end it early, as would a comma without quotes,
+  # and the image puts it through two shells: first in '...', then in "...".
+  name="$(printf %s "$SERVER_NAME" | tr -d '\000-\037\177' | tr '"' "'")"
+  case "$name" in *" "*|"") ;; *[,\)]*) name="\"$name\"" ;; esac
+  export SERVER_NAME="$(printf %s "$name" | sed 's/[\\"$`]/\\&/g' | sed "s/'/'\\\\''/g")"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Icarus Server
+    description: Name shown in the in-game server browser, up to 64 characters
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: Type /AdminLogin and this password in the game's chat to become admin. No spaces. Leave empty for no admins
+  - field: MAX_PLAYERS
+    description: The game is made for up to 8. More need more memory
+    default: 8
+    max: 20
+fields:
+  PROSPECT:
+    label: World
+    section: World
+    description: The server creates it on its first start and loads it on every later one. In the lobby, players choose or create one themselves
+    enum: [lobby, Outpost006_Olympus, OpenWorld_Styx, OpenWorld_Prometheus, OpenWorld_Elysium, Outpost002_Forest, Outpost003_Arctic, Outpost004_Deset, Outpost005_Forest, Outpost006_Forest, Outpost007_Desert, Outpost008_Arctic, Outpost009_IceVolcano, Outpost_012]
+    enum_labels:
+      lobby: Players choose in the lobby
+      Outpost006_Olympus: "Open World: Olympus"
+      OpenWorld_Styx: "Open World: Styx"
+      OpenWorld_Prometheus: "Open World: Prometheus"
+      OpenWorld_Elysium: "Open World: Elysium"
+      Outpost002_Forest: "Outpost: Arcwood"
+      Outpost003_Arctic: "Outpost: Iceholm"
+      Outpost004_Deset: "Outpost: Tecton"
+      Outpost005_Forest: "Outpost: Holdfast"
+      Outpost006_Forest: "Outpost: Everbark"
+      Outpost007_Desert: "Outpost: Cactus"
+      Outpost008_Arctic: "Outpost: Arcticus"
+      Outpost009_IceVolcano: "Outpost: Frostfall"
+      Outpost_012: "Outpost: Aquatica Isle"
+    default: lobby
+  MISSION:
+    label: Mission
+    section: World
+    description: Start this mission instead of the world above. Its internal name, from the Prospect Names page of the Icarus server wiki
+    placeholder: Tier1_Forest_Recon_0
+  PROSPECT_NAME:
+    label: World Save Name
+    section: World
+    description: Letters, numbers, - and _. Change it to start a new world and keep the old one. Not used for the lobby
+    default: PlayHub
+  DIFFICULTY:
+    type: integer
+    label: Difficulty
+    section: World
+    description: Only used when the server creates the world
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Easy, 2: Normal, 3: Hard, 4: Extreme}
+    default: 2
+  HARDCORE:
+    type: boolean
+    label: Hardcore
+    section: World
+    description: No respawning. Only used when the server creates the world
+    default: false
+  RESUME_PROSPECT:
+    type: boolean
+    label: Resume the Last World
+    section: World
+    description: After a restart, go on with the world players last chose in the lobby
+    true_value: "True"
+    false_value: "False"
+    default: true
+  FIBER_RESPAWN:
+    type: boolean
+    label: Fiber Plants Grow Back
+    section: World
+    true_value: "True"
+    false_value: "False"
+    default: true
+  STONE_RESPAWN:
+    type: boolean
+    label: Large Stones Come Back
+    section: World
+    true_value: "True"
+    false_value: "False"
+    default: true
+  ANYONE_CAN_LAUNCH:
+    type: boolean
+    label: Anyone Can Start Worlds
+    section: Lobby
+    description: If off, only admins can create or load a world in the lobby
+    true_value: "True"
+    false_value: "False"
+    default: true
+  ANYONE_CAN_DELETE:
+    type: boolean
+    label: Anyone Can Delete Worlds
+    section: Lobby
+    description: If off, only admins can
+    true_value: "True"
+    false_value: "False"
+    default: false
+  NOT_JOINED_SECONDS:
+    type: integer
+    label: Back to the Lobby if Nobody Joins (seconds)
+    section: Lobby
+    description: Counted from the start of a world. The game is paused meanwhile. -1 for never
+    default: 300
+    min: -1
+  EMPTY_SECONDS:
+    type: integer
+    label: Back to the Lobby When Empty (seconds)
+    section: Lobby
+    description: Counted from when the last player leaves. The game is paused meanwhile. -1 for never
+    default: 300
+    min: -1
+  SAVE_MINUTES:
+    type: integer
+    label: Minutes Between Saves
+    section: Advanced
+    default: 10
+    min: 1
+  SAVE_ON_EXIT:
+    type: boolean
+    label: Save When the Server Stops
+    section: Advanced
+    true_value: "True"
+    false_value: "False"
+    default: true
+  STEAM_TIMEOUT:
+    type: integer
+    label: Steam Timeout (seconds)
+    section: Advanced
+    description: Raise it if players can't connect
+    default: 60
+    min: 15
+    max: 600

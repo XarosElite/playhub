@@ -1,0 +1,5 @@
+{
+ "download_gb": 4.2,
+ "runs": [],
+ "why": "The game only starts with a Klei cluster token from an account that owns it. The rest can be tested without one: python3 /tmp/claude-1000/s/563019185463/scratchpad/dst/try_offline.py runs the same yaml plus offline_cluster=true, through try.py's own RAM queue."
+}

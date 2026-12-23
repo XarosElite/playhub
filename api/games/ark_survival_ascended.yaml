@@ -1,0 +1,499 @@
+# The Windows server, run with Proton. The image downloads steamcmd, Proton and the
+# game into directories of /home/gameserver, and has one env var: the start options.
+# Everything else is written to the game's two ini files.
+name: "ARK: Survival Ascended"
+category: Survival & Sandbox
+image: mschnitzer/asa-linux-server:latest
+note: Downloads about 12 GB on the first start and needs 12 to 16 GB of memory. The first start can take half an hour.
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+data_path: /home/gameserver
+# The game has no Steam server queries.
+status_query: none
+resources:
+  cpu_request: "2"
+  memory_request: 10Gi
+  memory_limit: 18Gi
+  storage: 40Gi
+env:
+  HOME: /home/gameserver
+  ENABLE_DEBUG: "0"
+# The image starts as root, but its own compose file runs the game as this user.
+entrypoint: [setpriv, --reuid=25000, --regid=25000, --init-groups, /bin/bash, /tmp/playhub-run]
+setup: |
+  user="setpriv --reuid=25000 --regid=25000 --init-groups"
+  chown 25000:25000 "$HOME"
+  mkdir -p /run/user/25000 && chown 25000:25000 /run/user/25000 && chmod 700 /run/user/25000
+  config="$HOME/server-files/ShooterGame/Saved/Config/WindowsServer"
+  $user mkdir -p "$HOME/steamcmd" "$HOME/Steam" "$HOME/.config/protonfixes" "$config"
+
+  # The game only saves on exit when told to over RCON. That port is not published.
+  [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  export ADMIN_PASSWORD
+  cat > /tmp/playhub-rcon <<'EOF'
+  import os, socket, struct, sys
+  def send(s, kind, text):
+      body = struct.pack("<ii", 7, kind) + text.encode() + b"\0\0"
+      s.sendall(struct.pack("<i", len(body)) + body)
+      reply = s.recv(4096)
+      if len(reply) < 12 or struct.unpack("<i", reply[4:8])[0] == -1:
+          sys.exit("refused")
+  with socket.create_connection(("127.0.0.1", 27020), timeout=20) as s:
+      send(s, 3, os.environ["ADMIN_PASSWORD"])
+      for command in sys.argv[1:]:
+          send(s, 2, command)
+  EOF
+  cat > /tmp/playhub-run <<'EOF'
+  stop() {
+      echo "PlayHub: saving the world and stopping"
+      python3 /tmp/playhub-rcon SaveWorld && python3 /tmp/playhub-rcon DoExit || kill -TERM -1
+  }
+  trap stop TERM INT
+  log="$HOME/server-files/ShooterGame/Saved/Logs/ShooterGame.log"
+  rm -f "$log"
+  tail -n +1 -F "$log" 2>/dev/null &
+  /usr/bin/start_server &
+  server=$!
+  while kill -0 $server 2>/dev/null; do wait $server; done  # a signal ends wait early
+  wait $server
+  code=$?
+  echo "PlayHub: the server ended with code $code"
+  exit $code
+  EOF
+
+  gus() { ph_ini "$config/GameUserSettings.ini" "$1" "$2" "$3"; }
+  server() { gus ServerSettings "$1" "$2"; }
+  game() { ph_ini "$config/Game.ini" /Script/ShooterGame.ShooterGameMode "$1" "$2"; }
+  gus SessionSettings SessionName "$SERVER_NAME"
+  gus MessageOfTheDay Message "$MOTD"
+  gus MessageOfTheDay Duration "$MOTD_DURATION"
+  server ServerPassword "$SERVER_PASSWORD"
+  server ServerAdminPassword "$ADMIN_PASSWORD"
+  server DifficultyOffset 1.0
+  server serverPVE "$PVE"
+  server ServerHardcore "$HARDCORE"
+  server OverrideOfficialDifficulty "$DIFFICULTY"
+  server AllowThirdPersonPlayer "$THIRD_PERSON"
+  server ServerCrosshair "$CROSSHAIR"
+  server ShowMapPlayerLocation "$SHOW_MAP_LOCATION"
+  server ShowFloatingDamageText "$FLOATING_DAMAGE"
+  server globalVoiceChat "$GLOBAL_VOICE_CHAT"
+  server ProximityChat "$PROXIMITY_CHAT"
+  game bDisableFriendlyFire "$DISABLE_FRIENDLY_FIRE"
+  game bPvEDisableFriendlyFire "$DISABLE_FRIENDLY_FIRE"
+  game MaxNumberOfPlayersInTribe "$MAX_TRIBE_SIZE"
+  game bAllowUnlimitedRespecs "$UNLIMITED_RESPECS"
+  game bUseSingleplayerSettings "$SINGLEPLAYER_SETTINGS"
+  server AutoSavePeriodMinutes "$AUTOSAVE_MINUTES"
+  server XPMultiplier "$XP_RATE"
+  server HarvestAmountMultiplier "$HARVEST_RATE"
+  server TamingSpeedMultiplier "$TAMING_SPEED"
+  server ResourcesRespawnPeriodMultiplier "$RESOURCE_RESPAWN"
+  server ItemStackSizeMultiplier "$STACK_SIZE"
+  game GlobalSpoilingTimeMultiplier "$SPOILING_TIME"
+  game CropGrowthSpeedMultiplier "$CROP_GROWTH_SPEED"
+  game SupplyCrateLootQualityMultiplier "$LOOT_QUALITY"
+  server DayCycleSpeedScale "$DAY_CYCLE_SPEED"
+  server NightTimeSpeedScale "$NIGHT_SPEED"
+  server PlayerDamageMultiplier "$PLAYER_DAMAGE"
+  server PlayerResistanceMultiplier "$PLAYER_DAMAGE_TAKEN"
+  server PlayerCharacterFoodDrainMultiplier "$PLAYER_FOOD_DRAIN"
+  server PlayerCharacterWaterDrainMultiplier "$PLAYER_WATER_DRAIN"
+  server PlayerCharacterStaminaDrainMultiplier "$PLAYER_STAMINA_DRAIN"
+  game bAllowSpeedLeveling "$PLAYER_SPEED_LEVELING"
+  server DinoDamageMultiplier "$DINO_DAMAGE"
+  server DinoResistanceMultiplier "$DINO_DAMAGE_TAKEN"
+  server DinoCountMultiplier "$DINO_COUNT"
+  server MaxTamedDinos "$MAX_TAMED_DINOS"
+  server AllowFlyerCarryPvE "$FLYER_CARRY_PVE"
+  game bAllowFlyerSpeedLeveling "$FLYER_SPEED_LEVELING"
+  server DisableCryopodFridgeRequirement "$CRYOPODS_ANYWHERE"
+  game MatingIntervalMultiplier "$MATING_INTERVAL"
+  game EggHatchSpeedMultiplier "$EGG_HATCH_SPEED"
+  game BabyMatureSpeedMultiplier "$BABY_MATURE_SPEED"
+  game BabyCuddleIntervalMultiplier "$BABY_CUDDLE_INTERVAL"
+  game BabyImprintAmountMultiplier "$BABY_IMPRINT_AMOUNT"
+  server AlwaysAllowStructurePickup "$ALWAYS_ALLOW_PICKUP"
+  server StructureResistanceMultiplier "$STRUCTURE_DAMAGE_TAKEN"
+  server DisableStructureDecayPvE "$DISABLE_STRUCTURE_DECAY"
+  game bDisableStructurePlacementCollision "$NO_BUILD_COLLISION"
+  server AllowCaveBuildingPvE "$CAVE_BUILDING_PVE"
+  server PerPlatformMaxStructuresMultiplier "$PLATFORM_STRUCTURES"
+  chown -R 25000:25000 "$HOME/server-files/ShooterGame/Saved/Config"
+
+  # These are split at spaces, so anything else is taken out.
+  map="$(printf %s "${CUSTOM_MAP:-$MAP}" | tr -cd 'A-Za-z0-9_')"
+  mods="$(printf %s "$MODS" | tr -cd '0-9,')"
+  export ASA_START_PARAMS="$map?listen?RCONEnabled=True?RCONPort=27020 -port=$GAME_PORT -WinLiveMaxPlayers=$MAX_PLAYERS"
+  [ -z "$mods" ] || ASA_START_PARAMS="$ASA_START_PARAMS -mods=$mods"
+  [ "$PLATFORMS" = ALL ] || ASA_START_PARAMS="$ASA_START_PARAMS -ServerPlatform=$PLATFORMS"
+  [ "$BATTLEYE" = true ] || ASA_START_PARAMS="$ASA_START_PARAMS -NoBattlEye"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub ARK Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: For the in-game command enablecheats. Leave empty for no admins
+  - field: MAX_PLAYERS
+    default: 70
+fields:
+  MOTD:
+    label: Welcome Message
+  MOTD_DURATION:
+    type: integer
+    label: Welcome Message Duration (seconds)
+    default: 20
+    min: 1
+  PLATFORMS:
+    label: Allowed Platforms
+    enum: [ALL, PC, PC+WINGDK, PC+XSX+WINGDK, PC+PS5]
+    enum_labels: {ALL: All, PC: Steam, PC+WINGDK: Steam and Microsoft Store, PC+XSX+WINGDK: "Steam, Microsoft Store and Xbox", PC+PS5: Steam and PlayStation 5}
+    default: ALL
+  BATTLEYE:
+    type: boolean
+    label: BattlEye Anti-Cheat
+    default: true
+  MAP:
+    section: World
+    enum: [TheIsland_WP, ScorchedEarth_WP, TheCenter_WP, Aberration_WP, Extinction_WP, Ragnarok_WP, Valguero_WP, Astraeos_WP, LostColony_WP, Genesis_WP]
+    enum_labels:
+      TheIsland_WP: The Island
+      ScorchedEarth_WP: Scorched Earth
+      TheCenter_WP: The Center
+      Aberration_WP: Aberration
+      Extinction_WP: Extinction
+      Ragnarok_WP: Ragnarok
+      Valguero_WP: Valguero
+      Astraeos_WP: Astraeos
+      LostColony_WP: Lost Colony
+      Genesis_WP: "Genesis: Part 1"
+    description: Each map has its own world. Some are paid DLC for players
+    default: TheIsland_WP
+  CUSTOM_MAP:
+    label: Mod Map
+    section: World
+    description: The map name of a map from a mod, used instead of the map above. Add its mod ID below
+    placeholder: Svartalfheim_WP
+  MODS:
+    label: Mod IDs
+    section: World
+    description: CurseForge project IDs, separated by commas. They are downloaded at the start
+    placeholder: 929420,893657
+  PVE:
+    type: boolean
+    label: PvE
+    section: Rules
+    description: Players can't hurt each other
+    true_value: "True"
+    false_value: "False"
+    default: false
+  HARDCORE:
+    type: boolean
+    section: Rules
+    description: Survivors go back to level 1 when they die
+    true_value: "True"
+    false_value: "False"
+    default: false
+  DIFFICULTY:
+    type: number
+    section: Rules
+    description: Wild creatures reach 30 times this level, so 5 is level 150
+    default: 5.0
+    min: 0.5
+    max: 20
+  THIRD_PERSON:
+    type: boolean
+    label: Allow Third Person View
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: true
+  CROSSHAIR:
+    type: boolean
+    label: Show Crosshair
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: true
+  SHOW_MAP_LOCATION:
+    type: boolean
+    label: Show Own Position on the Map
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: true
+  FLOATING_DAMAGE:
+    type: boolean
+    label: Show Damage Numbers
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: false
+  GLOBAL_VOICE_CHAT:
+    type: boolean
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: false
+  PROXIMITY_CHAT:
+    type: boolean
+    section: Rules
+    description: Only players near each other see chat messages
+    true_value: "True"
+    false_value: "False"
+    default: false
+  DISABLE_FRIENDLY_FIRE:
+    type: boolean
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: false
+  MAX_TRIBE_SIZE:
+    type: integer
+    section: Rules
+    description: 0 for no limit, 1 to disable tribes
+    default: 0
+    min: 0
+  UNLIMITED_RESPECS:
+    type: boolean
+    section: Rules
+    description: Mindwipe Tonic can be used without a cooldown
+    true_value: "True"
+    false_value: "False"
+    default: false
+  SINGLEPLAYER_SETTINGS:
+    type: boolean
+    label: Balance for Few Players
+    section: Rules
+    description: The game's single player balance, with much faster taming and breeding
+    true_value: "True"
+    false_value: "False"
+    default: false
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Autosave Interval (minutes)
+    section: Rules
+    default: 15
+    min: 1
+  XP_RATE:
+    type: number
+    label: XP Rate
+    section: Rates
+    default: 1.0
+    min: 0
+  HARVEST_RATE:
+    type: number
+    label: Harvest Amount
+    section: Rates
+    default: 1.0
+    min: 0
+  TAMING_SPEED:
+    type: number
+    section: Rates
+    default: 1.0
+    min: 0
+  RESOURCE_RESPAWN:
+    type: number
+    label: Resource Respawn Time
+    section: Rates
+    description: Lower is faster
+    default: 1.0
+    min: 0
+  STACK_SIZE:
+    type: number
+    label: Item Stack Size
+    section: Rates
+    default: 1.0
+    min: 0
+  SPOILING_TIME:
+    type: number
+    section: Rates
+    description: Higher keeps food longer
+    default: 1.0
+    min: 0
+  CROP_GROWTH_SPEED:
+    type: number
+    section: Rates
+    default: 1.0
+    min: 0
+  LOOT_QUALITY:
+    type: number
+    label: Supply Crate Loot Quality
+    section: Rates
+    default: 1.0
+    min: 1
+    max: 5
+  DAY_CYCLE_SPEED:
+    type: number
+    label: Day and Night Speed
+    section: Rates
+    description: Higher makes days and nights shorter
+    default: 1.0
+    min: 0
+  NIGHT_SPEED:
+    type: number
+    section: Rates
+    description: Higher makes only nights shorter
+    default: 1.0
+    min: 0
+  PLAYER_DAMAGE:
+    type: number
+    label: Player Damage
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Players
+    section: Players
+    description: Lower makes players tougher
+    default: 1.0
+    min: 0
+  PLAYER_FOOD_DRAIN:
+    type: number
+    label: Hunger Speed
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_WATER_DRAIN:
+    type: number
+    label: Thirst Speed
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_STAMINA_DRAIN:
+    type: number
+    label: Stamina Use
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_SPEED_LEVELING:
+    type: boolean
+    label: Allow Leveling Movement Speed
+    section: Players
+    description: For players and creatures that don't fly
+    true_value: "True"
+    false_value: "False"
+    default: false
+  DINO_DAMAGE:
+    type: number
+    label: Wild Creature Damage
+    section: Creatures
+    default: 1.0
+    min: 0
+  DINO_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Wild Creatures
+    section: Creatures
+    description: Lower makes them tougher
+    default: 1.0
+    min: 0
+  DINO_COUNT:
+    type: number
+    label: Wild Creature Amount
+    section: Creatures
+    default: 1.0
+    min: 0
+  MAX_TAMED_DINOS:
+    type: integer
+    label: Max Tamed Creatures
+    section: Creatures
+    description: On the whole server
+    default: 5000
+    min: 0
+  FLYER_CARRY_PVE:
+    type: boolean
+    label: Flyers Can Carry Wild Creatures in PvE
+    section: Creatures
+    true_value: "True"
+    false_value: "False"
+    default: false
+  FLYER_SPEED_LEVELING:
+    type: boolean
+    label: Allow Leveling Flyer Speed
+    section: Creatures
+    true_value: "True"
+    false_value: "False"
+    default: false
+  CRYOPODS_ANYWHERE:
+    type: boolean
+    label: Cryopods Work Without a Cryofridge
+    section: Creatures
+    true_value: "True"
+    false_value: "False"
+    default: false
+  MATING_INTERVAL:
+    type: number
+    label: Time Between Matings
+    section: Breeding
+    description: Lower is faster
+    default: 1.0
+    min: 0
+  EGG_HATCH_SPEED:
+    type: number
+    section: Breeding
+    default: 1.0
+    min: 0
+  BABY_MATURE_SPEED:
+    type: number
+    label: Baby Growth Speed
+    section: Breeding
+    default: 1.0
+    min: 0
+  BABY_CUDDLE_INTERVAL:
+    type: number
+    label: Time Between Imprints
+    section: Breeding
+    description: Lower it when babies grow faster
+    default: 1.0
+    min: 0
+  BABY_IMPRINT_AMOUNT:
+    type: number
+    label: Imprint Amount
+    section: Breeding
+    default: 1.0
+    min: 0
+  ALWAYS_ALLOW_PICKUP:
+    type: boolean
+    label: Always Allow Structure Pickup
+    section: Building
+    description: Without the time limit after placing
+    true_value: "True"
+    false_value: "False"
+    default: false
+  STRUCTURE_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Structures
+    section: Building
+    description: Lower makes them tougher
+    default: 1.0
+    min: 0
+  DISABLE_STRUCTURE_DECAY:
+    type: boolean
+    label: Disable Structure Decay in PvE
+    section: Building
+    true_value: "True"
+    false_value: "False"
+    default: false
+  NO_BUILD_COLLISION:
+    type: boolean
+    label: Allow Building Into Terrain
+    section: Building
+    true_value: "True"
+    false_value: "False"
+    default: false
+  CAVE_BUILDING_PVE:
+    type: boolean
+    label: Allow Building in Caves in PvE
+    section: Building
+    true_value: "True"
+    false_value: "False"
+    default: false
+  PLATFORM_STRUCTURES:
+    type: number
+    label: Structures per Platform Saddle
+    section: Building
+    description: 1 is the game's own limit
+    default: 1.0
+    min: 0

@@ -1,0 +1,50 @@
+{
+ "download_gb": 2.2,
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "2700",
+   "--unchecked",
+   "steam",
+   "--follow",
+   "--exec",
+   "cat /theforest/config/config.cfg; ls -la /theforest /theforest/saves; cat /proc/net/udp; ps ax -o rss,args | grep '[T]heForestDedicated'",
+   "--exec",
+   "sleep 60; find /theforest /winedata -name 'output_log.txt' -o -name 'Player.log' | while read f; do echo \"== $f\"; grep -aE -A2 'Dedicated server info|Game setup|DS configurations|GameServer init|Steam|VAC|autosave|Exception' \"$f\" | head -60; done"
+  ],
+  [
+   "--timeout",
+   "2700",
+   "--unchecked",
+   "steam",
+   "--follow",
+   "--set",
+   "SERVER_NAME=Bob's \"Big\" $HOME & Co; a/b",
+   "--set",
+   "SERVER_PASSWORD=p&a$s/w x",
+   "--set",
+   "ADMIN_PASSWORD=adm\"in",
+   "--set",
+   "MAX_PLAYERS=12",
+   "--set",
+   "DIFFICULTY=HardSurvival",
+   "--set",
+   "SAVE_SLOT=3",
+   "--set",
+   "AUTOSAVE_MINUTES=20",
+   "--set",
+   "VAC=true",
+   "--set",
+   "NO_ENEMIES_BY_DAY=true",
+   "--set",
+   "ALLOW_CHEATS=true",
+   "--set",
+   "TARGET_FPS=30",
+   "--exec",
+   "cat /theforest/config/config.cfg; ls -la /theforest /theforest/saves; cat /proc/net/udp; ps ax -o rss,args | grep '[T]heForestDedicated'",
+   "--exec",
+   "sleep 60; find /theforest /winedata -name 'output_log.txt' -o -name 'Player.log' | while read f; do echo \"== $f\"; grep -aE -A2 'Dedicated server info|Game setup|DS configurations|GameServer init|Steam|VAC|autosave|Exception' \"$f\" | head -60; done"
+  ]
+ ]
+}

@@ -1,0 +1,15 @@
+{
+  "download_gb": 2.3,
+  "runs": [
+    ["--restart", "--timeout", "2400"],
+    ["--timeout", "2400",
+     "--set", "SERVER_NAME=Zed & \"Friends\" $1/2", "--set", "SERVER_PASSWORD=p$w &/x", "--set", "ADMIN_PASSWORD=adm!n $x",
+     "--set", "MAX_PLAYERS=7", "--set", "WHITELIST=true", "--set", "PVP=false", "--set", "SLEEP_ALLOWED=true",
+     "--set", "ZOMBIE_COUNT=5", "--set", "ZOMBIE_RESPAWN=2", "--set", "ZOMBIE_SPEED=1", "--set", "DAY_LENGTH=3",
+     "--set", "LOOT_GUNS=2.5", "--set", "XP_RATE=3", "--set", "MINIMAP=true", "--set", "WORLD_SEED=playhubtest",
+     "--exec", "cd /project-zomboid/playhub-config/Server; ls -la . ..; grep -E '^(PublicName|Password|Open|PVP|MaxPlayers|SleepAllowed|UPnP|DefaultPort|UDPPort|Seed|Map)=' playhub.ini; wc -l playhub.ini",
+     "--exec", "cd /project-zomboid/playhub-config/Server; wc -l playhub_SandboxVars.lua; grep -c PlayHub playhub_SandboxVars.lua; grep -E '^ *(VERSION|Zombies|PopulationMultiplier|RespawnHours|RespawnMultiplier|Speed|Memory|DayLength|RangedWeaponLootNew|Global|AllowMiniMap|WaterShutModifier) =' playhub_SandboxVars.lua",
+     "--exec", "grep -aiE 'admin|unknown option|error|listening on port|version=' /project-zomboid/playhub-config/server-console.txt | head -40",
+     "--exec", "find /project-zomboid/playhub-config/Saves -name 'map_*.bin' -maxdepth 4 | head; tr '\\0' ' ' < /proc/$(pidof ProjectZomboid64)/cmdline"]
+  ]
+}

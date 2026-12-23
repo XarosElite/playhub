@@ -1,0 +1,287 @@
+# The dedicated server only exists for Windows; the image runs it with Wine. The
+# game never writes dedicatedserver.cfg itself, so it is written from scratch.
+# Its keys and values: https://steamcommunity.com/sharedfiles/filedetails/?id=2992700419
+name: Sons of the Forest
+category: Survival & Sandbox
+note: Uses about 7 GB of memory, also when nobody is playing. The first start downloads about 3.5 GB.
+image: jammsen/sons-of-the-forest-dedicated-server:latest
+internal_port: 8766
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+  - {name: blobsync, port: 9700, protocol: udp, env: BLOB_SYNC_PORT}
+data_path: /sonsoftheforest
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 6656Mi
+  memory_limit: 12Gi
+  storage: 12Gi
+entrypoint: [/entrypoint.sh, /scripts/servermanager.sh]
+setup: |
+  mkdir -p "$GAME_USERDATA_PATH"
+  # The image installs a missing game and then updates it, which would check all files twice.
+  [ -f "$GAME_PATH/SonsOfTheForestDS.exe" ] || export ALWAYS_UPDATE_ON_START=false
+  # SteamCMD needs the manifest of the installed version to update it, so it must outlive the container.
+  mkdir -p "$GAME_PATH/.playhub-depotcache" "$HOMEDIR/Steam"
+  [ -L "$HOMEDIR/Steam/depotcache" ] || rm -rf "$HOMEDIR/Steam/depotcache"
+  ln -sfn "$GAME_PATH/.playhub-depotcache" "$HOMEDIR/Steam/depotcache"
+  # Under Wine only SIGINT (Ctrl+C) makes the game save and quit. The image sends SIGTERM.
+  sed -i 's/kill -SIGTERM "/kill -SIGINT "/' /scripts/servermanager.sh
+
+  text() { printf '"%s"' "$(ph_escape_quotes "$(printf %s "$1" | tr -d '\000-\037\177')")"; }
+  cat > "$GAME_CONFIGFILE_PATH" <<EOF
+  {
+    "IpAddress": "0.0.0.0",
+    "GamePort": $GAME_PORT,
+    "QueryPort": $QUERY_PORT,
+    "BlobSyncPort": $BLOB_SYNC_PORT,
+    "ServerName": $(text "$SERVER_NAME"),
+    "MaxPlayers": $MAX_PLAYERS,
+    "Password": $(text "${SERVER_PASSWORD:-}"),
+    "LanOnly": false,
+    "SaveSlot": $SAVE_SLOT,
+    "SaveMode": "Continue",
+    "GameMode": "$GAME_MODE",
+    "SaveInterval": $SAVE_INTERVAL,
+    "IdleDayCycleSpeed": $IDLE_DAY_SPEED,
+    "IdleTargetFramerate": $IDLE_FPS,
+    "ActiveTargetFramerate": $ACTIVE_FPS,
+    "LogFilesEnabled": false,
+    "TimestampLogFilenames": true,
+    "TimestampLogEntries": true,
+    "SkipNetworkAccessibilityTest": true,
+    "GameSettings": {
+      "Gameplay.TreeRegrowth": $TREE_REGROWTH,
+      "Structure.Damage": $BUILDING_DAMAGE
+    },
+    "CustomGameModeSettings": {
+      "GameSetting.Multiplayer.Cheats": $CHEATS,
+      "GameSetting.Multiplayer.PvpDamage": "$PVP_DAMAGE",
+      "GameSetting.Vail.EnemySpawn": $ENEMY_SPAWN,
+      "GameSetting.Vail.EnemyHealth": "$ENEMY_HEALTH",
+      "GameSetting.Vail.EnemyDamage": "$ENEMY_DAMAGE",
+      "GameSetting.Vail.EnemyArmour": "$ENEMY_ARMOUR",
+      "GameSetting.Vail.EnemyAggression": "$ENEMY_AGGRESSION",
+      "GameSetting.Vail.EnemySearchParties": "$ENEMY_SEARCH_PARTIES",
+      "GameSetting.Vail.AnimalSpawnRate": "$ANIMAL_SPAWN_RATE",
+      "GameSetting.Environment.StartingSeason": "$STARTING_SEASON",
+      "GameSetting.Environment.SeasonLength": "$SEASON_LENGTH",
+      "GameSetting.Environment.DayLength": "$DAY_LENGTH",
+      "GameSetting.Environment.PrecipitationFrequency": "$PRECIPITATION",
+      "GameSetting.Survival.ConsumableEffects": "$CONSUMABLE_EFFECTS",
+      "GameSetting.Survival.PlayerStatsDamage": "$PLAYER_STATS_DAMAGE",
+      "GameSetting.Survival.ColdPenalties": "$COLD_PENALTIES",
+      "GameSetting.Survival.StatRegenerationPenalty": "$REGENERATION_PENALTY",
+      "GameSetting.Survival.ReducedFoodInContainers": $REDUCED_FOOD,
+      "GameSetting.Survival.ReducedAmmoInContainers": $REDUCED_AMMO,
+      "GameSetting.Survival.SingleUseContainers": $SINGLE_USE_CONTAINERS,
+      "GameSetting.Survival.PlayersImmortalMode": $IMMORTAL_PLAYERS,
+      "GameSetting.Survival.CreativeMode": $CREATIVE_MODE,
+      "GameSetting.Survival.BuildingResistance": "$BUILDING_RESISTANCE",
+      "GameSetting.Survival.OneHitToCutTrees": $ONE_HIT_TREES,
+      "GameSetting.Construction.NoCuttingsSpawn": $NO_CUTTINGS,
+      "GameSetting.FreeForm.ForcePlaceFullLoad": $PLACE_FULL_LOAD
+    }
+  }
+  EOF
+  {
+    echo "# Written by PlayHub at every start. One SteamID64 per line."
+    printf '%s\n' "${OWNER_IDS:-}" | grep -oE '[0-9]{17}'
+  } > "$GAME_USERDATA_PATH/ownerswhitelist.txt"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Sons of the Forest Server
+  - field: SERVER_PASSWORD
+    description: At most 40 characters. Leave empty for a public server
+  - field: MAX_PLAYERS
+    default: 8
+    max: 8
+fields:
+  OWNER_IDS:
+    label: Server Owners
+    description: SteamID64 numbers (17 digits), separated by commas. They can kick, ban and make other players admin in the game's pause menu
+  SAVE_SLOT:
+    type: integer
+    label: Save Slot
+    section: World
+    description: An unused slot starts a new world. The others are kept
+    default: 1
+    min: 1
+    max: 99
+  GAME_MODE:
+    label: Game Mode
+    section: World
+    description: Only used when a world is created. Custom uses the Custom Mode settings below
+    enum: [Normal, Hard, HardSurvival, Peaceful, Creative, Custom]
+    enum_labels: {HardSurvival: Hard Survival}
+    default: Normal
+  TREE_REGROWTH:
+    type: boolean
+    label: Trees Grow Back
+    section: World
+    description: While players sleep
+    default: true
+  BUILDING_DAMAGE:
+    type: boolean
+    label: Buildings Can Be Damaged
+    section: World
+    default: true
+  SAVE_INTERVAL:
+    type: integer
+    label: Autosave Interval (seconds)
+    section: Server
+    default: 600
+    min: 60
+    max: 3600
+  IDLE_DAY_SPEED:
+    type: number
+    label: Time Speed Without Players
+    section: Server
+    description: 0 stops time while nobody is playing, 1 is the normal speed
+    default: 0
+    min: 0
+    max: 1
+  ACTIVE_FPS:
+    type: integer
+    label: Server Frame Rate
+    section: Server
+    description: While someone is playing. Lower needs less CPU
+    default: 60
+    min: 10
+    max: 120
+  IDLE_FPS:
+    type: integer
+    label: Server Frame Rate Without Players
+    section: Server
+    default: 5
+    min: 1
+    max: 60
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: "Custom Mode: Players"
+    default: false
+  PVP_DAMAGE:
+    label: Damage Between Players
+    section: "Custom Mode: Players"
+    enum: ["Off", Reduced, Normal]
+    default: Normal
+  IMMORTAL_PLAYERS:
+    type: boolean
+    label: Players Can't Die
+    section: "Custom Mode: Players"
+    default: false
+  CREATIVE_MODE:
+    type: boolean
+    label: Creative Mode
+    section: "Custom Mode: Players"
+    default: false
+  ENEMY_SPAWN:
+    type: boolean
+    label: Enemies
+    section: "Custom Mode: Enemies and Animals"
+    default: true
+  ENEMY_HEALTH:
+    section: "Custom Mode: Enemies and Animals"
+    enum: &level [Low, Normal, High]
+    default: Normal
+  ENEMY_DAMAGE:
+    section: "Custom Mode: Enemies and Animals"
+    enum: *level
+    default: Normal
+  ENEMY_ARMOUR:
+    section: "Custom Mode: Enemies and Animals"
+    enum: *level
+    default: Normal
+  ENEMY_AGGRESSION:
+    section: "Custom Mode: Enemies and Animals"
+    enum: *level
+    default: Normal
+  ENEMY_SEARCH_PARTIES:
+    section: "Custom Mode: Enemies and Animals"
+    description: How often groups of enemies come looking for players
+    enum: *level
+    default: Normal
+  ANIMAL_SPAWN_RATE:
+    section: "Custom Mode: Enemies and Animals"
+    enum: *level
+    default: Normal
+  STARTING_SEASON:
+    section: "Custom Mode: Seasons and Weather"
+    enum: [Spring, Summer, Autumn, Winter]
+    default: Summer
+  SEASON_LENGTH:
+    section: "Custom Mode: Seasons and Weather"
+    enum: &length [Short, Default, Long, Realistic]
+    default: Default
+  DAY_LENGTH:
+    section: "Custom Mode: Seasons and Weather"
+    enum: *length
+    default: Default
+  PRECIPITATION:
+    label: Rain and Snow
+    section: "Custom Mode: Seasons and Weather"
+    enum: [Low, Default, High]
+    default: Default
+  CONSUMABLE_EFFECTS:
+    label: Hunger and Thirst Damage
+    section: "Custom Mode: Survival"
+    enum: [Normal, Hard]
+    default: Normal
+  PLAYER_STATS_DAMAGE:
+    label: Bad Food and Drink Damage
+    section: "Custom Mode: Survival"
+    enum: &penalty ["Off", Normal, Hard]
+    default: "Off"
+  COLD_PENALTIES:
+    label: Cold Penalties
+    section: "Custom Mode: Survival"
+    description: How much cold slows down health and stamina recovery
+    enum: *penalty
+    default: "Off"
+  REGENERATION_PENALTY:
+    label: Slower Recovery
+    section: "Custom Mode: Survival"
+    description: Health and stamina come back more slowly
+    enum: *penalty
+    default: "Off"
+  REDUCED_FOOD:
+    type: boolean
+    label: Less Food in Containers
+    section: "Custom Mode: Survival"
+    default: false
+  REDUCED_AMMO:
+    type: boolean
+    label: Less Ammo in Containers
+    section: "Custom Mode: Survival"
+    default: false
+  SINGLE_USE_CONTAINERS:
+    type: boolean
+    label: Containers Open Only Once
+    section: "Custom Mode: Survival"
+    default: true
+  BUILDING_RESISTANCE:
+    section: "Custom Mode: Building"
+    description: How well buildings withstand attacks
+    enum: *level
+    default: Normal
+  ONE_HIT_TREES:
+    type: boolean
+    label: Cut Trees With One Hit
+    section: "Custom Mode: Building"
+    default: false
+  NO_CUTTINGS:
+    type: boolean
+    label: No Cuttings
+    section: "Custom Mode: Building"
+    description: Building leaves no cut-off pieces behind
+    default: false
+  PLACE_FULL_LOAD:
+    type: boolean
+    label: Place Everything Held at Once
+    section: "Custom Mode: Building"
+    description: Stones, stone floors and wood floors are placed with one click
+    default: false

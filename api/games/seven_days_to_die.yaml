@@ -1,0 +1,517 @@
+# LinuxGSM starts the game with /data/serverfiles/sdtdserver.xml. The game stops
+# on a property it doesn't know, so `setup` rebuilds that file from the game's
+# own serverconfig.xml at every start and carries over what the owner changed.
+# Since version 3 difficulty, day length, blood moons, loot and so on are not
+# properties but one "sandbox code": A, then for each changed option two letters
+# for the option and one for its place in the list of allowed values.
+name: 7 Days to Die
+category: Survival & Sandbox
+note: >-
+  The first start downloads about 14 GB. A new random world takes several more
+  minutes to generate.
+image: ghcr.io/gameservermanagers/gameserver:sdtd
+internal_port: 26900
+protocol: both
+port_env: GAME_PORT
+ports:
+  # The game takes the two ports after its own. Players connect through the second.
+  - {name: steam, port: 26901, protocol: udp, env: STEAM_PORT}
+  - {name: players, port: 26902, protocol: udp, env: PLAYER_PORT}
+status_query: a2s
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 40Gi
+linuxgsm:
+  config: ""
+setup: |
+  cfg=/data/serverfiles/sdtdserver.xml
+  template=/data/serverfiles/serverconfig.xml
+  userdata=/data/.local/share/7DaysToDie
+  want=$(mktemp)
+  prop() { printf '%s\t%s\n' "$1" "$(ph_escape_xml "$2" | tr -d '\t\r\n')" >> "$want"; }
+
+  # sandbox OPTION VALUE DEFAULT ALLOWED...: puts one option in $code. The default leaves $code as it is.
+  sandbox() {
+    option=$1 value=$2 default=$3; shift 3
+    [ -n "$value" ] && [ "$value" != "$default" ] || return 0
+    code=$(awk -v code="$code" -v option="$option" -v value="$value" -v allowed="$*" 'BEGIN {
+      n = split(allowed, list, " ")
+      for (i = 1; i <= n; i++) if (list[i] "" == value "") letter = substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", i, 1)
+      if (letter == "") { print code; exit }
+      out = substr(code, 1, 1)
+      for (i = 2; i + 2 <= length(code); i += 3) if (substr(code, i, 2) != option) out = out substr(code, i, 3)
+      print out option letter
+    }')
+  }
+  case "$DIFFICULTY" in  # the codes of the game's own presets
+    scavenger) code=AAAKABKARDBNB ;;
+    nomad) code=A ;;
+    warrior) code=AAAGABGARJ ;;
+    survivalist) code=AAAEABEARKBNE ;;
+    insane) code=AAADABDARLBNF ;;
+    *) code=AAAJABJACJADJARFBNC ;;
+  esac
+  if [ -n "$SANDBOX_CODE" ]; then
+    custom=$(printf %s "$SANDBOX_CODE" | tr -d ' ' | tr '[:lower:]' '[:upper:]')
+    if printf %s "$custom" | grep -Eq '^A([A-Z]{3})*$'; then code=$custom
+    else echo "PlayHub: the sandbox code is not valid, using the difficulty instead."; fi
+  fi
+  damage="0 25 35 50 65 75 85 100 125 150 200 250 300"
+  loot="0 25 35 50 65 75 85 100 125 150 200 300 400 500"
+  speeds="0 1 2 3 4"
+  sandbox AC "$BLOCK_DAMAGE_PLAYER" difficulty $damage
+  sandbox AS "$XP_MULTIPLIER" 100 0 25 50 75 100 125 150 175 200 300 500
+  sandbox BA "$DEATH_PENALTY" 1 0 1 2 3
+  sandbox BB "$DROP_ON_DEATH" 1 0 1 2 3 4 5 6
+  sandbox BC "$DROP_ON_QUIT" 0 0 1 2 3 4 5
+  sandbox BE "$ENEMY_SPAWNING" true false true
+  sandbox BG "$BLOCK_DAMAGE_ZOMBIES" 100 $damage
+  sandbox BH "$BLOCK_DAMAGE_BLOOD_MOON" 100 $damage
+  sandbox BI "$ZOMBIE_SPEED_DAY" 0 $speeds
+  sandbox BJ "$ZOMBIE_SPEED_NIGHT" 3 $speeds
+  sandbox BK "$ZOMBIE_SPEED_FERAL" 3 $speeds
+  sandbox BL "$ZOMBIE_SPEED_BLOOD_MOON" 3 $speeds
+  sandbox BM "$ZOMBIE_FERAL_SENSE" 0 0 1 2 3
+  sandbox BW "$BLOOD_MOON_FREQUENCY" 7 0 1 2 3 4 5 6 7 8 9 10 14 20 30
+  sandbox BX "$BLOOD_MOON_RANGE" 0 0 1 2 3 4 7 10 14 20
+  sandbox BZ "$BLOOD_MOON_ENEMIES" 8 4 6 8 10 12 16 24 32 64
+  sandbox CA "$AIR_DROPS" 3 0 1 2 3 4 5 6
+  sandbox CD "$BIOME_HAZARDS" true false true
+  sandbox CF "$STORM_FREQUENCY" 100 0 50 100 150 200 300 400 500
+  sandbox CO "$DAY_LENGTH" 60 10 20 30 40 50 60 90 120
+  sandbox CP "$DAYLIGHT_HOURS" 18 0 4 6 8 10 12 14 16 18 20 24
+  sandbox CX "$LOOT_RESPAWN_DAYS" 7 -1 5 7 10 15 20 30 40 50
+  sandbox DA "$LOOT_ABUNDANCE" 100 $loot
+  sandbox GH "$STACK_SIZE" 100 25 50 75 100 125 150 175 200 250 300 400 500
+  prop SandboxCode "$code"
+
+  # The game refuses to start with any other character in this name, or a dot or space at its ends.
+  game_name=$(printf %s "$GAME_NAME" | tr -cd 'A-Za-z0-9_. -' | sed 's/^ *//; s/[ .]*$//')
+  game_name=${game_name:-MyGame}
+  prop GameName "$game_name"
+  prop GameWorld "$GAME_WORLD"
+  prop WorldGenSeed "${WORLD_SEED:-$game_name}"
+  prop WorldGenSize "$WORLD_SIZE"
+
+  prop ServerName "$SERVER_NAME"
+  prop ServerDescription "$SERVER_DESCRIPTION"
+  prop ServerPassword "$SERVER_PASSWORD"
+  prop ServerLoginConfirmationText "$LOGIN_MESSAGE"
+  prop Region "$REGION"
+  prop ServerVisibility "$VISIBILITY"
+  prop ServerMaxPlayerCount "$MAX_PLAYERS"
+  prop ServerAllowCrossplay "$CROSSPLAY"
+  prop EACEnabled "$EAC_ENABLED"
+  prop ServerPort "$GAME_PORT"
+
+  prop PlayerKillingMode "$PVP_MODE"
+  prop PlayerSafeZoneLevel "$SAFE_ZONE_LEVEL"
+  prop PlayerSafeZoneHours "$SAFE_ZONE_HOURS"
+  prop BuildCreate "$CREATIVE_MODE"
+  prop AllowSpawnNearFriend "$SPAWN_NEAR_FRIEND"
+  prop PartySharedKillRange "$PARTY_RANGE"
+  prop BedrollDeadZoneSize "$BEDROLL_ZONE"
+  prop LandClaimCount "$LAND_CLAIM_COUNT"
+  prop LandClaimSize "$LAND_CLAIM_SIZE"
+  prop LandClaimDeadZone "$LAND_CLAIM_DISTANCE"
+  prop LandClaimExpiryTime "$LAND_CLAIM_EXPIRY"
+  prop LandClaimOnlineDurabilityModifier "$LAND_CLAIM_ONLINE"
+  prop LandClaimOfflineDurabilityModifier "$LAND_CLAIM_OFFLINE"
+  prop MaxSpawnedZombies "$MAX_ZOMBIES"
+  prop MaxSpawnedAnimals "$MAX_ANIMALS"
+  prop ServerMaxAllowedViewDistance "$VIEW_DISTANCE"
+  prop MaxChunkAge "$CHUNK_RESET_DAYS"
+
+  # LinuxGSM saves and stops the game through telnet. Without a password it only listens on localhost.
+  prop TelnetEnabled true
+  prop TelnetPort 8081
+  prop TelnetPassword ""
+  prop WebDashboardEnabled false
+  prop AdminFileName serveradmin.xml
+  prop UserDataFolder "$userdata"
+
+  touch "$cfg"
+  awk -v want="$want" -v old="$cfg" '
+    function name(line) {
+      if (line !~ /^[ \t]*<property[ \t]+name="[^"]*"[ \t]+value="[^"]*"/) return ""
+      sub(/^[^"]*"/, "", line); sub(/".*/, "", line); return line
+    }
+    BEGIN {
+      while ((getline line < old) > 0) if ((key = name(line)) != "") {
+        sub(/^[^"]*"[^"]*"[^"]*"/, "", line); sub(/".*/, "", line); value[key] = line
+      }
+      while ((getline line < want) > 0) { tab = index(line, "\t"); value[substr(line, 1, tab - 1)] = substr(line, tab + 1) }
+    }
+    /<\/ServerSettings>/ { print "\t<property name=\"UserDataFolder\" value=\"" value["UserDataFolder"] "\"/>" }
+    {
+      key = name($0)
+      if (key == "UserDataFolder") next
+      if (key != "" && key in value) {
+        rest = $0; sub(/^[^"]*"[^"]*"[^"]*"[^"]*"/, "", rest)
+        print "\t<property name=\"" key "\" value=\"" value[key] "\"" rest
+      } else print
+    }
+  ' "$template" > "$cfg.playhub" && [ -s "$cfg.playhub" ] && cat "$cfg.playhub" > "$cfg"
+  rm -f "$cfg.playhub" "$want"
+
+  # Admins from the form are the ones named PlayHub. Those added in the game are left alone.
+  admins=$userdata/Saves/serveradmin.xml
+  users=$(printf %s "$ADMIN_STEAM_IDS" | tr -c '0-9' '\n' | awk 'length($0) == 17 && !seen[$0]++ {
+    print "    <user platform=\"Steam\" userid=\"" $0 "\" name=\"PlayHub\" permission_level=\"0\" />" }')
+  if [ -n "$users" ] || [ -f "$admins" ]; then
+    mkdir -p "$userdata/Saves"
+    [ -s "$admins" ] || printf '<?xml version="1.0" encoding="UTF-8"?>\n<adminTools>\n  <users>\n  </users>\n</adminTools>\n' > "$admins"
+    USERS="$users" awk '
+      function add() { if (!done && ENVIRON["USERS"] != "") print ENVIRON["USERS"]; done = 1 }
+      /<user .*name="PlayHub"/ { next }
+      /^[ \t]*<users[ \t]*\/>/ { print "  <users>"; add(); print "  </users>"; next }
+      /<\/adminTools>/ && !done { print "  <users>"; add(); print "  </users>" }
+      { print }
+      /^[ \t]*<users>/ { add() }
+    ' "$admins" > "$admins.playhub" && [ -s "$admins.playhub" ] && cat "$admins.playhub" > "$admins"
+    rm -f "$admins.playhub"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub 7 Days to Die Server
+  - field: SERVER_DESCRIPTION
+    default: A 7 Days to Die server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 64
+fields:
+  ADMIN_STEAM_IDS:
+    label: Admins
+    description: SteamID64 numbers (17 digits), separated by commas. They can use all commands in the game's console
+    placeholder: "76561198000000000"
+  LOGIN_MESSAGE:
+    label: Join Message
+    description: Players must confirm it before they join
+  REGION:
+    enum: [NorthAmericaEast, NorthAmericaWest, CentralAmerica, SouthAmerica, Europe, Russia, Asia, MiddleEast, Africa, Oceania]
+    enum_labels: {NorthAmericaEast: North America East, NorthAmericaWest: North America West, CentralAmerica: Central America, SouthAmerica: South America, MiddleEast: Middle East}
+    default: NorthAmericaEast
+  VISIBILITY:
+    type: integer
+    label: Server List
+    enum: [0, 1, 2]
+    enum_labels: {0: Not listed, 1: Friends only, 2: Public}
+    default: 2
+  CROSSPLAY:
+    type: boolean
+    label: Crossplay With Consoles
+    description: Only works with at most 8 players
+    default: false
+  EAC_ENABLED:
+    type: boolean
+    label: Easy Anti-Cheat
+    description: Turn it off for mods that contain code
+    default: true
+
+  GAME_WORLD:
+    label: World
+    section: World
+    description: Another world starts a new game. The old one is kept
+    enum: [Navezgane, RWG, Pregen06k01, Pregen06k02, Pregen08k01, Pregen08k02]
+    enum_labels: {Navezgane: Navezgane (made by hand), RWG: New random world, Pregen06k01: Pregenerated 6k (1), Pregen06k02: Pregenerated 6k (2), Pregen08k01: Pregenerated 8k (1), Pregen08k02: Pregenerated 8k (2)}
+    default: Navezgane
+  WORLD_SEED:
+    label: Random World Seed
+    section: World
+    description: Any text. Empty uses the name of the save
+  WORLD_SIZE:
+    type: integer
+    label: Random World Size
+    section: World
+    description: Larger worlds need more memory and take longer to generate
+    enum: [6144, 8192, 10240]
+    default: 6144
+  GAME_NAME:
+    label: Save Name
+    section: World
+    description: Letters, numbers, spaces, dots, dashes and underscores. A new name starts a new game
+    default: MyGame
+  CHUNK_RESET_DAYS:
+    type: integer
+    label: Reset Unvisited Areas After (days)
+    section: World
+    description: In-game days. Areas with a land claim or bedroll are kept. -1 for never
+    default: -1
+    min: -1
+
+  DIFFICULTY:
+    section: Difficulty
+    description: Sets the damage players and zombies do and how well zombies smell
+    enum: [scavenger, adventurer, nomad, warrior, survivalist, insane]
+    enum_labels: {scavenger: Scavenger (easiest), adventurer: Adventurer, nomad: Nomad, warrior: Warrior, survivalist: True Survivalist, insane: Insane}
+    default: adventurer
+  SANDBOX_CODE:
+    label: Sandbox Code
+    section: Difficulty
+    description: For all other options. Copy it from Sandbox Options in the game's New Game screen. Replaces the difficulty. Settings here that you change from their default still win
+  XP_MULTIPLIER:
+    type: integer
+    label: XP Gain (%)
+    section: Difficulty
+    enum: [0, 25, 50, 75, 100, 125, 150, 175, 200, 300, 500]
+    default: 100
+  BLOCK_DAMAGE_PLAYER:
+    label: Player Block Damage (%)
+    section: Difficulty
+    enum: [difficulty, "0", "25", "35", "50", "65", "75", "85", "100", "125", "150", "200", "250", "300"]
+    enum_labels: {difficulty: Set by difficulty}
+    default: difficulty
+  DEATH_PENALTY:
+    type: integer
+    section: Difficulty
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: None, 1: Lose XP, 2: Stay injured, 3: Permanent death}
+    default: 1
+  DROP_ON_DEATH:
+    type: integer
+    label: Items Dropped on Death
+    section: Difficulty
+    enum: [0, 1, 2, 3, 4, 5, 6]
+    enum_labels: {0: None, 1: Everything, 2: Toolbelt, 3: Backpack, 4: Equipment, 5: Carried items only, 6: Delete everything}
+    default: 1
+  DROP_ON_QUIT:
+    type: integer
+    label: Items Dropped on Leaving
+    section: Difficulty
+    enum: [0, 1, 2, 3, 4, 5]
+    enum_labels: {0: None, 1: Everything, 2: Toolbelt, 3: Backpack, 4: Equipment, 5: Carried items only}
+    default: 0
+  SAFE_ZONE_LEVEL:
+    type: integer
+    label: New Player Protection Up To Level
+    section: Difficulty
+    description: No enemies spawn near players up to this level when they spawn
+    default: 5
+    min: 0
+  SAFE_ZONE_HOURS:
+    type: integer
+    label: New Player Protection (in-game hours)
+    section: Difficulty
+    default: 5
+    min: 0
+  CREATIVE_MODE:
+    type: boolean
+    label: Creative Mode (cheats)
+    section: Difficulty
+    default: false
+
+  DAY_LENGTH:
+    type: integer
+    label: Length of a Day (real minutes)
+    section: Time and Loot
+    enum: [10, 20, 30, 40, 50, 60, 90, 120]
+    default: 60
+  DAYLIGHT_HOURS:
+    type: integer
+    label: Hours of Daylight per Day
+    section: Time and Loot
+    enum: [0, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24]
+    enum_labels: {0: Always night, 24: Always day}
+    default: 18
+  LOOT_ABUNDANCE:
+    type: integer
+    label: Loot Abundance (%)
+    section: Time and Loot
+    enum: [0, 25, 35, 50, 65, 75, 85, 100, 125, 150, 200, 300, 400, 500]
+    default: 100
+  LOOT_RESPAWN_DAYS:
+    type: integer
+    label: Loot Respawns After (days)
+    section: Time and Loot
+    enum: [-1, 5, 7, 10, 15, 20, 30, 40, 50]
+    enum_labels: {-1: Never}
+    default: 7
+  STACK_SIZE:
+    type: integer
+    label: Stack Size (%)
+    section: Time and Loot
+    enum: [25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400, 500]
+    default: 100
+  AIR_DROPS:
+    type: integer
+    label: Air Drops
+    section: Time and Loot
+    enum: [0, 1, 2, 3, 4, 5, 6]
+    enum_labels: {0: "Off", 1: Every day, 2: Every 1 to 3 days, 3: Every 3 days, 4: Every 3 to 7 days, 5: Every 7 days, 6: Every 1 to 7 days}
+    default: 3
+  STORM_FREQUENCY:
+    type: integer
+    label: Storm Frequency (%)
+    section: Time and Loot
+    enum: [0, 50, 100, 150, 200, 300, 400, 500]
+    default: 100
+  BIOME_HAZARDS:
+    type: boolean
+    label: Biome Hazards
+    section: Time and Loot
+    default: true
+
+  ENEMY_SPAWNING:
+    type: boolean
+    label: Zombies Spawn
+    section: Zombies
+    default: true
+  ZOMBIE_SPEED_DAY:
+    type: integer
+    label: Speed by Day
+    section: Zombies
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: &speeds {0: Walk, 1: Jog, 2: Run, 3: Sprint, 4: Nightmare}
+    default: 0
+  ZOMBIE_SPEED_NIGHT:
+    type: integer
+    label: Speed at Night
+    section: Zombies
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: *speeds
+    default: 3
+  ZOMBIE_SPEED_FERAL:
+    type: integer
+    label: Speed of Feral Zombies
+    section: Zombies
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: *speeds
+    default: 3
+  ZOMBIE_SPEED_BLOOD_MOON:
+    type: integer
+    label: Speed on Blood Moons
+    section: Zombies
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: *speeds
+    default: 3
+  ZOMBIE_FERAL_SENSE:
+    type: integer
+    label: Feral Sense
+    section: Zombies
+    description: Zombies notice players from further away
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: "Off", 1: By day, 2: At night, 3: Always}
+    default: 0
+  BLOCK_DAMAGE_ZOMBIES:
+    type: integer
+    label: Block Damage (%)
+    section: Zombies
+    enum: [0, 25, 35, 50, 65, 75, 85, 100, 125, 150, 200, 250, 300]
+    default: 100
+  BLOCK_DAMAGE_BLOOD_MOON:
+    type: integer
+    label: Block Damage on Blood Moons (%)
+    section: Zombies
+    enum: [0, 25, 35, 50, 65, 75, 85, 100, 125, 150, 200, 250, 300]
+    default: 100
+  BLOOD_MOON_FREQUENCY:
+    type: integer
+    label: Days Between Blood Moons
+    section: Zombies
+    enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 20, 30]
+    enum_labels: {0: No blood moons}
+    default: 7
+  BLOOD_MOON_RANGE:
+    type: integer
+    label: Random Blood Moon Delay (days)
+    section: Zombies
+    enum: [0, 1, 2, 3, 4, 7, 10, 14, 20]
+    default: 0
+  BLOOD_MOON_ENEMIES:
+    type: integer
+    label: Blood Moon Zombies per Player
+    section: Zombies
+    description: High numbers need a fast processor
+    enum: [4, 6, 8, 10, 12, 16, 24, 32, 64]
+    default: 8
+
+  PVP_MODE:
+    type: integer
+    label: Player Killing
+    section: Players and Land Claims
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Nobody, 1: Allies only, 2: Strangers only, 3: Everyone}
+    default: 3
+  SPAWN_NEAR_FRIEND:
+    type: integer
+    label: New Players Can Start Near a Friend
+    section: Players and Land Claims
+    enum: [0, 1, 2]
+    enum_labels: {0: Never, 1: Always, 2: Only in the forest}
+    default: 2
+  PARTY_RANGE:
+    type: integer
+    label: Party Shared XP Distance
+    section: Players and Land Claims
+    default: 100
+    min: 0
+  BEDROLL_ZONE:
+    type: integer
+    label: Bedroll Safe Area (blocks)
+    section: Players and Land Claims
+    description: No zombies spawn this close to a bedroll
+    default: 15
+    min: 0
+  LAND_CLAIM_COUNT:
+    type: integer
+    label: Land Claims per Player
+    section: Players and Land Claims
+    default: 5
+    min: 0
+  LAND_CLAIM_SIZE:
+    type: integer
+    label: Land Claim Size (blocks)
+    section: Players and Land Claims
+    default: 41
+    min: 1
+  LAND_CLAIM_DISTANCE:
+    type: integer
+    label: Distance Between Land Claims (blocks)
+    section: Players and Land Claims
+    default: 30
+    min: 0
+  LAND_CLAIM_EXPIRY:
+    type: integer
+    label: Land Claims Expire After (days offline)
+    section: Players and Land Claims
+    default: 7
+    min: 0
+  LAND_CLAIM_ONLINE:
+    type: integer
+    label: Claimed Block Strength, Owner Online
+    section: Players and Land Claims
+    description: Times the normal strength. 0 for unbreakable
+    default: 4
+    min: 0
+  LAND_CLAIM_OFFLINE:
+    type: integer
+    label: Claimed Block Strength, Owner Offline
+    section: Players and Land Claims
+    description: Times the normal strength. 0 for unbreakable
+    default: 4
+    min: 0
+
+  MAX_ZOMBIES:
+    type: integer
+    label: Max Zombies
+    section: Performance
+    description: On the whole map. High numbers need a fast processor
+    default: 64
+    min: 0
+  MAX_ANIMALS:
+    type: integer
+    label: Max Animals
+    section: Performance
+    default: 50
+    min: 0
+  VIEW_DISTANCE:
+    type: integer
+    label: Max View Distance
+    section: Performance
+    description: Higher values use much more memory
+    default: 12
+    min: 6
+    max: 12

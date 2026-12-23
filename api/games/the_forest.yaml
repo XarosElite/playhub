@@ -1,0 +1,180 @@
+# The game only exists for Windows and runs under Wine in this image, which has
+# env vars for a few settings only. So `setup` writes the whole config file, and
+# SERVER_SETTINGS_MODE keeps the image from changing it. The game only reads the
+# file, and stops on a key that is in it twice.
+name: The Forest
+category: Survival & Sandbox
+image: jammsen/the-forest-dedicated-server:latest
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+  - {name: steam, port: 8766, protocol: udp, env: STEAM_PORT}
+status_query: a2s
+status_port: query
+data_path: /theforest
+resources:
+  cpu_request: "1"
+  memory_request: 3Gi
+  memory_limit: 6Gi
+  storage: 10Gi
+env:
+  SERVER_SETTINGS_MODE: manual
+  # The game puts the folder names right behind this, so it needs the last slash.
+  GAME_SAVEGAME_PATH: /theforest/saves/
+  # The image doesn't start without a token and prints it to the log. The game
+  # doesn't need one, and reads the real one (STEAM_TOKEN) from its config file.
+  SERVER_STEAM_ACCOUNT_TOKEN: see-config-file
+entrypoint: [/entrypoint.sh, /scripts/servermanager.sh]
+setup: |
+  cfg=/theforest/config/config.cfg
+  mkdir -p "${cfg%/*}"
+  : > "$cfg"
+  tf() { printf '%s %s\n' "$1" "$(printf %s "$2" | tr -d '\r\n')" >> "$cfg"; }
+  ip=$(hostname -I | tr ' ' '\n' | grep -m 1 -F .)
+  tf serverIP "${ip:-0.0.0.0}"
+  tf serverGamePort "$GAME_PORT"
+  tf serverQueryPort "$QUERY_PORT"
+  tf serverSteamPort "$STEAM_PORT"
+  tf serverName "$SERVER_NAME"
+  tf serverPassword "$JOIN_PASSWORD"
+  tf serverPasswordAdmin "$ADMIN_LOGIN"
+  tf serverSteamAccount "$STEAM_TOKEN"
+  tf serverPlayers "$MAX_PLAYERS"
+  tf enableVAC "$VAC"
+  tf difficulty "$DIFFICULTY"
+  tf initType Continue
+  tf slot "$SAVE_SLOT"
+  tf serverAutoSaveInterval "$AUTOSAVE_MINUTES"
+  tf veganMode "$NO_ENEMIES"
+  tf vegetarianMode "$NO_ENEMIES_BY_DAY"
+  tf realisticPlayerDamage "$REALISTIC_PLAYER_DAMAGE"
+  tf allowBuildingDestruction "$BUILDING_DESTRUCTION"
+  tf treeRegrowMode "$TREE_REGROWTH"
+  tf resetHolesMode "$RESET_HOLES"
+  tf allowEnemiesCreativeMode off
+  tf allowCheats "$ALLOW_CHEATS"
+  tf targetFpsActive "$TARGET_FPS"
+  tf targetFpsIdle "$IDLE_FPS"
+  tf showLogs off
+  # Unset, these have default passwords in the image, which it refuses to start with.
+  export SERVER_PASSWORD= ADMIN_PASSWORD=
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub The Forest Server
+  - field: SERVER_PASSWORD
+    env: JOIN_PASSWORD
+  - field: ADMIN_PASSWORD
+    env: ADMIN_LOGIN
+    description: Players who enter it when joining become admin. Leave empty for no admins
+  - field: MAX_PLAYERS
+    default: 8
+    min: 2
+    max: 100
+fields:
+  STEAM_TOKEN:
+    type: password
+    label: Steam Server Token
+    description: >-
+      Optional. Gives the server a fixed Steam identity. Create one for app ID
+      242760 at steamcommunity.com/dev/managegameservers
+  VAC:
+    type: boolean
+    label: Valve Anti-Cheat
+    true_value: "on"
+    false_value: "off"
+    default: false
+  DIFFICULTY:
+    type: string
+    section: World
+    description: For new worlds. A saved world keeps the difficulty it was started with
+    enum: [Peaceful, Normal, Hard, HardSurvival]
+    enum_labels: {HardSurvival: Hard Survival}
+    default: Normal
+  SAVE_SLOT:
+    type: integer
+    label: Save Slot
+    section: World
+    description: Each slot holds its own world. An empty slot starts a new one
+    enum: [1, 2, 3, 4, 5]
+    default: 1
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Minutes Between Saves
+    section: World
+    description: >-
+      The world is also saved when the last player leaves, but not when the
+      server is stopped
+    min: 15
+    max: 1440
+    default: 30
+  TREE_REGROWTH:
+    type: boolean
+    label: Trees Grow Back
+    section: World
+    description: 10% of the cut down trees return each time players sleep
+    true_value: "on"
+    false_value: "off"
+    default: false
+  RESET_HOLES:
+    type: boolean
+    label: Close Holes in Buildings
+    section: World
+    description: Closes the holes cut into floors and roofs each time the world is loaded
+    true_value: "on"
+    false_value: "off"
+    default: false
+  NO_ENEMIES:
+    type: boolean
+    label: No Enemies
+    section: Rules
+    true_value: "on"
+    false_value: "off"
+    default: false
+  NO_ENEMIES_BY_DAY:
+    type: boolean
+    label: No Enemies During the Day
+    section: Rules
+    true_value: "on"
+    false_value: "off"
+    default: false
+  BUILDING_DESTRUCTION:
+    type: boolean
+    label: Buildings Can Be Destroyed
+    section: Rules
+    true_value: "on"
+    false_value: "off"
+    default: true
+  REALISTIC_PLAYER_DAMAGE:
+    type: boolean
+    label: Realistic Damage Between Players
+    section: Rules
+    description: Hits do up to 3 times as much damage to other players
+    true_value: "on"
+    false_value: "off"
+    default: false
+  ALLOW_CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Rules
+    description: Players can use the game's debug console
+    true_value: "on"
+    false_value: "off"
+    default: false
+  TARGET_FPS:
+    type: integer
+    label: Updates per Second
+    section: Advanced
+    description: Lower uses less CPU
+    min: 10
+    max: 120
+    default: 60
+  IDLE_FPS:
+    type: integer
+    label: Updates per Second When Empty
+    section: Advanced
+    description: Used while nobody is online
+    min: 5
+    max: 120
+    default: 5

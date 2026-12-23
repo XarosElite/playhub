@@ -1,0 +1,11 @@
+{"download_gb": 6, "runs": [
+  ["--restart", "--timeout", "1800", "--ready", "Running Palworld dedicated server on"],
+  ["--timeout", "1800", "--ready", "Running Palworld dedicated server on",
+   "--set", "SERVER_NAME=My \"Best\" & $HOME, a/b", "--set", "ADMIN_PASSWORD=try-only", "--set", "SERVER_PASSWORD=p w$1&/",
+   "--set", "MAX_PLAYERS=64", "--set", "EXP_RATE=2.5", "--set", "PAL_SPAWN=1.5", "--set", "DEATH_PENALTY=All", "--set", "IS_PVP=true",
+   "--set", "ENABLE_FAST_TRAVEL=false", "--set", "CROSSPLAY_PLATFORMS=(Steam)", "--set", "RANDOMIZER_TYPE=Region",
+   "--set", "DENY_TECHNOLOGY_LIST=GrapplingGun, GuildChest", "--set", "COMMUNITY=true",
+   "--exec", "rest-cli settings; echo; rest-cli info; echo; rest-cli metrics",
+   "--exec", "cat /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini",
+   "--exec", "ps ax -o args | grep [P]alServer"]
+]}

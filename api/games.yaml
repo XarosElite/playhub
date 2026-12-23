@@ -35,11 +35,49 @@ minecraft:
   protocol: tcp
   data_path: /data
   status_query: minecraft
-  # The image gives Java a 1 GB heap; the rest is for Java itself and the file cache.
+  # The request fits the default 1 GB heap (MEMORY), the limit the largest one:
+  # Java needs up to 2 GB on top of its heap.
   resources:
     cpu_request: 500m
     memory_request: 1536Mi
-    memory_limit: 3Gi
+    memory_limit: 8Gi
+  entrypoint: [/image/scripts/start]
+  setup: |
+    # An unset variable leaves the old value in server.properties, an empty one clears it.
+    export SEED="${SEED-}" RESOURCE_PACK="${RESOURCE_PACK-}" RESOURCE_PACK_SHA1="${RESOURCE_PACK_SHA1-}"
+    # Likewise, these must be empty rather than unset for the files of an earlier list to be removed.
+    [ ! -e /data/.modrinth-manifest.json ] || export MODRINTH_PROJECTS="${MODRINTH_PROJECTS-}"
+    if [ -e /data/mods/.var-list-manifest.json ] || [ -e /data/plugins/.var-list-manifest.json ]; then
+        export MODS="${MODS-}"
+    fi
+    if [ -n "$LOADER_VERSION" ]; then
+        export FABRIC_LOADER_VERSION="$LOADER_VERSION" QUILT_LOADER_VERSION="$LOADER_VERSION"
+        export FORGE_VERSION="$LOADER_VERSION" NEOFORGE_VERSION="$LOADER_VERSION"
+    fi
+    # Some settings are game rules, set with commands once the server is up. They
+    # were renamed in 1.21.11, and four of them were in server.properties until 1.21.9.
+    names=new moved=yes
+    case "$VERSION" in
+        1.21.11) ;;
+        1.21.9 | 1.21.10) names=old ;;
+        1.*) names=old moved= ;;
+        *) case "$TYPE" in MODRINTH | AUTO_CURSEFORGE) names="new old" ;; esac ;;  # the modpack decides
+    esac
+    rule() {  # rule NEW_NAME OLD_NAME VALUE
+        [ -n "$3" ] || return 0
+        case "$names" in *new*) RCON_CMDS_STARTUP="${RCON_CMDS_STARTUP}gamerule $1 $3\n" ;; esac
+        case "$names" in *old*) [ "$names" != old ] && [ "$1" = "$2" ] || RCON_CMDS_STARTUP="${RCON_CMDS_STARTUP}gamerule $2 $3\n" ;; esac
+    }
+    if [ -n "$moved" ]; then
+        rule pvp pvp "$PVP"
+        rule command_blocks_work commandBlocksEnabled "$ENABLE_COMMAND_BLOCK"
+        rule spawn_monsters spawnMonsters "$SPAWN_MONSTERS"
+        rule allow_entering_nether_using_portals allowEnteringNetherUsingPortals "$ALLOW_NETHER"
+    fi
+    rule keep_inventory keepInventory "$KEEP_INVENTORY"
+    rule mob_griefing mobGriefing "$MOB_GRIEFING"
+    rule players_sleeping_percentage playersSleepingPercentage "$PLAYERS_SLEEPING_PERCENTAGE"
+    export RCON_CMDS_STARTUP="${RCON_CMDS_STARTUP%\\n}"
   common_fields:
     - MAX_PLAYERS
   fields:
@@ -49,71 +87,780 @@ minecraft:
       description: Required by the server to start
       default: true
       required: true
+    MOTD:
+      label: Server Message
+      description: Shown below the server's name in the server list. Colors work with § codes
+      default: A Minecraft Server
+    VERSION:
+      label: Minecraft Version
+      description: LATEST, SNAPSHOT or a version such as 1.21.11. A world can't go back to an older version
+      default: LATEST
+    TYPE:
+      label: Server Type
+      description: Paper and Purpur run plugins, the others mods. Back up the world before changing it
+      enum: [VANILLA, PAPER, PURPUR, FABRIC, QUILT, FORGE, NEOFORGE, MODRINTH, AUTO_CURSEFORGE]
+      enum_labels:
+        VANILLA: Vanilla
+        PAPER: Paper
+        PURPUR: Purpur
+        FABRIC: Fabric
+        QUILT: Quilt
+        FORGE: Forge
+        NEOFORGE: NeoForge
+        MODRINTH: Modrinth modpack
+        AUTO_CURSEFORGE: CurseForge modpack
+      default: VANILLA
+    MEMORY:
+      env: MAX_MEMORY
+      label: Memory for Java
+      description: 2 GB or more for many players, 4 GB or more for modpacks. The server uses up to 2 GB on top
+      enum: [1G, 2G, 3G, 4G, 5G, 6G]
+      enum_labels: {1G: 1 GB, 2G: 2 GB, 3G: 3 GB, 4G: 4 GB, 5G: 5 GB, 6G: 6 GB}
+      default: 1G
+
     MODE:
       type: string
       label: Game Mode
+      section: Gameplay
       enum: [survival, creative, adventure, spectator]
       default: survival
+    FORCE_GAMEMODE:
+      type: boolean
+      label: Force Game Mode
+      section: Gameplay
+      description: Put players back in the game mode above whenever they join
+      default: false
+    DIFFICULTY:
+      section: Gameplay
+      enum: [peaceful, easy, normal, hard]
+      default: easy
+    HARDCORE:
+      type: boolean
+      section: Gameplay
+      description: Players who die can only watch. Sets the difficulty to hard
+      default: false
     PVP:
       type: boolean
       label: PvP
+      section: Gameplay
       default: true
-    HARDCORE:
+    KEEP_INVENTORY:
+      label: Keep Inventory on Death
+      section: Gameplay
+      description: Leave empty to keep what is set in the game
+      enum: ["true", "false"]
+      enum_labels: {"true": "Yes", "false": "No"}
+    MOB_GRIEFING:
+      label: Mobs Can Change Blocks
+      section: Gameplay
+      description: For example creepers and endermen. Leave empty to keep what is set in the game
+      enum: ["true", "false"]
+      enum_labels: {"true": "Yes", "false": "No"}
+    PLAYERS_SLEEPING_PERCENTAGE:
+      type: integer
+      label: Players Who Must Sleep (%)
+      section: Gameplay
+      description: To skip the night. 0 means one player is enough. Leave empty to keep what is set in the game
+      min: 0
+      max: 100
+    SPAWN_MONSTERS:
       type: boolean
+      section: Gameplay
+      default: true
+    ALLOW_NETHER:
+      type: boolean
+      label: Allow the Nether
+      section: Gameplay
+      default: true
+    ALLOW_FLIGHT:
+      type: boolean
+      section: Gameplay
+      description: Don't kick players who seem to fly. Many mods need this
       default: false
     ENABLE_COMMAND_BLOCK:
       type: boolean
       label: Enable Command Blocks
+      section: Gameplay
       default: false
+
     SEED:
       type: string
       label: World Seed
-      description: Leave empty for a random world
+      section: World
+      description: Leave empty for a random world. Only used when a world is created
     WORLD_TYPE:
       type: string
+      env: LEVEL_TYPE
       label: World Type
+      section: World
+      description: Only used when a world is created
+      enum: [normal, flat, large_biomes, amplified, single_biome_surface]
+      enum_labels:
+        normal: Normal
+        flat: Flat
+        large_biomes: Large Biomes
+        amplified: Amplified
+        single_biome_surface: Single Biome
       default: normal
+    GENERATE_STRUCTURES:
+      type: boolean
+      section: World
+      description: Villages, strongholds and so on, in newly explored areas
+      default: true
+    LEVEL:
+      label: World Folder
+      section: World
+      description: A new name creates a new world and keeps the old one. Leave empty to keep the current one
+      placeholder: world
+    WORLD:
+      label: Import World From
+      section: World
+      description: Link to a zip or tar file of a world. Only used while the world folder doesn't exist
+      placeholder: https://example.com/world.zip
+    MAX_WORLD_SIZE:
+      type: integer
+      label: World Border Distance (blocks)
+      section: World
+      description: How far the world reaches from its center
+      default: 29999984
+      min: 1
+      max: 29999984
+    SPAWN_PROTECTION:
+      type: integer
+      label: Spawn Protection (blocks)
+      section: World
+      description: Only operators can build this close to the spawn point. 0 turns it off
+      default: 16
+      min: 0
+
+    OPS:
+      label: Operators
+      section: Players
+      description: Player names, separated by commas. To remove one, also use /deop in the game
+    ENABLE_WHITELIST:
+      label: Whitelist
+      section: Players
+      description: Only let players on the whitelist join. Always on if there are names below
+      enum: [keep, "true", "false"]
+      enum_labels: {keep: As set in the game, "true": "On", "false": "Off"}
+      default: keep
+    WHITELIST:
+      label: Whitelisted Players
+      section: Players
+      description: Player names, separated by commas. To remove one, also use /whitelist remove in the game
+    ONLINE_MODE:
+      type: boolean
+      label: Check Minecraft Accounts
+      section: Players
+      description: If off, anyone can join under any name, also that of an operator
+      default: true
+    ENFORCE_SECURE_PROFILE:
+      type: boolean
+      label: Require Signed Chat
+      section: Players
+      default: true
+    HIDE_ONLINE_PLAYERS:
+      type: boolean
+      section: Players
+      description: Hide the players' names in the server list
+      default: false
+    PLAYER_IDLE_TIMEOUT:
+      type: integer
+      label: Kick Idle Players After (minutes)
+      section: Players
+      description: 0 turns it off
+      default: 0
+      min: 0
+
+    MODRINTH_PROJECTS:
+      label: Mods or Plugins from Modrinth
+      section: Mods and Plugins
+      description: Names from their web addresses, separated by commas. Vanilla servers can use data packs. The server only starts if each has a file for its version, or a ? after its name
+      placeholder: fabric-api, lithium, simple-voice-chat:2.5.1
+    MODRINTH_DOWNLOAD_DEPENDENCIES:
+      label: Also Download What They Need
+      section: Mods and Plugins
+      enum: [none, required, optional]
+      enum_labels: {none: Nothing, required: Required ones, optional: Required and optional ones}
+      default: required
+    MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE:
+      label: Allowed Releases
+      section: Mods and Plugins
+      enum: [release, beta, alpha]
+      enum_labels: {release: Finished releases, beta: Also betas, alpha: Also betas and alphas}
+      default: release
+    MODS:
+      label: Mods or Plugins from Links
+      section: Mods and Plugins
+      description: Links to jar files, separated by commas
+      placeholder: https://example.com/mod.jar
+    LOADER_VERSION:
+      label: Mod Loader Version
+      section: Mods and Plugins
+      description: Of Fabric, Quilt, Forge or NeoForge. Leave empty for the recommended one
+    MODRINTH_MODPACK:
+      section: Mods and Plugins
+      label: Modrinth Modpack
+      description: Its link or name. Needed for the server type Modrinth modpack
+      placeholder: https://modrinth.com/modpack/cobblemon-fabric
+    CF_PAGE_URL:
+      label: CurseForge Modpack
+      section: Mods and Plugins
+      description: Its link. Needed for the server type CurseForge modpack
+      placeholder: https://www.curseforge.com/minecraft/modpacks/all-the-mods-10
+    CF_API_KEY:
+      type: password
+      label: CurseForge API Key
+      section: Mods and Plugins
+      description: Needed for CurseForge modpacks. Free at console.curseforge.com
+    RESOURCE_PACK:
+      label: Resource Pack
+      section: Mods and Plugins
+      description: Link to a zip file that players are offered when they join
+    RESOURCE_PACK_SHA1:
+      label: Resource Pack SHA-1
+      section: Mods and Plugins
+      description: Lets players download the pack again only when it changed
+    RESOURCE_PACK_ENFORCE:
+      type: boolean
+      label: Require the Resource Pack
+      section: Mods and Plugins
+      default: false
+
+    VIEW_DISTANCE:
+      type: integer
+      label: View Distance (chunks)
+      section: Performance
+      description: Lower values need less memory and CPU
+      default: 10
+      min: 3
+      max: 32
+    SIMULATION_DISTANCE:
+      type: integer
+      label: Simulation Distance (chunks)
+      section: Performance
+      description: How far from players animals move and plants grow
+      default: 10
+      min: 3
+      max: 32
+    ENTITY_BROADCAST_RANGE_PERCENTAGE:
+      type: integer
+      label: Entity View Distance (%)
+      section: Performance
+      description: How far away players see animals, monsters and items
+      default: 100
+      min: 10
+      max: 1000
+    PAUSE_WHEN_EMPTY_SECONDS:
+      type: integer
+      label: Pause When Empty After (seconds)
+      section: Performance
+      description: Stops the game's time while nobody is online. 0 turns it off
+      default: 60
+      min: 0
+    USE_AIKAR_FLAGS:
+      type: boolean
+      label: Use Aikar's Java Flags
+      section: Performance
+      description: Can reduce lag on busy servers with 4 GB or more
+      default: false
   docker_override: {}
 
 palworld:
   category: Survival & Sandbox
   image: thijsvanloef/palworld-server-docker:latest
+  note: Downloads the game on the first start, which takes a few minutes. It needs a lot of memory, 8 GB or more.
   internal_port: 8211
   # Palworld's game port is UDP.
   protocol: udp
+  # The community server list shows the port, so the game listens on the public one.
+  port_env: PORT
   data_path: /palworld
   # Memory use grows the longer the server runs. The developers recommend 16 GB.
   resources:
     cpu_request: "1"
     memory_request: 8Gi
     memory_limit: 16Gi
+    storage: 20Gi
+  entrypoint: [/home/steam/server/init.sh]
+  setup: |
+    export PUBLIC_PORT="$PORT"
+    # The image saves the world on shutdown through the game's local REST API, which needs a password.
+    if [ -z "$ADMIN_PASSWORD" ]; then
+        ADMIN_PASSWORD="$(head -c 256 /dev/urandom | tr -dc A-Za-z0-9 | head -c 24)"
+    fi
+    export ADMIN_PASSWORD
+    # The game's settings file can't hold double quotes, and the image refuses to start with them.
+    export SERVER_NAME="$(printf '%s' "$SERVER_NAME" | tr '"' "'")"
+    export SERVER_DESCRIPTION="$(printf '%s' "$SERVER_DESCRIPTION" | tr '"' "'")"
+    export RANDOMIZER_SEED="$(printf '%s' "$RANDOMIZER_SEED" | tr -d '"')"
+    # A, B becomes ("A","B")
+    ph_list="$(printf '%s' "$DENY_TECHNOLOGY_LIST" | tr -cs 'A-Za-z0-9_' ' ' | sed 's/^ //; s/ $//; s/ /","/g')"
+    export DENY_TECHNOLOGY_LIST="${ph_list:+(\"$ph_list\")}"
   common_fields:
     - SERVER_NAME
     - SERVER_DESCRIPTION
-    - SERVER_PASSWORD
-    - ADMIN_PASSWORD
+    - field: SERVER_PASSWORD
+      description: Leave empty for a public server. Can't contain double quotes.
+    - field: ADMIN_PASSWORD
+      description: For admin commands in the game's chat. Can't contain double quotes.
     - field: MAX_PLAYERS
       env: PLAYERS
       default: 32
   fields:
-    CUSTOM_NAME:
-      type: string
-      label: Custom Name Liv
-    DIFFICULTY:
-      type: string
-      enum: [Casual, Normal, Hard]
-      default: Normal
-    EXP_RATE:
-      type: number
-      label: EXP Rate
-      default: 1.0
-    PAL_SPAWN:
-      type: number
-      label: Pal Spawn Rate
-      default: 1.0
     COMMUNITY:
       type: boolean
       label: Community Server
       description: List the server in the public community browser
+      section: Server
       default: false
+    CROSSPLAY_PLATFORMS:
+      type: string
+      label: Platforms
+      description: Who can join
+      section: Server
+      enum: ["(Steam,Xbox,PS5,Mac)", "(Steam)", "(Steam,Mac)", "(Steam,Xbox)", "(Steam,PS5)", "(Xbox)", "(PS5)"]
+      enum_labels:
+        "(Steam,Xbox,PS5,Mac)": All
+        "(Steam)": Steam only
+        "(Steam,Mac)": Steam and Mac
+        "(Steam,Xbox)": Steam and Xbox
+        "(Steam,PS5)": Steam and PS5
+        "(Xbox)": Xbox only
+        "(PS5)": PS5 only
+      default: "(Steam,Xbox,PS5,Mac)"
+    ALLOW_CLIENT_MOD:
+      type: boolean
+      label: Allow Players with Mods
+      section: Server
+      default: true
+    SHOW_PLAYER_LIST:
+      type: boolean
+      label: Show Player List
+      description: Show who is online in the ESC menu
+      section: Server
+      default: false
+    IS_SHOW_JOIN_LEFT_MESSAGE:
+      type: boolean
+      label: Show Join and Leave Messages
+      section: Server
+      default: true
+    CHAT_POST_LIMIT_PER_MINUTE:
+      type: integer
+      label: Chat Messages per Minute
+      description: The most one player can send
+      section: Server
+      min: 1
+      default: 30
+    ENABLE_VOICE_CHAT:
+      type: boolean
+      label: Voice Chat
+      section: Server
+      default: false
+    DISCORD_WEBHOOK_URL:
+      type: password
+      label: Discord Webhook URL
+      description: Posts to Discord when the server starts or stops and when players join or leave
+      section: Server
+    DAYTIME_SPEEDRATE:
+      type: number
+      label: Day Speed
+      description: Higher makes days shorter
+      section: World
+      min: 0
+      default: 1.0
+    NIGHTTIME_SPEEDRATE:
+      type: number
+      label: Night Speed
+      description: Higher makes nights shorter
+      section: World
+      min: 0
+      default: 1.0
+    EXP_RATE:
+      type: number
+      label: EXP Rate
+      section: World
+      min: 0
+      default: 1.0
+    WORK_SPEED_RATE:
+      type: number
+      label: Work Speed
+      section: World
+      min: 0
+      default: 1.0
+    COLLECTION_DROP_RATE:
+      type: number
+      label: Gathered Items
+      section: World
+      min: 0
+      default: 1.0
+    COLLECTION_OBJECT_HP_RATE:
+      type: number
+      label: Gatherable Object Health
+      section: World
+      min: 0
+      default: 1.0
+    COLLECTION_OBJECT_RESPAWN_SPEED_RATE:
+      type: number
+      label: Gatherable Object Respawn Interval
+      description: Lower makes them come back faster
+      section: World
+      min: 0
+      default: 1.0
+    ENEMY_DROP_ITEM_RATE:
+      type: number
+      label: Items Dropped by Enemies
+      section: World
+      min: 0
+      default: 1.0
+    ITEM_WEIGHT_RATE:
+      type: number
+      label: Item Weight
+      section: World
+      min: 0
+      default: 1.0
+    ITEM_CORRUPTION_MULTIPLIER:
+      type: number
+      label: Food Spoil Speed
+      section: World
+      min: 0
+      default: 1.0
+    EQUIPMENT_DURABILITY_DAMAGE_RATE:
+      type: number
+      label: Equipment Wear
+      section: World
+      min: 0
+      default: 1.0
+    SUPPLY_DROP_SPAN:
+      type: integer
+      label: Minutes Between Supply Drops
+      description: Also applies to meteorites
+      section: World
+      min: 1
+      default: 180
+    ENABLE_INVADER_ENEMY:
+      type: boolean
+      label: Raids on Bases
+      section: World
+      default: true
+    ENABLE_PREDATOR_BOSS_PAL:
+      type: boolean
+      label: Predator Pals
+      section: World
+      default: true
+    ENABLE_FAST_TRAVEL:
+      type: boolean
+      label: Fast Travel
+      section: World
+      default: true
+    IS_START_LOCATION_SELECT_BY_MAP:
+      type: boolean
+      label: Choose Start Location
+      description: New players pick where they start on the map
+      section: World
+      default: false
+    RANDOMIZER_TYPE:
+      type: string
+      label: Randomize Pal Spawns
+      section: World
+      enum: ["None", Region, All]
+      enum_labels:
+        "None": Off
+        "Region": Per region
+        "All": Everywhere
+      default: "None"
+    RANDOMIZER_SEED:
+      type: string
+      label: Randomizer Seed
+      description: Used when Pal spawns are randomized
+      section: World
+    IS_RANDOMIZER_PAL_LEVEL_RANDOM:
+      type: boolean
+      label: Randomize Pal Levels
+      description: Any level anywhere instead of levels that fit the area. Used when Pal spawns are randomized.
+      section: World
+      default: false
+    DEATH_PENALTY:
+      type: string
+      label: Death Penalty
+      description: What players drop when they die
+      section: Players
+      enum: ["None", Item, ItemAndEquipment, All]
+      enum_labels:
+        "None": Nothing
+        "Item": Items except equipment
+        "ItemAndEquipment": Items and equipment
+        "All": Everything and the Pals on their team
+      default: Item
+    HARDCORE:
+      type: boolean
+      label: Hardcore
+      description: Players can't respawn after they die
+      section: Players
+      default: false
+    CHARACTER_RECREATE_IN_HARDCORE:
+      type: boolean
+      label: New Character in Hardcore
+      description: Players can make a new character after they die in hardcore
+      section: Players
+      default: false
+    BLOCK_RESPAWN_TIME:
+      type: number
+      label: Respawn Wait in Seconds
+      section: Players
+      min: 0
+      default: 5.0
+    PLAYER_DAMAGE_RATE_ATTACK:
+      type: number
+      label: Damage Dealt by Players
+      section: Players
+      min: 0
+      default: 1.0
+    PLAYER_DAMAGE_RATE_DEFENSE:
+      type: number
+      label: Damage Taken by Players
+      section: Players
+      min: 0
+      default: 1.0
+    PLAYER_STOMACH_DECREASE_RATE:
+      type: number
+      label: Player Hunger
+      section: Players
+      min: 0
+      default: 1.0
+    PLAYER_STAMINA_DECREASE_RATE:
+      type: number
+      label: Player Stamina Use
+      section: Players
+      min: 0
+      default: 1.0
+    PLAYER_AUTO_HP_REGEN_RATE:
+      type: number
+      label: Player Health Regeneration
+      section: Players
+      min: 0
+      default: 1.0
+    PLAYER_AUTO_HP_REGEN_RATE_IN_SLEEP:
+      type: number
+      label: Player Health Regeneration in Sleep
+      section: Players
+      min: 0
+      default: 1.0
+    EXIST_PLAYER_AFTER_LOGOUT:
+      type: boolean
+      label: Stay in the World After Logout
+      description: Players sleep where they logged out
+      section: Players
+      default: false
+    PAL_SPAWN:
+      type: number
+      label: Pal Spawn Rate
+      description: Higher needs more memory and CPU
+      section: Pals
+      min: 0
+      env: PAL_SPAWN_NUM_RATE
+      default: 1.0
+    PAL_CAPTURE_RATE:
+      type: number
+      label: Pal Capture Rate
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_EGG_DEFAULT_HATCHING_TIME:
+      type: number
+      label: Huge Egg Hatching Hours
+      description: Other eggs take less time
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_DAMAGE_RATE_ATTACK:
+      type: number
+      label: Damage Dealt by Pals
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_DAMAGE_RATE_DEFENSE:
+      type: number
+      label: Damage Taken by Pals
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_STOMACH_DECREASE_RATE:
+      type: number
+      label: Pal Hunger
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_STAMINA_DECREASE_RATE:
+      type: number
+      label: Pal Stamina Use
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_AUTO_HP_REGEN_RATE:
+      type: number
+      label: Pal Health Regeneration
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_AUTO_HP_REGEN_RATE_IN_SLEEP:
+      type: number
+      label: Pal Health Regeneration in the Palbox
+      section: Pals
+      min: 0
+      default: 1.0
+    MONSTER_FARM_ACTION_SPEED_RATE:
+      type: number
+      label: Ranch Production Speed
+      section: Pals
+      min: 0
+      default: 1.0
+    PAL_LOST:
+      type: boolean
+      label: Lose Pals on Death
+      description: Pals that die are gone for good
+      section: Pals
+      default: false
+    ALLOW_GLOBAL_PALBOX_EXPORT:
+      type: boolean
+      label: Save to Global Palbox
+      description: Players can take Pals from here to other worlds
+      section: Pals
+      default: true
+    ALLOW_GLOBAL_PALBOX_IMPORT:
+      type: boolean
+      label: Load from Global Palbox
+      description: Players can bring Pals from other worlds
+      section: Pals
+      default: false
+    GUILD_PLAYER_MAX_NUM:
+      type: integer
+      label: Players per Guild
+      section: Bases & Guilds
+      min: 1
+      default: 20
+    BASE_CAMP_MAX_NUM_IN_GUILD:
+      type: integer
+      label: Bases per Guild
+      description: More bases need more CPU
+      section: Bases & Guilds
+      min: 1
+      max: 10
+      default: 4
+    BASE_CAMP_WORKER_MAX_NUM:
+      type: integer
+      label: Pals per Base
+      description: More Pals need more CPU
+      section: Bases & Guilds
+      min: 1
+      max: 50
+      default: 15
+    MAX_BUILDING_LIMIT_NUM:
+      type: integer
+      label: Buildings per Player
+      description: 0 is unlimited
+      section: Bases & Guilds
+      min: 0
+      default: 0
+    BUILD_AREA_LIMIT:
+      type: boolean
+      label: Protect Fast Travel Points
+      description: Players can't build close to them
+      section: Bases & Guilds
+      default: false
+    BUILD_OBJECT_DAMAGE_RATE:
+      type: number
+      label: Damage to Buildings
+      section: Bases & Guilds
+      min: 0
+      default: 1.0
+    BUILD_OBJECT_DETERIORATION_DAMAGE_RATE:
+      type: number
+      label: Building Decay Speed
+      description: 0 turns decay off
+      section: Bases & Guilds
+      min: 0
+      default: 1.0
+    AUTO_RESET_GUILD_NO_ONLINE_PLAYERS:
+      type: boolean
+      label: Remove Inactive Guilds
+      description: Deletes the buildings and base Pals of guilds nobody logs in for
+      section: Bases & Guilds
+      default: false
+    AUTO_RESET_GUILD_TIME_NO_ONLINE_PLAYERS:
+      type: number
+      label: Hours Until a Guild Is Inactive
+      section: Bases & Guilds
+      min: 1
+      default: 72.0
+    IS_PVP:
+      type: boolean
+      label: PvP
+      description: For full PvP, also turn on the next two settings
+      section: PvP
+      default: false
+    ENABLE_PLAYER_TO_PLAYER_DAMAGE:
+      type: boolean
+      label: Players Can Hurt Each Other
+      section: PvP
+      default: false
+    ENABLE_DEFENSE_OTHER_GUILD_PLAYER:
+      type: boolean
+      label: Bases Defend Against Other Guilds
+      section: PvP
+      default: false
+    ENABLE_FRIENDLY_FIRE:
+      type: boolean
+      label: Friendly Fire
+      section: PvP
+      default: false
+    CAN_PICKUP_OTHER_GUILD_DEATH_PENALTY_DROP:
+      type: boolean
+      label: Loot Other Guilds
+      description: Players can pick up what players of other guilds dropped when they died
+      section: PvP
+      default: false
+    DENY_TECHNOLOGY_LIST:
+      type: string
+      label: Disabled Technologies
+      description: Technology IDs, separated by commas
+      section: Advanced
+      placeholder: "GrapplingGun, GuildChest"
+    DROP_ITEM_MAX_NUM:
+      type: integer
+      label: Dropped Items in the World
+      description: Lower is easier on the server
+      section: Advanced
+      min: 0
+      default: 3000
+    DROP_ITEM_ALIVE_MAX_HOURS:
+      type: number
+      label: Hours Until Dropped Items Vanish
+      section: Advanced
+      min: 0
+      default: 1.0
+    AUTO_SAVE_SPAN:
+      type: number
+      label: Seconds Between Saves
+      section: Advanced
+      min: 10
+      default: 30.0
+    BACKUP_ENABLED:
+      type: boolean
+      label: Daily Backups
+      description: Saves a copy of the world with the server's files every night
+      section: Advanced
+      default: true
+    DELETE_OLD_BACKUPS:
+      type: boolean
+      label: Delete Old Backups
+      section: Advanced
+      default: false
+    OLD_BACKUP_DAYS:
+      type: integer
+      label: Days to Keep Backups
+      description: Used when old backups are deleted
+      section: Advanced
+      min: 1
+      default: 30
   docker_override: {}

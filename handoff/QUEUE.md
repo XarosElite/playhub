@@ -1,0 +1,26 @@
+# Queue (one agent per game, keep ~10 running; prompt = "Read BRIEF.md and follow it exactly. Your game: NAME, type `T`, IMAGE")
+IB = indifferentbroccoli/<x>-server-docker, L:x = LinuxGSM tag x, C = community image, choose best
+NOTE: agents only WRITE; after a report add the type to tests/READY and (re)start `python3 testqueue.py 600` in background; failures: SendMessage the log to the game agent.
+Status: [ ] waiting, [~] running, [x] done (with result)
+[x] quake3 (done by main, RUN OK)
+[t] minecraft [t] minecraft_bedrock [t] valheim [t] palworld [t] seven_days_to_die [t] project_zomboid [t] ark_survival_evolved [~] ark_survival_ascended [t] rust [t] conan_exiles
+[dup of conan_exiles] conan_exiles_enhanced (bOSS images/C) [t] the_forest C [t] sons_of_the_forest C [n] dont_starve_together L:dst [t] humanitz IB [t] v_rising IB:vrising [t] enshrouded IB [t] soulmask IB [~] icarus IB [~] vintage_story IB:vintagestory
+[~] necesse L:nec [~] unturned L:unt [~] hurtworld L:hw [~] craftopia L:ct [~] core_keeper L:ck [~] eco IB [~] bellwright IB (bOSS = Indifferent Broccoli) [ ] windrose IB [ ] factorio C/didstopia [ ] satisfactory IB
+[ ] terraria IB [ ] starbound L:sb [ ] stationeers L:st [ ] colony_survival L:col [ ] mindustry C [ ] openra L:orar [ ] luanti L:luanti [ ] wurm_unlimited L:wurm [ ] rising_world L:rw [ ] avorion L:av
+[ ] star_rupture IB (bOSS = Indifferent Broccoli) [ ] romestead IB (bOSS = Indifferent Broccoli) [ ] counter_strike_2 joedwards32/cs2 [ ] counter_strike_16 L:cs [ ] counter_strike_source L:css [ ] team_fortress_2 L:tf2 [ ] left_4_dead L:l4d [ ] left_4_dead_2 L:l4d2 [ ] insurgency L:ins [ ] insurgency_sandstorm L:inss
+[ ] squad L:squad [ ] squad_44 L:squad44 [ ] arma_3 L:arma3 [ ] arma_reforger L:armar [ ] dayz L:dayz [ ] scp_secret_laboratory IB:scpsl [ ] garrys_mod L:gmod [ ] no_more_room_in_hell L:nmrih [ ] killing_floor L:kf [ ] killing_floor_2 L:kf2
+[ ] unreal_tournament_2004 L:ut2k4 [ ] unreal_tournament_99 L:ut99 [ ] quake_live L:ql [ ] xonotic L:xnt [ ] fistful_of_frags L:fof [ ] codename_cure L:cc [ ] battlefield_1942 L:bf1942 [ ] day_of_defeat_source L:dods [ ] assetto_corsa L:ac [ ] project_cars L:pc
+[ ] project_cars_2 L:pc2 [ ] euro_truck_simulator_2 L:ets2 [ ] american_truck_simulator L:ats [ ] trackmania_2 C [ ] wreckfest C [ ] fivem L:fivem [ ] multi_theft_auto L:mta [ ] san_andreas_multiplayer L:samp [ ] tower_unite L:tu [ ] hytale IB
+[ ] alt_v (IPS-Hosting/game-images) [ ] the_isle L:ti [ ] pavlov_vr L:pvr [ ] barotrauma L:bt [ ] teeworlds L:tw (needs Steam login in LinuxGSM) [ ] sven_coop L:sven [ ] running_with_rifles L:rwr [ ] soldat L:sol [ ] warfork L:wf [ ] zombie_panic_source L:zps
+[ ] zombie_master_reborn L:zmr [ ] hypercharge L:hcu [ ] the_front L:tf
+TESTS TO CHANGE: palworld: internal_port now = public port (test_servers.py: test_palworld_maps_its_udp_port_and_env_names, test_palworld_settings_keep_the_udp_port_and_env_mapping); keep image thijsvanloef (user listed IB image 404). OWNER has stopped container Mypal using that image: never rmi or touch.
+FOLLOW-UP shared: validators/gamevalidators unused leftovers?; pass GAME_PUBLIC_HOST to game containers (bedrock needs its public IP; currently asks ipify itself); bedrock player counts via GET /v1/join.
+LEFTOVER image maybe ours: mcr.microsoft.com/dotnet/sdk:8.0 (check created/last-tag date before removing)
+AFTER ALL: review yamls, fix tests listed by minecraft/palworld agents, run all suites + real k3s, commit (local branch feature/mass-game-support, worktree wt/games), README game list, deployment repo: networkpolicy must allow 10000-10250 TCP+UDP to game pods (port_env games listen on the public port) + each internal_port, LimitRange max storage 50Gi / quota 200Gi. NOT merged, NOT pushed: ask the user.
+- tests wait when disk pressure (io some avg60) > 40: HDD raid is the bottleneck
+- lib fixed: healthcheck off, env values written into common.cfg. conan workaround removed. dup: conan_exiles = Enhanced build?
+- ARK SE run 1 continues outside the queue (HOLD); judge results/ark_survival_evolved.txt, then remove from tests/HOLD for the rest
+- minecraft: PvP/command blocks/monsters/nether follow the form at every start (gamerules via RCON); existing servers: command blocks go OFF on 1.21.9+ unless ticked -> TELL USER. fix test_servers TestCreate exact env
+- several images chown -R at start: fails on NFS with root_squash; check cluster storage class before merge
+- dont_starve_together: needs Klei token; when the queue is quiet run: python3 dst/try_offline.py (offline test, two runs)
+- v_rising (and others running as uid 1000): need volume writable by uid 1000 on k8s; maybe fsGroup: 1000 in kubernetes_backend
