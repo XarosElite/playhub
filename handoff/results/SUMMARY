@@ -34,3 +34,6 @@ left_4_dead_2 6c301d7f69a24f4faaed0ff1735cfb86dbf3963d FAILED runs=[1] 16:43
 squad 1cb73b986b39d9dd196d18da736eac5e6502dc92 FAILED runs=[-2] 17:03
 vintage_story c75aa857fb05c403d5d9be6fcbe0384eb7118fd1 OK runs=[0, 0] 17:15
 no_more_room_in_hell 1cddec73cf8d479d425df374ba165d15942c35de OK runs=[0, 0] 17:20
+insurgency_sandstorm 2857aed857761fa1636d32ea14d164db5982d821 OK runs=[0, 0] 17:23
+insurgency 24abdf9cf773ac5f8096cfaf49be8c36c0dd6434 OK runs=[0, 0] 17:27
+left_4_dead b999cafe902a988e7c722fbdf3624847d966685d OK runs=[0, 0] 17:32
