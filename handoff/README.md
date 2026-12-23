@@ -3,8 +3,8 @@
 Working notes for whoever (person or agent) continues this branch. Delete this folder before merging.
 
 **Goal.** Add the owner's list of about 100 games (`QUEUE.md`) the way Minecraft and Palworld are done: one
-`api/games/<type>.yaml` per game, with the settings a person would want to change. One agent per game, about 10 at a
-time. Agents only write; the real tests run from one queue afterwards, because the test machine has 15 GB RAM and slow
+`api/games/<type>.yaml` per game, with the settings a person would want to change. **No subagents** (owner,
+2026-12-23: too many tokens): one agent, one game at a time. Write first; the real tests run from one queue afterwards, because the test machine has 15 GB RAM and slow
 disks. The owner wants this branch kept pushed to GitHub (the repo is public: no secrets
 or personal details). Never merge without asking: merging to `main` deploys.
 

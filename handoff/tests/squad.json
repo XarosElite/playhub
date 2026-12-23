@@ -1,0 +1,51 @@
+{
+ "download_gb": 14.5,
+ "note": "14.0 GB of game (Steam depot data) for each run with a fresh volume. raw is unchecked because it isn't known whether the game opens it; the exec prints the open ports.",
+ "runs": [
+  [
+   "--restart",
+   "--timeout",
+   "7200",
+   "--unchecked",
+   "raw",
+   "--exec",
+   "cd /data/serverfiles/SquadGame; tr '\\0' ' ' < /proc/$(pgrep -f Binaries/Linux/SquadGameServer | tail -1)/cmdline; echo; echo \"== UDP ports (hex)\"; awk 'NR>1{print $2}' /proc/net/udp /proc/net/udp6 | sort -u; echo \"== config\"; grep -hE '^(ServerName|ServerPassword|MaxPlayers|NumReserved|Tags|MapRotationMode|RandomizeAtStart|AutoTK|FirstLayer|LayerVoteDuration|Seed|// Changed)' ServerConfig/*.cfg; tail -8 ServerConfig/Admins.cfg; cat ServerConfig/MOTD.cfg ServerConfig/LayerRotation.cfg | head -20; ls Plugins/Mods; echo \"== log\"; ls -la Saved/Logs; grep -aiE 'config|layer|password|max ?players|rotation|mod |beacon|tick rate|error' Saved/Logs/SquadGame.log | cut -c1-240 | head -90; grep -E 'VmHWM|VmRSS' /proc/$(pgrep -f Binaries/Linux/SquadGameServer | tail -1)/status"
+  ],
+  [
+   "--timeout",
+   "7200",
+   "--unchecked",
+   "raw",
+   "--set",
+   "SERVER_NAME=Jake's T&st $HOME a/b",
+   "--set",
+   "SERVER_PASSWORD=p&a$s/w",
+   "--set",
+   "MAX_PLAYERS=12",
+   "--set",
+   "RESERVED_SLOTS=2",
+   "--set",
+   "MAP_ROTATION=LayerList",
+   "--set",
+   "RANDOMIZE_AT_START=false",
+   "--set",
+   "LAYERS=Sumari_Seed_v1, Narva_AAS_v1 USA RGF",
+   "--set",
+   "SEED_PLAYERS=4",
+   "--set",
+   "TEAMKILL_BAN_MINUTES=60",
+   "--set",
+   "WELCOME_MESSAGE=Hi & bye | second line",
+   "--set",
+   "SERVER_TAGS=language_en mode_seed",
+   "--set",
+   "ADMIN_STEAM_IDS=76561198000000001",
+   "--set",
+   "TICK_RATE=30",
+   "--set",
+   "WORKSHOP_MODS=3813515660",
+   "--exec",
+   "cd /data/serverfiles/SquadGame; tr '\\0' ' ' < /proc/$(pgrep -f Binaries/Linux/SquadGameServer | tail -1)/cmdline; echo; echo \"== UDP ports (hex)\"; awk 'NR>1{print $2}' /proc/net/udp /proc/net/udp6 | sort -u; echo \"== config\"; grep -hE '^(ServerName|ServerPassword|MaxPlayers|NumReserved|Tags|MapRotationMode|RandomizeAtStart|AutoTK|FirstLayer|LayerVoteDuration|Seed|// Changed)' ServerConfig/*.cfg; tail -8 ServerConfig/Admins.cfg; cat ServerConfig/MOTD.cfg ServerConfig/LayerRotation.cfg | head -20; ls Plugins/Mods; echo \"== log\"; ls -la Saved/Logs; grep -aiE 'config|layer|password|max ?players|rotation|mod |beacon|tick rate|error' Saved/Logs/SquadGame.log | cut -c1-240 | head -90; grep -E 'VmHWM|VmRSS' /proc/$(pgrep -f Binaries/Linux/SquadGameServer | tail -1)/status"
+  ]
+ ]
+}

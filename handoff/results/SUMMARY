@@ -26,3 +26,4 @@ romestead 12777e54ec637f9057b517158d0ab4da93596822 OK runs=[0, 0] 14:35
 rising_world f9ed866348d8cafc9a8e3a4c0c97240a635017ec FAILED runs=[1] 14:53
 stationeers 6b391b1215d1dc238baec24c4e50c95edc8fc495 FAILED runs=[-15] 15:24
 colony_survival 80ca7549c73e9989a4959fad0c75371c5521e1d1 OK runs=[0, 0] 15:45
+openra 53ebd551240df2041ec77037f941d9eda8bbc869 OK runs=[0, 0, 0] 15:55
