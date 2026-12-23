@@ -91,6 +91,19 @@ setup: |
     echo "# Written by PlayHub at every start. One SteamID64 per line."
     printf '%s\n' "${OWNER_IDS:-}" | grep -oE '[0-9]{17}'
   } > "$GAME_USERDATA_PATH/ownerswhitelist.txt"
+  # The image starts the game right after the virtual screen, and it quits if that isn't up yet ("Failed to create
+  # batch mode window"). So the screen is started here. The image leaves one with exactly this command alone.
+  rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1
+  mkdir -p -m 1777 /tmp/.X11-unix
+  gosu steam Xvfb :1 -screen 0 1024x768x24 > /dev/null 2>&1 &
+  for _ in $(seq 120); do [ ! -S /tmp/.X11-unix/X1 ] || break; sleep 1; done
+  # The image would open Wine's settings window for this, and wait for somebody to close it. So would wineboot, with a
+  # question about Mono, without the override.
+  if [ ! -d "$WINEPREFIX/drive_c/windows" ]; then
+      echo "PlayHub: Setting up Wine, which takes a few minutes"
+      chown -R steam:steam "$WINEDATA_PATH"
+      gosu steam sh -c 'mkdir -p "$WINEPREFIX"; HOME=/home/steam WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -i; wineserver -w' > /dev/null 2>&1
+  fi
 common_fields:
   - field: SERVER_NAME
     default: PlayHub Sons of the Forest Server
