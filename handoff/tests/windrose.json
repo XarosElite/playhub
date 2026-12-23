@@ -6,7 +6,7 @@
    "--timeout",
    "3600",
    "--exec",
-   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z WorldDescription.json; done",
+   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z AdditionalRecordFiles/WorldDescription.json; done",
    "--exec",
    "cd /home/steam/server-files; ls -la . R5/Content/Paks; cat windrose_plus.json; grep -iE 'error|warn|port|direct|listen|world|version|preset' R5/Saved/Logs/R5.log | cut -c1-250 | head -60; ps ax -o rss,args | grep -i '[w]indroseserver-win64'; free -m"
   ],
@@ -43,7 +43,7 @@
    "--set",
    "RESTORE_BROKEN_SAVES=false",
    "--exec",
-   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z WorldDescription.json; done",
+   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z AdditionalRecordFiles/WorldDescription.json; done",
    "--exec",
    "cd /home/steam/server-files; ls -la . R5/Content/Paks; cat windrose_plus.json; grep -iE 'error|warn|port|direct|listen|world|version|preset' R5/Saved/Logs/R5.log | cut -c1-250 | head -60; ps ax -o rss,args | grep -i '[w]indroseserver-win64'; free -m"
   ],
@@ -63,7 +63,7 @@
    "--set",
    "COOKING_SPEED=2",
    "--exec",
-   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z WorldDescription.json; done",
+   "cd /home/steam/server-files/R5; jq . ServerDescription.json; for f in $(find Saved -name WorldDescription.json); do echo $f; cat $f; done; find Saved/SaveProfiles -name '*_Latest.zip' | while read z; do echo $z; unzip -p $z AdditionalRecordFiles/WorldDescription.json; done",
    "--exec",
    "cd /home/steam/server-files; ls -la . R5/Content/Paks; cat windrose_plus.json; grep -iE 'error|warn|port|direct|listen|world|version|preset' R5/Saved/Logs/R5.log | cut -c1-250 | head -60; ps ax -o rss,args | grep -i '[w]indroseserver-win64'; free -m"
   ]

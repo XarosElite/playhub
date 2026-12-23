@@ -1,0 +1,549 @@
+# There is no maintained image for current versions, so this is the official server jar on
+# a stock Java image. The server has no config file to write: its settings are console
+# commands. `setup` writes a small script that starts the server, sends it the settings,
+# continues the last game or starts a new one, and saves the game when the server stops.
+name: Mindustry
+category: Building & Simulation
+note: Players need the same game version as the server. The game has no server password, only a whitelist. To become admin, join, then run "console admin add YourName" in the server's terminal
+image: eclipse-temurin:21-jre
+internal_port: 6567
+protocol: both
+# The server tells clients its port, so it has to listen on the public one.
+port_env: GAME_PORT
+data_path: /data
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 2Gi
+entrypoint: [/bin/bash, /usr/local/bin/playhub-mindustry]
+setup: |
+  data=/data cfg=/data/config
+  mkdir -p "$data/server" "$cfg/maps" "$cfg/mods" "$cfg/saves"
+  fetch() { curl -sfL --retry 2 --connect-timeout 20 --max-time 600 -o "$1.part" "$2" && mv "$1.part" "$1" || { rm -f "${1:?}.part"; false; }; }
+  releases=https://github.com/Anuken/Mindustry/releases
+
+  # Without a connection, stay on the version that is there.
+  installed=$(cat "$data/server/version" 2>/dev/null)
+  version=$(printf %s "$GAME_VERSION" | tr -cd 'A-Za-z0-9.-')
+  case "$version" in
+    latest | "") version=$(curl -sfIL --max-time 60 -o /dev/null -w '%{url_effective}' "$releases/latest" | sed -n 's|.*/tag/||p') ;;
+    [0-9]*) version=v$version ;;
+  esac
+  if [ -z "$version" ] || { [ "$version" != "$installed" ] && ! fetch "$data/server/server.jar" "$releases/download/$version/server-release.jar"; }; then
+    echo "PlayHub: game version ${version:-latest} can't be downloaded.${installed:+ Staying on $installed.}"
+    version=$installed
+  fi
+  if [ -z "$version" ]; then sleep 60; exit 1; fi
+  echo "$version" > "$data/server/version"
+  echo "PlayHub: Mindustry $version"
+
+  # Files that come from the settings are named playhub-*, others are left alone.
+  words() { printf %s "$1" | tr ',; \t\r\n' '\n\n\n\n\n\n' | sed '/^$/d'; }
+  tidy() { # tidy FOLDER "NAMES TO KEEP"
+    for old in "${1:?}"/playhub-*; do
+      case " $2 " in *" ${old##*/} "*) ;; *) rm -f "${old:?}" ;; esac
+    done
+  }
+  keep=
+  set -f
+  for url in $(words "$MAP_URLS"); do
+    file=playhub-$(printf %s "$url" | cksum | cut -d' ' -f1).msav
+    if [ ! -s "$cfg/maps/$file" ]; then
+      fetch "$cfg/maps/$file" "$url"
+      # A map is zlib data. Anything else is most likely a web page.
+      [ "$(head -c1 "$cfg/maps/$file" 2>/dev/null)" = x ] || { rm -f "${cfg:?}/maps/${file:?}"; echo "PlayHub: no map found at $url"; continue; }
+    fi
+    keep="$keep $file"
+  done
+  # No built-in map but the PvP ones has an enemy base. Those of the campaign do.
+  if [ "$GAME_MODE" = attack ] && [ -z "$keep" ]; then
+    for map in frontier fungalPass infestedCanyons overgrowth saltFlats; do
+      file=playhub-$version-$map.msav
+      [ -s "$cfg/maps/$file" ] || fetch "$cfg/maps/$file" "https://raw.githubusercontent.com/Anuken/Mindustry/$version/core/assets/maps/serpulo/$map.msav" ||
+        { echo "PlayHub: could not download the map $map"; continue; }
+      keep="$keep $file"
+    done
+  fi
+  set +f; tidy "$cfg/maps" "$keep"; set -f
+  keep=
+  for mod in $(words "$MODS"); do
+    mod=${mod%/}
+    case "$mod" in https://github.com/*/*/*) ;; https://github.com/*) mod=${mod#https://github.com/} ;; esac
+    url=$mod file=playhub-$(printf %s "$mod" | cksum | cut -d' ' -f1)
+    case "$mod" in
+      http://* | https://*)
+        case "$mod" in *.zip) file=$file.zip ;; *) file=$file.jar ;; esac
+        [ ! -s "$cfg/mods/$file" ] || url= ;;
+      *)
+        # Mods written in Java are in the release, which is looked up at each start. Others
+        # are the repository itself.
+        file=$file.jar
+        url=$(curl -sfL --max-time 60 "https://api.github.com/repos/$mod/releases/latest" | grep -oE '"browser_download_url": *"[^"]+\.jar"' | head -n1 | cut -d'"' -f4)
+        [ -n "$url" ] || [ -s "$cfg/mods/$file" ] || url=https://github.com/$mod/archive/HEAD.zip ;;
+    esac
+    if [ -n "$url" ]; then
+      if fetch "$cfg/mods/$file.new" "$url" && [ "$(head -c2 "$cfg/mods/$file.new")" = PK ]; then
+        mv "$cfg/mods/$file.new" "$cfg/mods/$file"
+      else
+        rm -f "${cfg:?}/mods/${file:?}.new"
+        echo "PlayHub: no mod found at $mod"
+      fi
+    fi
+    keep="$keep $file"
+  done
+  set +f; tidy "$cfg/mods" "$keep"
+
+  # For the server's terminal: console COMMAND
+  [ -p /tmp/console ] || mkfifo -m 600 /tmp/console
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" > /tmp/console' 'echo "Sent. The answer is in the log of the server."' > /usr/local/bin/console
+  chmod +x /usr/local/bin/console
+
+  cat > /usr/local/bin/playhub-mindustry <<'END'
+  #!/bin/bash
+  # Settings are sent to the console as they are, so nothing in them may start another line.
+  data=/data cfg=/data/config saves=/data/config/saves
+  cd "$data" || exit 1
+  exec 3<>/tmp/console
+  say() { printf '%s\n' "$*" >&3; }
+  line() { printf %s "$1" | tr '\000-\037' ' '; }
+  words() { printf %s "$1" | tr ',; \t\r\n' '\n\n\n\n\n\n' | tr -cd 'A-Za-z0-9+/=_\n-' | sed '/^$/d'; }
+  ticks() { [ -z "$1" ] || echo "$(($1 * 60))"; }
+
+  # Rules apply to every map. One that isn't set is the map's own choice.
+  rules() {
+    rule() {
+      if [ -n "$2" ] && [ "$2" != map ]; then
+        say "rules add $1 $2"
+        echo "$1" >> "$data/.playhub-rules.new"
+      elif grep -qx "$1" "$data/.playhub-rules" 2>/dev/null; then
+        say "rules remove $1"
+      fi
+    }
+    : > "$data/.playhub-rules.new"
+    rule waveTimer "$WAVE_TIMER"
+    rule waveSpacing "$(ticks "$WAVE_SPACING")"
+    rule initialWaveSpacing "$(ticks "$FIRST_WAVE_DELAY")"
+    rule waitEnemies "$WAIT_ENEMIES"
+    rule winWave "$WIN_WAVE"
+    rule unitDamageMultiplier "$UNIT_DAMAGE"
+    rule unitHealthMultiplier "$UNIT_HEALTH"
+    rule unitBuildSpeedMultiplier "$UNIT_BUILD_SPEED"
+    rule unitCostMultiplier "$UNIT_COST"
+    rule unitCap "$UNIT_CAP"
+    rule blockDamageMultiplier "$BLOCK_DAMAGE"
+    rule blockHealthMultiplier "$BLOCK_HEALTH"
+    rule buildSpeedMultiplier "$BUILD_SPEED"
+    rule buildCostMultiplier "$BUILD_COST"
+    rule deconstructRefundMultiplier "$DECONSTRUCT_REFUND"
+    rule fire "$FIRE"
+    rule reactorExplosions "$REACTOR_EXPLOSIONS"
+    rule schematicsAllowed "$SCHEMATICS"
+    rule possessionAllowed "$UNIT_CONTROL"
+    rule logicUnitBuild "$LOGIC_BUILD"
+    rule logicUnitDeconstruct "$LOGIC_DECONSTRUCT"
+    rule coreCapture "$CORE_CAPTURE"
+    rule fog "$FOG"
+    rule bannedBlocks "$(words "$BANNED_BLOCKS" | awk '{ list = list (NR > 1 ? "," : "") "\"" $0 "\"" } END { if (NR) print "[" list "]" }')"
+    mv "$data/.playhub-rules.new" "$data/.playhub-rules"
+  }
+
+  # players FILE "IDS" ADD-COMMAND REMOVE-COMMAND: those taken out of a setting lose the right again.
+  players() {
+    words "$2" | sort -u > "$1.new"
+    touch "$1"
+    for id in $(comm -23 "$1" "$1.new"); do say "$4 $id"; done
+    for id in $(cat "$1.new"); do say "$3 $id"; done
+    mv "$1.new" "$1"
+  }
+
+  hosting() { grep -qi ":$(printf %04X "$GAME_PORT") " /proc/net/udp /proc/net/udp6 2>/dev/null; }
+  running() { kill -0 "$java" 2>/dev/null; }
+  # within SECONDS COMMAND: whether it succeeds in that time
+  within() {
+    local tries=$1; shift
+    until "$@"; do
+      running && [ -z "$stopping" ] && [ "$tries" -gt 0 ] || return 1
+      tries=$((tries - 1)); sleep 1
+    done
+  }
+  settings_saved() { [ -n "$(find "$cfg/settings.bin" -newer "$data/.playhub-started" 2>/dev/null)" ]; }
+
+  # Newest first, and only those of this map and mode.
+  save_names() {
+    find "$saves" -maxdepth 1 \( -name 'playhub_*.msav' -o -name 'auto_*.msav' \) ! -name '*-backup.msav' \
+      -newer "$data/.playhub-game" -printf '%T@ %f\n' 2>/dev/null | sort -rn | sed 's/^[^ ]* //; s/\.msav$//'
+  }
+
+  start_game() {
+    local save maps map game
+    game=$(line "$START_MAP|$GAME_MODE")
+    if [ "$game" = "$(cat "$data/.playhub-game" 2>/dev/null)" ]; then
+      for save in $(save_names | head -n 3); do
+        echo "PlayHub: continuing $save"
+        say "load $save"
+        if within 90 hosting; then
+          rules  # the save has the rules it was made with
+          return
+        fi
+        [ -z "$stopping" ] && running || return
+        say stop
+      done
+    else
+      printf '%s\n' "$game" > "$data/.playhub-game"
+    fi
+    map=$(line "$START_MAP" | sed 's/^ *//; s/ *$//; s/ /_/g')
+    if [ -n "$map" ]; then
+      say "host $map $GAME_MODE"
+      within 90 hosting && return
+      [ -z "$stopping" ] && running || return
+      echo "PlayHub: could not start the map $START_MAP. Starting another one."
+      say stop
+    fi
+    case "$GAME_MODE" in
+      attack) maps="Frontier Fungal_Pass Infested_Canyons Overgrowth Salt_Flats" ;;
+      pvp) maps="Veins Glacier Passage" ;;
+      *) maps="Maze Fortress Labyrinth Islands Tendrils Ancient_Caldera Wasteland Shattered Fork Triad Mud_Flats Molten_Lake Archipelago Debris_Field Domain" ;;
+    esac
+    [ "$GAME_MODE" != attack ] || [ -z "$MAP_URLS" ] || maps=
+    # A map that isn't there is refused. Veins always is.
+    for map in $(printf '%s\n' $maps | shuf | head -n 2) Veins; do
+      say "host $map $GAME_MODE"
+      within 60 hosting && return
+      [ -z "$stopping" ] && running || return
+      say stop
+    done
+    echo "PlayHub: no map could be started."
+  }
+
+  stop_game() {
+    local save=playhub_$(date +%s) tries old
+    if hosting; then
+      say "save $save"
+      # The server exits after the save, as it does one thing at a time.
+      for tries in $(seq 60); do
+        [ ! -e "$saves/$save.msav" ] && running || break
+        sleep 1
+      done
+    fi
+    say exit
+    for tries in $(seq 40); do running || break; sleep 1; done
+    kill -9 "$java" 2>/dev/null
+    find "$saves" -maxdepth 1 -name 'playhub_*.msav' ! -name '*-backup.msav' -printf '%f\n' | sort -r | tail -n +4 |
+      while read -r old; do rm -f "${saves:?}/${old:?}"; done
+  }
+
+  stopping=
+  trap 'stopping=1' TERM INT
+  touch "$data/.playhub-started"
+  sleep 1
+  TERM=dumb java -XX:MaxRAMPercentage=60 -XX:+UseSerialGC -jar "$data/server/server.jar" <&3 3>&- &
+  java=$!
+
+  say "config port $GAME_PORT"
+  say "config name $(line "$SERVER_NAME")"
+  say "config desc $(line "${SERVER_DESCRIPTION:-off}")"
+  motd=$(printf %s "${MOTD:-off}" | tr -d '\r' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+  say "config motd $(line "$motd")"
+  if [ "${MAX_PLAYERS:-0}" -gt 0 ]; then say "playerlimit $MAX_PLAYERS"; else say "playerlimit off"; fi
+  say "config whitelist $WHITELIST"
+  say "config enableVotekick $VOTEKICK"
+  say "config showConnectMessages $CONNECT_MESSAGES"
+  say "config antiSpam $ANTI_SPAM"
+  say "config messageRateLimit $MESSAGE_RATE_LIMIT"
+  say "config strict $STRICT"
+  say "config allowCustomClients $CUSTOM_CLIENTS"
+  say "config autoPause $AUTO_PAUSE"
+  say "config roundExtraTime $NEXT_MAP_DELAY"
+  say "config autosave true"
+  say "config autosaveSpacing $((AUTOSAVE_MINUTES * 60))"
+  say "config autosaveAmount $AUTOSAVE_COUNT"
+  say "config socketInput false"
+  # In attack mode, most built-in maps would be over at once.
+  if [ "$GAME_MODE" = attack ]; then say "shuffle custom"; else say "shuffle $MAP_ROTATION"; fi
+  rules
+  players "$data/.playhub-whitelist" "$WHITELIST_IDS" "whitelist add" "whitelist remove"
+
+  if within 600 settings_saved; then
+    start_game
+    # The server only takes these during a game.
+    if hosting; then players "$data/.playhub-admins" "$ADMIN_IDS" "admin add" "admin remove"; fi
+  fi
+  while running && [ -z "$stopping" ]; do wait "$java"; done
+  if [ -n "$stopping" ]; then stop_game; exit 0; fi
+  wait "$java"; code=$?
+  echo "PlayHub: the server ended by itself (code $code)."
+  exit "$code"
+  END
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Mindustry Server
+    description: Name players see in their server list. Colors work, such as [red]
+  - field: SERVER_DESCRIPTION
+    description: Shown below the name, up to 100 characters
+  - field: MAX_PLAYERS
+    description: 0 for no limit
+    default: 0
+    min: 0
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players when they join
+  GAME_VERSION:
+    label: Game Version
+    description: Such as 160.9. "latest" updates to the newest stable version at each start
+    default: latest
+  MODS:
+    label: Mods and Plugins
+    description: GitHub repositories (owner/name) or links to jar or zip files, separated by commas. Most mods that add content are needed by players too
+    placeholder: owner/name, https://example.com/plugin.jar
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    description: Changing the mode or the first map starts a new game. Otherwise the last game goes on
+    enum: [survival, attack, pvp, sandbox]
+    enum_labels: {survival: Survival, attack: Attack, pvp: PvP, sandbox: Sandbox}
+    default: survival
+  START_MAP:
+    label: First Map
+    section: Game
+    description: Name of a built-in map or one of your own. Leave empty for a random built-in one that fits the mode. PvP maps are Veins, Glacier and Passage
+    placeholder: Ancient Caldera
+  MAP_URLS:
+    label: Own Maps
+    section: Game
+    description: Links to msav files, separated by commas. In attack mode they need an enemy base. Without any, attack mode uses maps of the campaign
+    placeholder: https://example.com/map.msav
+  MAP_ROTATION:
+    label: Next Maps
+    section: Game
+    description: Which maps follow when a game is over. Attack mode always uses your own maps or those of the campaign
+    enum: [custom, all, builtin]
+    enum_labels: {custom: "Own maps, or built-in if there are none", all: All maps, builtin: Built-in maps}
+    default: custom
+  NEXT_MAP_DELAY:
+    type: integer
+    label: Pause Before the Next Map (seconds)
+    section: Game
+    default: 12
+    min: 1
+    max: 600
+  AUTO_PAUSE:
+    type: boolean
+    label: Pause While Empty
+    section: Game
+    description: Otherwise waves keep coming when nobody is online, and the game may be lost
+    default: false
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Minutes Between Autosaves
+    section: Game
+    default: 5
+    min: 1
+    max: 1440
+  AUTOSAVE_COUNT:
+    type: integer
+    label: Autosaves to Keep
+    section: Game
+    default: 10
+    min: 1
+    max: 100
+
+  WHITELIST:
+    type: boolean
+    label: Only Listed Players
+    section: Players
+    default: false
+  WHITELIST_IDS:
+    label: Allowed Player IDs
+    section: Players
+    description: Separated by commas. A player's ID is in the log after they tried to join, and can only be added from then on
+  ADMIN_IDS:
+    label: Admin Player IDs
+    section: Players
+    description: Separated by commas. The player must have joined once. "console players" in the server's terminal writes the IDs of online players to the log
+  VOTEKICK:
+    type: boolean
+    label: Players Can Vote to Kick
+    section: Players
+    default: true
+  CONNECT_MESSAGES:
+    type: boolean
+    label: Announce Who Joins and Leaves
+    section: Players
+    default: true
+  ANTI_SPAM:
+    type: boolean
+    label: Spam Protection
+    section: Players
+    default: true
+  MESSAGE_RATE_LIMIT:
+    type: integer
+    label: Seconds Between Chat Messages
+    section: Players
+    description: Needs spam protection. 0 for no limit
+    default: 0
+    min: 0
+    max: 3600
+  STRICT:
+    type: boolean
+    label: Strict Checks
+    section: Players
+    description: Corrects impossible movement and refuses a second player with the same ID
+    default: true
+  CUSTOM_CLIENTS:
+    type: boolean
+    label: Allow Modified Game Versions
+    section: Players
+    default: false
+
+  WAVE_TIMER:
+    label: Waves Come by Themselves
+    section: Waves
+    enum: &choice [map, "true", "false"]
+    enum_labels: &choices {map: As in the map and mode, "true": "On", "false": "Off"}
+    default: map
+  WAVE_SPACING:
+    type: integer
+    label: Seconds Between Waves
+    section: Waves
+    description: Leave this or any rule below empty to use the map's own value. A rule you empty later only changes back with the next map
+    min: 1
+    max: 86400
+  FIRST_WAVE_DELAY:
+    type: integer
+    label: Seconds Until the First Wave
+    section: Waves
+    description: 0 for twice the time between waves. Counts from the next map on
+    min: 0
+    max: 86400
+  WAIT_ENEMIES:
+    label: Next Wave Waits Until All Enemies Are Dead
+    section: Waves
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  WIN_WAVE:
+    type: integer
+    label: Waves to Survive to Win
+    section: Waves
+    description: 0 for endless
+    min: 0
+    max: 100000
+
+  UNIT_DAMAGE:
+    type: number
+    label: Unit Damage
+    section: Rules
+    description: 1 is normal, 2 is twice as much. For units of players and enemies
+    min: 0
+    max: 100
+  UNIT_HEALTH:
+    type: number
+    label: Unit Health
+    section: Rules
+    description: For units of players and enemies
+    min: 0.01
+    max: 100
+  UNIT_BUILD_SPEED:
+    type: number
+    label: Unit Production Speed
+    section: Rules
+    min: 0
+    max: 100
+  UNIT_COST:
+    type: number
+    label: Unit Cost
+    section: Rules
+    min: 0
+    max: 100
+  UNIT_CAP:
+    type: integer
+    label: Unit Limit
+    section: Rules
+    description: Per type and team. Cores add to it
+    min: 0
+    max: 10000
+  BLOCK_DAMAGE:
+    type: number
+    label: Turret Damage
+    section: Rules
+    min: 0
+    max: 100
+  BLOCK_HEALTH:
+    type: number
+    label: Building Health
+    section: Rules
+    min: 0.01
+    max: 100
+  BUILD_SPEED:
+    type: number
+    label: Building Speed
+    section: Rules
+    min: 0.01
+    max: 100
+  BUILD_COST:
+    type: number
+    label: Building Cost
+    section: Rules
+    min: 0
+    max: 100
+  DECONSTRUCT_REFUND:
+    type: number
+    label: Refund for Removed Buildings
+    section: Rules
+    description: 0.5 gives back half the cost
+    min: 0
+    max: 1
+  FIRE:
+    label: Fire Spreads
+    section: Rules
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  REACTOR_EXPLOSIONS:
+    type: boolean
+    label: Reactors Explode
+    section: Rules
+    default: false
+  SCHEMATICS:
+    label: Allow Schematics
+    section: Rules
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  UNIT_CONTROL:
+    label: Players Can Control Units
+    section: Rules
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  LOGIC_BUILD:
+    type: boolean
+    label: Processors Can Build With Units
+    section: Rules
+    default: false
+  LOGIC_DECONSTRUCT:
+    type: boolean
+    label: Processors Can Remove Buildings With Units
+    section: Rules
+    default: false
+  CORE_CAPTURE:
+    label: Destroyed Cores Change Sides
+    section: Rules
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  FOG:
+    label: Fog of War
+    section: Rules
+    enum: *choice
+    enum_labels: *choices
+    default: map
+  BANNED_BLOCKS:
+    label: Forbidden Blocks
+    section: Rules
+    description: The game's internal names, separated by commas. Replaces the map's own list
+    placeholder: thorium-reactor, ripple

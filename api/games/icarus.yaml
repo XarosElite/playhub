@@ -67,7 +67,8 @@ setup: |
   ph_ini "$ini" /Script/Icarus.DedicatedServerSettings LoadProspect "$load"
   ph_ini "$ini" /Script/Icarus.DedicatedServerSettings CreateProspect "$create"
   ph_ini "$ini" /Script/Icarus.DedicatedServerSettings ResumeProspect "$resume"
-  unset ADMIN_PASSWORD SERVER_PASSWORD
+  # The image would turn resuming on for any value of RESUME_PROSPECT, also False.
+  unset ADMIN_PASSWORD SERVER_PASSWORD RESUME_PROSPECT
 
   # The image's own stop function finds no single process and so never reaches the game.
   # Under Wine only SIGINT (Ctrl+C) lets a program save and quit; SIGTERM just ends it.
