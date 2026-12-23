@@ -62,7 +62,9 @@ setup: |
   export SERVER_PASSWORD= ADMIN_PASSWORD=
   # TEMPORARY DIAGNOSIS
   sed -i '1a set -x' /scripts/servermanager.sh
-  grep -q FORCED /home/steam/steamcmd/steamcmd.sh || sed -i '1a if [ ! -e /tmp/failed ]; then touch /tmp/failed; "$0" +login anonymous +quit; echo FORCED FAIL; exit 8; fi' /home/steam/steamcmd/steamcmd.sh
+  sed -i '/^chown .*APP_HOME"$/d' /entrypoint.sh
+  [ -e /usr/bin/Xvfb.real ] || mv /usr/bin/Xvfb /usr/bin/Xvfb.real
+  printf '#!/bin/sh\nsleep 60\nexec /usr/bin/Xvfb.real "$@"\n' > /usr/bin/Xvfb; chmod 755 /usr/bin/Xvfb
 common_fields:
   - field: SERVER_NAME
     default: PlayHub The Forest Server

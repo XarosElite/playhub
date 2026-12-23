@@ -1,0 +1,428 @@
+# The game keeps its settings in the world's database (sqlite/wurmlogin.db): one row in SERVERS, and
+# SERVERPROPERTIES. The two worlds come with different ones, and admins can change them in the game, so
+# most fields are empty by default: the database then keeps what it has.
+name: Wurm Unlimited
+category: Survival & Sandbox
+note: Downloads about 200 MB at the first start. Creative and Adventure are separate worlds, and both are kept when you switch
+image: ghcr.io/gameservermanagers/gameserver:wurm
+internal_port: 3724
+protocol: tcp
+port_env: GAME_PORT
+ports:
+  - {name: Query, port: 27016, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: Query
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 8Gi
+  storage: 10Gi
+linuxgsm:
+  # Without a place for server.cfg, LinuxGSM's install fails. The game never reads that file. The
+  # parameters are in playhub-run.sh, where no shell can trip over a quote in the admin password.
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    gamemode="${GAME_WORLD}"
+    maxplayers="${MAX_PLAYERS}"
+    servername="PlayHub"
+    servercfgdir="/data/serverfiles"
+    servercfgfullpath="/data/serverfiles/server.cfg"
+    preexecutable="/bin/bash /data/playhub-run.sh"
+    startparameters=""
+setup: |
+  dir=/data/serverfiles
+  echo '# Not used by the game. PlayHub keeps the settings in the database of the world.' > "$dir/server.cfg"
+
+  # LinuxGSM would copy the world at the first start, which is too late for its settings.
+  world="$dir/${GAME_WORLD:?}"
+  if [ ! -d "$world" ]; then
+      rm -rf "/data/serverfiles/${GAME_WORLD:?}.playhub"
+      cp -R "$dir/dist/$GAME_WORLD" "$world.playhub" && mv "$world.playhub" "$world" || exit 1
+  fi
+
+  # LinuxGSM stops the game with Ctrl+C, which it doesn't save on. It does on the line "shutdown".
+  # Java would take a quarter of the machine's memory, hence -Xmx.
+  (umask 077; touch /data/playhub-run.sh)
+  bash -c 'echo "#!/bin/bash"
+      echo "# Written by PlayHub at every start. Runs the game, and has it save when it is stopped."
+      echo "export _JAVA_OPTIONS=-Xmx${MEMORY_MB}m"
+      printf "set -- \"\$@\""
+      printf " %q" "start=$GAME_WORLD" ip=0.0.0.0 "externalport=$GAME_PORT" "queryport=$QUERY_PORT" loginserver=true
+      [ -z "$ADMIN_PASSWORD" ] || printf " %q" "adminpwd=$ADMIN_PASSWORD"
+      echo' > /data/playhub-run.sh
+  cat >> /data/playhub-run.sh <<'EOF'
+  cd /data/serverfiles || exit 1
+  stopping=
+  trap 'stopping=1' INT TERM
+  trap 'kill -TERM "$game" 2> /dev/null; exit 1' HUP
+  console=$(mktemp -u) && mkfifo -m 600 "$console" && exec 3<> "$console" && rm -f "$console" || exit 1
+  setsid "$@" <&3 &
+  game=$!
+  while kill -0 "$game" 2> /dev/null; do
+      if [ "$stopping" = 1 ]; then
+          stopping=done
+          echo "PlayHub: saving the world and stopping"
+          echo shutdown >&3
+      fi
+      sleep 1
+  done
+  wait "$game"
+  EOF
+
+  python3 - "$world" <<'EOF' || exit 1
+  import json, os, sqlite3, sys
+  world, env = sys.argv[1], os.environ
+  notes = os.path.join(world, "playhub.json")  # what the world had before PlayHub changed it
+  try:
+      with open(notes) as f:
+          before = json.load(f)
+  except (OSError, ValueError):
+      before = {}
+  settings, masters = before.setdefault("settings", {}), before.setdefault("masters", {})
+
+  def text(name):
+      return " ".join(env.get(name, "").split()) or None
+  def number(name, factor=1):
+      value = env.get(name, "")
+      return None if value in ("", "world") else round(float(value) * factor)
+  def decimal(name):
+      return float(env[name]) if env.get(name) else None
+  def switch(name):
+      return {"true": 1, "false": 0}.get(env.get(name))
+  def word(name):
+      return env[name] if env.get(name) in ("true", "false") else None
+
+  columns = {
+      "NAME": text("SERVER_NAME"),
+      "STEAMPW": env.get("SERVER_PASSWORD", ""),
+      "MOTD": text("MOTD"),
+      "MAXPLAYERS": number("MAX_PLAYERS"),
+      "PVP": switch("PVP"),
+      "EPIC": switch("EPIC"),
+      "HOMESERVER": switch("HOME_SERVER"),
+      "KINGDOM": number("HOME_KINGDOM"),
+      "RANDOMSPAWNS": switch("RANDOM_SPAWNS"),
+      "SPAWNPOINTJENNX": number("SPAWN_X"),
+      "SPAWNPOINTJENNY": number("SPAWN_Y"),
+      "SKILLGAINRATE": decimal("SKILL_GAIN_RATE"),
+      "ACTIONTIMER": decimal("ACTION_SPEED"),
+      "CRMOD": decimal("COMBAT_RATING"),
+      "SKILLBASICSTART": decimal("START_CHARACTERISTICS"),
+      "SKILLMINDLOGICSTART": decimal("START_MIND_LOGIC"),
+      "SKILLBODYCONTROLSTART": decimal("START_BODY_CONTROL"),
+      "SKILLFIGHTINGSTART": decimal("START_FIGHTING"),
+      "SKILLOVERALLSTART": decimal("START_OTHER_SKILLS"),
+      "MAXCREATURES": number("MAX_CREATURES"),
+      "PERCENT_AGG_CREATURES": decimal("AGGRESSIVE_PERCENT"),
+      "BREEDING": number("BREEDING_SPEED"),
+      "FIELDGROWTH": number("FIELD_GROWTH_HOURS", 3600000),  # milliseconds
+      "TREEGROWTH": number("TREE_SPREAD"),
+      "TUNNELING": number("MINING_HITS"),
+      "UPKEEP": switch("UPKEEP"),
+      "FREEDEEDS": switch("FREE_DEEDS"),
+      "KINGSMONEY": number("MONEY_POOL", 10000),  # iron coins
+      "TRADERINIT": number("TRADER_START_MONEY", 10000),
+      "TRADERMAX": number("TRADER_MAX_MONEY", 10000),
+  }
+  properties = {
+      "NPCS": word("NPCS"),
+      "ENDGAMEITEMS": word("END_GAME_ITEMS"),
+      "SPYPREVENTION": word("SPY_PREVENTION"),
+      "NEWBIEFRIENDLY": word("NEWBIE_FRIENDLY"),
+  }
+
+  def pick(name, value, now):
+      # An emptied field gets back what the world had, one that was never set stays as it is.
+      if value is None:
+          return settings.pop(name, now)
+      settings.setdefault(name, now)
+      return value
+
+  login = sqlite3.connect(os.path.join(world, "sqlite/wurmlogin.db"), timeout=30)
+  login.row_factory = sqlite3.Row
+  row = login.execute("SELECT * FROM SERVERS WHERE LOCAL=1").fetchone()
+  if row is None:
+      sys.exit("PlayHub: the world's database has no server of its own in it")
+  values = {name: pick(name, value, row[name]) for name, value in columns.items()}
+  login.execute("UPDATE SERVERS SET " + ",".join(f"{name}=?" for name in values) + " WHERE LOCAL=1", [*values.values()])
+  login.execute("CREATE TABLE IF NOT EXISTS SERVERPROPERTIES"
+                " (PROPKEY VARCHAR(50) NOT NULL DEFAULT '', PROPVAL VARCHAR(50) NOT NULL DEFAULT '')")
+  now = {r[0]: r[1] for r in login.execute("SELECT PROPKEY, PROPVAL FROM SERVERPROPERTIES")}
+  wanted = {name: pick(name, value, now.get(name)) for name, value in properties.items()}
+  wanted.update(ENABLE_PNP_PORT_FORWARD="false", AUTO_NETWORKING="false")  # there is no router to ask for ports
+  for name, value in wanted.items():
+      login.execute("DELETE FROM SERVERPROPERTIES WHERE PROPKEY=?", (name,))
+      if value is not None:
+          login.execute("INSERT INTO SERVERPROPERTIES (PROPKEY, PROPVAL) VALUES (?,?)", (name, value))
+
+  # Players are only in the database once they have joined. 5 is the highest power.
+  players = sqlite3.connect(os.path.join(world, "sqlite/wurmplayers.db"), timeout=30)
+  names = {name.lower() for name in env.get("GAME_MASTERS", "").replace(",", " ").split()}
+  for name, power in players.execute("SELECT NAME, POWER FROM PLAYERS").fetchall():
+      key = name.lower()
+      if key in names:
+          masters.setdefault(key, power)
+          players.execute("UPDATE PLAYERS SET POWER=5 WHERE NAME=?", (name,))
+      elif key in masters:
+          players.execute("UPDATE PLAYERS SET POWER=? WHERE NAME=?", (masters.pop(key), name))
+
+  login.commit()
+  players.commit()
+  with open(notes + ".new", "w") as f:
+      json.dump(before, f, indent=1)
+  os.replace(notes + ".new", notes)
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Wurm Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: Unlocks the server settings in the game for whoever knows it. Leave empty to keep them locked
+  - field: MAX_PLAYERS
+    default: 20
+    max: 200
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join. Leave empty for the world's own
+  GAME_MASTERS:
+    label: Game Masters
+    description: Character names, separated by commas. They get all powers at the next start after they first joined
+  MEMORY_MB:
+    type: integer
+    label: Memory for the Game (MB)
+    description: Java needs up to 1 GB on top of it
+    default: 3072
+    min: 1024
+    max: 6144
+
+  GAME_WORLD:
+    label: World
+    section: World
+    description: Creative is peaceful, with one kingdom and fast progress. Adventure is PvP between three kingdoms
+    enum: [Creative, Adventure]
+    default: Creative
+  PVP:
+    label: PvP
+    section: World
+    description: Players can fight and steal from each other. On in Adventure, off in Creative
+    enum: &switch ["world", "true", "false"]
+    enum_labels: &switch_labels {"world": "As the world has it", "true": "On", "false": "Off"}
+    default: "world"
+  EPIC:
+    label: Epic Rules
+    section: World
+    description: Faster skill gain, and missions change the moon Valrei. On in Adventure, off in Creative
+    enum: *switch
+    enum_labels: *switch_labels
+    default: "world"
+  HOME_SERVER:
+    label: One Kingdom Only
+    section: World
+    description: Only the kingdom below can have settlements. On in Creative, off in Adventure
+    enum: *switch
+    enum_labels: *switch_labels
+    default: "world"
+  HOME_KINGDOM:
+    label: Kingdom
+    section: World
+    enum: ["world", "0", "1", "2", "3", "4"]
+    enum_labels: {"world": "As the world has it", "0": "No kingdom", "1": "Jenn-Kellon", "2": "Mol Rehan", "3": "Horde of the Summoned", "4": "Freedom Isles"}
+    default: "world"
+  SPY_PREVENTION:
+    label: Spy Prevention
+    section: World
+    description: Players of different kingdoms can't be online from the same address. Turn off if friends share a connection
+    enum: *switch
+    enum_labels: {"world": "As the world has it (on)", "true": "On", "false": "Off"}
+    default: "world"
+  RANDOM_SPAWNS:
+    label: Random Spawn Points
+    section: World
+    description: New players start in random places. On in Creative, off in Adventure
+    enum: *switch
+    enum_labels: *switch_labels
+    default: "world"
+  SPAWN_X:
+    type: integer
+    label: Spawn Point X
+    section: World
+    description: Tile where new players start, in Adventure only those of Jenn-Kellon
+    placeholder: "200 in Creative, 1758 in Adventure"
+    min: 1
+    max: 2047
+  SPAWN_Y:
+    type: integer
+    label: Spawn Point Y
+    section: World
+    placeholder: "200 in Creative, 892 in Adventure"
+    min: 1
+    max: 2047
+
+  SKILL_GAIN_RATE:
+    type: number
+    label: Skill Gain Rate
+    section: Progress
+    description: Higher is faster
+    placeholder: "10 in Creative, 3 in Adventure"
+    min: 0.01
+    max: 1000
+  ACTION_SPEED:
+    type: number
+    label: Action Speed
+    section: Progress
+    description: Higher makes actions take less time
+    placeholder: "10 in Creative, 3 in Adventure"
+    min: 0.01
+    max: 1000
+  COMBAT_RATING:
+    type: number
+    label: Player Strength
+    section: Progress
+    description: Combat power of players against creatures. Higher is easier
+    placeholder: "3"
+    min: 0.01
+    max: 100
+  START_CHARACTERISTICS:
+    type: number
+    label: Starting Characteristics
+    section: Progress
+    description: Body strength, stamina and the like, for new characters
+    placeholder: "20"
+    min: 1
+    max: 100
+  START_MIND_LOGIC:
+    type: number
+    label: Starting Mind Logic
+    section: Progress
+    description: Used for controlling vehicles
+    placeholder: "25"
+    min: 1
+    max: 100
+  START_BODY_CONTROL:
+    type: number
+    label: Starting Body Control
+    section: Progress
+    description: Used for controlling mounts
+    placeholder: "25"
+    min: 1
+    max: 100
+  START_FIGHTING:
+    type: number
+    label: Starting Fighting Skill
+    section: Progress
+    placeholder: "10"
+    min: 1
+    max: 100
+  START_OTHER_SKILLS:
+    type: number
+    label: Starting Level of Other Skills
+    section: Progress
+    placeholder: "1"
+    min: 1
+    max: 100
+
+  MAX_CREATURES:
+    type: integer
+    label: Max Creatures
+    section: Nature
+    description: More of them need more memory and CPU
+    placeholder: "10000"
+    min: 0
+    max: 100000
+  AGGRESSIVE_PERCENT:
+    type: number
+    label: Aggressive Creatures (%)
+    section: Nature
+    placeholder: "10 in Creative, 30 in Adventure"
+    min: 0
+    max: 100
+  NEWBIE_FRIENDLY:
+    label: No Hard Creatures
+    section: Nature
+    description: Keeps the harder creatures from spawning
+    enum: *switch
+    enum_labels: &switch_labels_off {"world": "As the world has it (off)", "true": "On", "false": "Off"}
+    default: "world"
+  NPCS:
+    label: NPCs
+    section: Nature
+    enum: *switch
+    enum_labels: &switch_labels_on {"world": "As the world has it (on)", "true": "On", "false": "Off"}
+    default: "world"
+  BREEDING_SPEED:
+    type: integer
+    label: Breeding Speed
+    section: Nature
+    description: Higher is faster
+    placeholder: "5 in Creative, 3 in Adventure"
+    min: 1
+    max: 1000
+  FIELD_GROWTH_HOURS:
+    type: number
+    label: Crop Growth (hours)
+    section: Nature
+    description: Hours between two growth checks. Lower is faster
+    placeholder: "1"
+    min: 0.01
+    max: 1000
+  TREE_SPREAD:
+    type: integer
+    label: Tree Spread
+    section: Nature
+    description: New trees and mushrooms appear with a chance of 1 in this number. 0 for none
+    placeholder: "20"
+    min: 0
+    max: 100000
+
+  MINING_HITS:
+    type: integer
+    label: Mining Hits
+    section: Economy
+    description: How often a rock wall has to be mined, at least, before it is gone
+    placeholder: "51 in Creative, 21 in Adventure"
+    min: 1
+    max: 1000
+  FREE_DEEDS:
+    label: Free Settlements
+    section: Economy
+    description: Founding a settlement costs no money
+    enum: *switch
+    enum_labels: *switch_labels_on
+    default: "world"
+  UPKEEP:
+    label: Settlement Upkeep
+    section: Economy
+    description: Settlements need money to last, also while nobody plays
+    enum: *switch
+    enum_labels: *switch_labels_off
+    default: "world"
+  MONEY_POOL:
+    type: integer
+    label: Money Pool (silver)
+    section: Economy
+    description: The money traders are paid from is set to this at every start. 0 leaves it as it is
+    placeholder: "100"
+    min: 0
+    max: 200000
+  TRADER_START_MONEY:
+    type: integer
+    label: Trader Starting Money (silver)
+    section: Economy
+    placeholder: "1"
+    min: 0
+    max: 200000
+  TRADER_MAX_MONEY:
+    type: integer
+    label: Trader Max Money (silver)
+    section: Economy
+    placeholder: "50"
+    min: 0
+    max: 200000
+  END_GAME_ITEMS:
+    label: Artifacts and Huge Altars
+    section: Economy
+    enum: *switch
+    enum_labels: *switch_labels_on
+    default: "world"

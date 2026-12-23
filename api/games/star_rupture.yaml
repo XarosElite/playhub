@@ -1,0 +1,152 @@
+# The Windows server run with Wine. It has very few settings of its own: DSSettings.txt, a password file
+# and some console variables. Its in-game "Manage Server" menu works over TCP on the game port, where
+# anyone can take over the server (see the image's README), so USE_DSSETTINGS turns that off.
+name: StarRupture
+category: Survival & Sandbox
+image: indifferentbroccoli/starrupture-server-docker:latest
+note: Downloads about 3 GB on the first start and needs 25 GB of disk space, so it can take 10 minutes or more. For up to 4 players. Join with the public address and port, as the game can't connect to a local address.
+internal_port: 7777
+protocol: udp
+# Players are sent to the port the server listens on, so it is the public one.
+port_env: DEFAULT_PORT
+data_path: /home/steam/server-files
+status_query: none
+resources:
+  cpu_request: "2"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 40Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  UPDATE_ON_START: "true"
+  USE_DSSETTINGS: "true"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  dir=/home/steam/server-files
+  saved=$dir/StarRupture/Saved
+  # Both are names of files, and the image doesn't escape them.
+  ph_name() { printf %s "$1" | tr -cd 'A-Za-z0-9 _-' | cut -c "1-$2" | sed 's/^ *//; s/ *$//'; }
+  name=$(ph_name "$SESSION_NAME" 20)
+  [ -n "$name" ] || name=StarRuptureServer
+  [ "$name" = "$SESSION_NAME" ] || echo "PlayHub: the world's name can't be used as it is. It is now: $name"
+  export SESSION_NAME="$name"
+  save=$(ph_name "${SAVE_GAME_NAME%.sav}" 100)
+  export SAVE_GAME_NAME="${save:-AutoSave0}.sav"
+  # Starting a new game overwrites the world, so that is only done when it has no saves at all.
+  worlds=$saved/SaveGames/$SESSION_NAME
+  if [ ! -f "$worlds/$SAVE_GAME_NAME" ]; then
+    newest=$(ls -t "$worlds" 2>/dev/null | grep '\.sav$' | head -n 1)
+    [ -z "$newest" ] || echo "PlayHub: there is no save $SAVE_GAME_NAME. Loading the newest one, $newest."
+    SAVE_GAME_NAME=${newest:-$SAVE_GAME_NAME}
+  fi
+  if [ -f "$worlds/$SAVE_GAME_NAME" ]; then
+    export START_NEW_GAME=false LOAD_SAVED_GAME=true
+    echo "PlayHub: loading $SAVE_GAME_NAME of the world $SESSION_NAME."
+  else
+    export START_NEW_GAME=true LOAD_SAVED_GAME=false
+    echo "PlayHub: starting the new world $SESSION_NAME."
+  fi
+  # The game's own default for both is to keep every save.
+  engine=$saved/Config/WindowsServer/Engine.ini
+  ph_ini "$engine" SystemSettings Save.AutoSaveCount "${AUTOSAVES_TO_KEEP:-2147483647}"
+  ph_ini "$engine" SystemSettings Save.ManualSaveCount "${MANUAL_SAVES_TO_KEEP:-2147483647}"
+  # The game wants the password encrypted with its public key, which is in the server's program. The image
+  # would send it to a website for that, and start without a password if the website is down.
+  if [ -n "$SERVER_PASSWORD" ]; then
+    cat > /tmp/playhub-key.pem <<'KEY'
+  -----BEGIN PUBLIC KEY-----
+  MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAs9JtMuzAAm9EKZ1wv2tu
+  CfaTpSpME1NOsxVLKJUjI+Twe7UtqNPsXZa0NXWQAlwMF+8PPrGP5WIRaY0iJ690
+  dwDCtFrigkRnk961T5PbjO0wAyZMwtvW6V6BzP82N66/kDn4Od8DtfVWShzPQNef
+  ISEwKbOz1KlSgUokIlu/H4vALEU1GoH6/vZ+y8/WfpA8QzWPeHf6hB1P1vqUfYHe
+  bAESXy6V/GkRXssck6ZeosHQqs/OhrtyPcymLaQ8G+ajyZRy+alK8wU7pkOygqKO
+  ps2ZOfB+Npyr9YDuXeh4aqVLSiZCmoBZJQvr96g3VBO4pNpTI8fe+HvLA/PNkE8f
+  1+bSrFJq2hso+FVTNClK+ae940vI8SqsxCdcsJ/nZsROZAepJIZuAd4XqydZ6t2D
+  U6zBQp6JUeKEmpFpId+VdJicQKkRWAKRo2JplS6L/RBN3Qxj1OAxLuVEbKG+IkIT
+  EGn8YAWF9fJ9p3f3Oxuf8Wt30UNK60xOkNqqx8WSJ7pJzrF/1/jN9dftzv/heZXp
+  zMg3pnuyDWk3fj9q22E4uz46ouAtfvlewlyf43ClC2mr8tQNdtBv85sXNTYE3xCk
+  JNIhH0aPCcP2FzeFQ+RnaQLjs79oL4TmV8eZrblcNNYIXutY3PpsyNPLekVPGRCy
+  jnG2pziL8n5Q1EXLUaRUovcCAwEAAQ==
+  -----END PUBLIC KEY-----
+  KEY
+    secret=$(printf %s "$SERVER_PASSWORD" | openssl pkeyutl -encrypt -pubin -inkey /tmp/playhub-key.pem -pkeyopt rsa_padding_mode:pkcs1 | base64 -w 0)
+    if [ -z "$secret" ]; then
+      echo "PlayHub: the password could not be set. It may be too long."
+      sleep 60
+      exit 1
+    fi
+    printf '{"password":"%s"}\n' "$secret" > "$dir/PlayerPassword.json"
+  else
+    rm -f "$dir/PlayerPassword.json"
+  fi
+  # The image looks for the game under a name it doesn't have, so it would never be told to stop. Ctrl+C is
+  # what the game expects; it then waits for a running save.
+  if ! grep -q PlayHub /home/steam/server/functions.sh; then
+    cat >> /home/steam/server/functions.sh <<'SCRIPT'
+
+  # Added by PlayHub
+  generate_password_files() { :; }
+  game_pid() {
+    local pid
+    for pid in $(pgrep -f StarRuptureServerEOS); do
+      case "$(readlink "/proc/$pid/exe")" in */wine*) echo "$pid" ;; esac
+    done
+  }
+  shutdown_server() {
+    LogAction "Stopping the server"
+    local pids count=0
+    pids=$(game_pid)
+    [ -z "$pids" ] || kill -INT $pids
+    while [ -n "$(game_pid)" ] && [ $count -lt 60 ]; do sleep 1; count=$((count + 1)); done
+    if [ -n "$(game_pid)" ]; then
+      LogWarn "The server did not stop in time"
+      kill -KILL $(game_pid)
+    else
+      LogSuccess "The server stopped after $count seconds"
+    fi
+    return 0
+  }
+  SCRIPT
+  fi
+  # Checking all 22 GB takes minutes, so only do it when the last download didn't finish.
+  if grep -q '"StateFlags"[[:space:]]*"4"' "$dir/steamapps/appmanifest_3809400.acf" 2>/dev/null; then
+    sed -i 's/^app_update 3809400.*/app_update 3809400/' /home/steam/server/install.scmd
+  else
+    sed -i 's/^app_update 3809400.*/app_update 3809400 validate/' /home/steam/server/install.scmd
+  fi
+common_fields:
+  - SERVER_PASSWORD
+fields:
+  SESSION_NAME:
+    label: World Name
+    section: World
+    description: A new name creates a new world and keeps the old one. Up to 20 letters, digits, spaces, - and _
+    default: StarRuptureServer
+  SAVE_GAME_INTERVAL:
+    type: integer
+    label: Autosave Every (seconds)
+    section: Saves
+    default: 300
+    min: 60
+    max: 3600
+  AUTOSAVES_TO_KEEP:
+    type: integer
+    label: Autosaves to Keep
+    section: Saves
+    description: Older ones are deleted. Leave a number here, or they slowly fill the disk
+    default: 50
+    min: 2
+    max: 1000
+  MANUAL_SAVES_TO_KEEP:
+    type: integer
+    label: Manual Saves to Keep
+    section: Saves
+    description: Saves made from the game's menu. Leave empty to keep all
+    min: 2
+    max: 1000
+  SAVE_GAME_NAME:
+    label: Save to Load
+    section: Saves
+    description: AutoSave0.sav is the latest autosave, higher numbers are older. To go back, enter an older one, restart, then change this back
+    default: AutoSave0.sav

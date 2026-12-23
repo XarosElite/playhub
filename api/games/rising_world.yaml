@@ -104,7 +104,7 @@ setup: |
   rw Server_Admins "$(printf '%s' "$admins" | tr '\n' ';')"
   touch "$dir/whitelist.txt"
   whitelist=$(tr -d '\r' < "$dir/whitelist.txt" | ids whitelist "$WHITELIST_STEAM_IDS")
-  printf '%s\n' "$whitelist" > "$dir/whitelist.txt"
+  { [ -z "$whitelist" ] || printf '%s\n' "$whitelist"; } > "$dir/whitelist.txt"
   rw Server_UseWhitelist "$USE_WHITELIST"
 
   # The game's own timer. PlayHub's lines are a block at the top, the owner's go below it.
@@ -188,7 +188,7 @@ fields:
   WORLD_SEED:
     label: Seed
     section: World
-    description: Only for a new world, like the rest of this section. Empty for a random one
+    description: Only for a new world, like the terrain settings below. Empty for a random one
   WORLD_TYPE:
     label: World Type
     section: World

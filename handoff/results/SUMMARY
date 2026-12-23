@@ -6,3 +6,4 @@ rust 32a3ba3502c40910aecf4d0285d353a0210f88df OK runs=[0, 0] 07:29
 project_zomboid d913a0be7953dff130fa4f3a06554004d33b6e96 OK runs=[0, 0] 07:58
 humanitz 0dd0e218bf9aa9983e715e6c28c5edc9bccf0942 FAILED runs=[1] 08:10
 sons_of_the_forest 4d9096cdf08d9ce9af1b0d6918f4eb3852b1ae91 FAILED runs=[0, 1] 08:14
+v_rising 89ab40c15ef4092cbe213b52176353c95f036867 FAILED runs=[1] 11:18

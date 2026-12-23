@@ -1,0 +1,312 @@
+# LinuxGSM installs the game into /data. The rules are in cstrike/csserver.cfg, which the
+# game runs again at every map change. It has no way to write a " inside a value, so
+# those are removed. The welcome message and the map list get files of their own, because a
+# game update may put back motd.txt and mapcycle.txt.
+name: Counter-Strike 1.6
+category: Shooters
+note: The first start downloads about 1 GB. The server has no bots
+image: ghcr.io/gameservermanagers/gameserver:cs
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP}"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  dir=/data/serverfiles/cstrike
+  cs() { ph_line "$dir/csserver.cfg" "$1" "$1 \"$(printf %s "$2" | tr -d '"\r\n')\""; }
+  cs hostname "$SERVER_NAME"
+  cs sv_password "$SERVER_PASSWORD"
+  cs rcon_password "$ADMIN_PASSWORD"
+  cs sv_contact "$CONTACT"
+  if [ -n "$MOTD" ]; then
+      printf '%s\n' "$MOTD" > "$dir/motd_playhub.txt"
+      cs motdfile motd_playhub.txt
+  else
+      cs motdfile motd.txt
+  fi
+  maps=$(printf %s "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
+  if [ -n "$maps" ]; then
+      printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+      cs mapcyclefile mapcycle_playhub.txt
+  else
+      cs mapcyclefile mapcycle.txt
+  fi
+  cs mp_timelimit "$TIME_LIMIT"
+  cs mp_maxrounds "$MAX_ROUNDS"
+  cs mp_winlimit "$WIN_LIMIT"
+  cs mp_chattime "$CHAT_TIME"
+  cs mp_roundtime "$ROUND_TIME"
+  cs mp_freezetime "$FREEZE_TIME"
+  cs mp_buytime "$BUY_TIME"
+  cs mp_startmoney "$START_MONEY"
+  cs mp_c4timer "$C4_TIMER"
+  cs mp_friendlyfire "$FRIENDLY_FIRE"
+  cs mp_tkpunish "$TK_PUNISH"
+  cs mp_autokick "$AUTO_KICK"
+  cs mp_hostagepenalty "$HOSTAGE_PENALTY"
+  cs mp_limitteams "$LIMIT_TEAMS"
+  cs mp_autoteambalance "$AUTO_BALANCE"
+  cs mp_flashlight "$FLASHLIGHT"
+  cs mp_footsteps "$FOOTSTEPS"
+  cs mp_forcecamera "$SPECTATE_MODE"
+  cs mp_fadetoblack "$FADE_TO_BLACK"
+  cs mp_playerid "$PLAYER_NAMES"
+  cs allow_spectators "$ALLOW_SPECTATORS"
+  cs sv_voiceenable "$VOICE_CHAT"
+  cs sv_alltalk "$ALL_TALK"
+  cs sv_gravity "$GRAVITY"
+  cs sv_airaccelerate "$AIR_ACCELERATE"
+  cs sv_maxspeed "$MAX_SPEED"
+  cs sv_cheats "$CHEATS"
+  cs sv_maxupdaterate "$MAX_UPDATE_RATE"
+  cs sv_timeout "$PLAYER_TIMEOUT"
+  cs sv_allowdownload "$ALLOW_DOWNLOAD"
+  cs sv_downloadurl "$DOWNLOAD_URL"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Counter-Strike Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    label: RCON Password
+    description: For remote administration from the game's console. Leave empty to turn it off
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, may contain HTML. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  START_MAP:
+    label: First Map
+    section: Maps
+    enum: [de_dust2]
+    default: de_dust2
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, for example de_dust2, de_inferno, cs_office. Leave empty for the game's own list
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 20
+    min: 0
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  WIN_LIMIT:
+    type: integer
+    label: Rounds a Team Needs to Win the Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  CHAT_TIME:
+    type: integer
+    label: Scoreboard Time at the End of a Map (seconds)
+    section: Maps
+    default: 10
+    min: 1
+    max: 120
+  ROUND_TIME:
+    type: number
+    label: Round Time (minutes)
+    section: Rounds
+    default: 5
+    min: 1
+    max: 9
+  FREEZE_TIME:
+    type: integer
+    label: Freeze Time (seconds)
+    section: Rounds
+    description: How long players stand still at the start of a round
+    default: 6
+    min: 0
+    max: 60
+  BUY_TIME:
+    type: number
+    label: Buy Time (minutes)
+    section: Rounds
+    default: 1.5
+    min: 0.25
+  START_MONEY:
+    type: integer
+    label: Starting Money
+    section: Rounds
+    default: 800
+    min: 800
+    max: 16000
+  C4_TIMER:
+    type: integer
+    label: Bomb Timer (seconds)
+    section: Rounds
+    default: 45
+    min: 10
+    max: 90
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TK_PUNISH:
+    type: boolean
+    label: Punish Team Killers
+    section: Teams
+    description: They sit out the next round
+    true_value: "1"
+    false_value: "0"
+    default: false
+  AUTO_KICK:
+    type: boolean
+    label: Kick Idle Players and Team Killers
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  HOSTAGE_PENALTY:
+    type: integer
+    label: Hostages a Player May Kill
+    section: Teams
+    description: After that the player is kicked. 0 for no limit
+    default: 13
+    min: 0
+  LIMIT_TEAMS:
+    type: integer
+    label: Largest Team Difference
+    section: Teams
+    description: How many more players one team may have. 0 for no limit
+    default: 2
+    min: 0
+    max: 20
+  AUTO_BALANCE:
+    type: boolean
+    label: Balance Teams Automatically
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FLASHLIGHT:
+    type: boolean
+    label: Allow Flashlights
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  FOOTSTEPS:
+    type: boolean
+    label: Footstep Sounds
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  SPECTATE_MODE:
+    type: integer
+    label: Dead Players May Watch
+    section: Rules
+    enum: [0, 1, 2]
+    enum_labels: {0: Everyone, 1: Their own team, 2: Their own team in first person}
+    default: 0
+  FADE_TO_BLACK:
+    type: boolean
+    label: Black Screen When Dead
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  PLAYER_NAMES:
+    type: integer
+    label: Show Names of Players Aimed At
+    section: Rules
+    enum: [0, 1, 2]
+    enum_labels: {0: Everyone, 1: Own team only, 2: "Off"}
+    default: 0
+  ALLOW_SPECTATORS:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOICE_CHAT:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALL_TALK:
+    type: boolean
+    label: Voice Chat Between Teams
+    section: Rules
+    description: Everyone hears everyone, also the dead
+    true_value: "1"
+    false_value: "0"
+    default: false
+  GRAVITY:
+    type: integer
+    section: Physics
+    default: 800
+    min: 0
+  AIR_ACCELERATE:
+    type: integer
+    label: Air Acceleration
+    section: Physics
+    description: Control in the air. Surf maps usually need 100
+    default: 10
+    min: 0
+  MAX_SPEED:
+    type: integer
+    section: Physics
+    default: 320
+    min: 1
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Physics
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_UPDATE_RATE:
+    type: integer
+    label: Updates per Second
+    section: Connection
+    description: The most a player can get. More is smoother but takes more bandwidth
+    default: 30
+    min: 10
+    max: 100
+  PLAYER_TIMEOUT:
+    type: integer
+    label: Connection Timeout (seconds)
+    section: Connection
+    description: When a player who stopped responding is dropped
+    default: 60
+    min: 5
+  ALLOW_DOWNLOAD:
+    type: boolean
+    label: Send Custom Files to Players
+    section: Connection
+    description: Such as maps they don't have
+    true_value: "1"
+    false_value: "0"
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Connection
+    description: Web address of a copy of the cstrike folder, for faster downloads of custom maps
+    placeholder: http://example.com/cstrike/

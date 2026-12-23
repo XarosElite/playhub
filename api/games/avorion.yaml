@@ -1,0 +1,438 @@
+# LinuxGSM installs the game into /data/serverfiles. Every galaxy has a folder of its own, with its
+# server.ini, admin.xml, whitelist.txt and modconfig.lua: /data/galaxies/<name>/avserver.
+name: Avorion
+category: Survival & Sandbox
+image: ghcr.io/gameservermanagers/gameserver:av
+note: >-
+  Players find the server in the game's server list, by its name. "Join via IP" may not find it, as the game
+  looks for its usual ports there. Leave List Publicly on, and set a password if only friends should join.
+internal_port: 27000
+protocol: both
+port_env: GAME_PORT
+ports:
+  # In this order the query port is three above the game's, as with the game's own ports.
+  - {name: Steam query, port: 27020, protocol: udp, env: STEAM_QUERY_PORT}
+  - {name: Steam, port: 27021, protocol: udp, env: STEAM_PORT}
+  - {name: Query, port: 27003, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: Steam query
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 10Gi
+linuxgsm:
+  # LinuxGSM's fix for Avorion creates the galaxy as ${avdatapath}/${selfname}, so the folder above it has the name.
+  config: |
+    port="${GAME_PORT}"
+    queryport="${STEAM_QUERY_PORT}"
+    steamport="${STEAM_PORT}"
+    avdatapath="/data/galaxies/$(printf %s "${GALAXY_NAME}" | LC_ALL=C tr -c A-Za-z0-9 _)"
+    avgalaxypath="${avdatapath}/${selfname}"
+    servercfgdir="${avgalaxypath}"
+    servercfgfullpath="${servercfgdir}/${servercfg}"
+    mkdir -p "${avdatapath}"
+    startparameters="--galaxy-name ${selfname} --ip ${ip} --datapath ${avdatapath} --query-port ${QUERY_PORT} --steam-query-port ${queryport} --steam-master-port ${steamport}"
+    for adminid in $(printf %s "${ADMIN_STEAM_IDS}" | grep -oE '[0-9]{17}'); do
+      startparameters="${startparameters} --admin ${adminid}"
+    done
+setup: |
+  galaxy="/data/galaxies/$(printf %s "$GALAXY_NAME" | LC_ALL=C tr -c A-Za-z0-9 _)/avserver"
+  cfg="$galaxy/server.ini"
+  mkdir -p "$galaxy" && touch "$cfg" || exit 1
+  # The game itself writes an empty value as KEY=, and takes everything after the = as it is.
+  game() { ph_ini "$cfg" Game "$@"; }
+  system() { ph_ini "$cfg" System "$@"; }
+  net() { ph_ini "$cfg" Networking "$@"; }
+  admin() { ph_ini "$cfg" Administration "$@"; }
+
+  # These two would break a galaxy that has been played.
+  if [ ! -f "$galaxy/.playhub-created" ]; then
+    seed="$(printf %s "$SEED" | LC_ALL=C tr -cd A-Za-z0-9)"
+    [ -n "$seed" ] || seed="$(head -c 1000 /dev/urandom | LC_ALL=C tr -cd A-Za-z0-9 | cut -c1-10)"
+    game Seed "$seed"
+    game Scenario "$SCENARIO"
+    touch "$galaxy/.playhub-created"
+  fi
+
+  net port "$GAME_PORT"
+  net isMultiplayer true
+  net isListed "$PUBLIC_LISTING"
+  net vacSecure "$VAC"
+  admin name "$SERVER_NAME"
+  admin description "$SERVER_DESCRIPTION"
+  admin password "$SERVER_PASSWORD"
+  admin maxPlayers "$MAX_PLAYERS"
+  admin accessListMode "$([ "$WHITELIST" = true ] && echo Whitelist || echo Blacklist)"
+  system saveInterval "$((SAVE_MINUTES * 60))"
+  system aliveSectorsPerPlayer "$ALIVE_SECTORS"
+  system workerThreads "$WORKER_THREADS"
+  system backups "$BACKUPS"
+  # The game never deletes its backups. Those over a week old go, once there is one from the last day.
+  cat > /etc/cron.d/playhub-backups <<'EOF'
+  30 * * * * linuxgsm cd /data/.avorion/backups 2>/dev/null && [ -n "$(find . -type f -mmin -1440 | head -n 1)" ] && find . -type f -mtime +7 -delete
+  EOF
+
+  game motd "$MOTD"
+  game sameStartSector "$SAME_START_SECTOR"
+  game Difficulty "$DIFFICULTY"
+  game InfiniteResources "$([ "$SCENARIO" = 0 ] && echo true || echo "$INFINITE_RESOURCES")"
+  game StartingResources "$STARTING_RESOURCES"
+  game PlayerToPlayerDamage "$PVP"
+  game CollisionDamage "$COLLISION_DAMAGE"
+  if [ -n "$NPC_DAMAGE" ]; then
+    game DamageMultiplier "$NPC_DAMAGE"
+  else
+    sed -i '/^DamageMultiplier *=/d' "$cfg"  # the game adds it again with its default
+  fi
+  game PermaDestruction "$PERMA_DESTRUCTION"
+  game BoardingAllowed "$BOARDING"
+  game LogoutInvincibility "$LOGOUT_INVINCIBILITY"
+  game LogoutInvincibilityDelay "$LOGOUT_INVINCIBILITY_DELAY"
+  game MapFactions "$FACTIONS"
+  game Rifts "$RIFTS"
+  game Barrier "$BARRIER"
+  game Storyline "$STORYLINE"
+  game EventsFactor "$EVENTS_FACTOR"
+  game ResourceAsteroidFactor "$ASTEROID_FACTOR"
+  game ResourceWreckageFactor "$WRECKAGE_FACTOR"
+  game InitialRelations "$INITIAL_RELATIONS"
+  game RelationGainFactor "$RELATION_GAIN"
+  game RelationLossFactor "$RELATION_LOSS"
+  game FullBuildingUnlocked "$ALL_BUILDING_KNOWLEDGE"
+  game ShipyardBoundBuilding "$SHIPYARD_BUILDING"
+  game RepairingAlwaysAllowed "$REPAIR_IN_COMBAT"
+  game UnlimitedProcessingPower "$UNLIMITED_PROCESSING"
+  game UnlimitedShipSize "$UNLIMITED_SHIP_SIZE"
+  game MaximumPlayerShips "$MAX_SHIPS"
+  game MaximumPlayerStations "$MAX_STATIONS"
+  game MaximumAllianceShips "$MAX_ALLIANCE_SHIPS"
+  game MaximumAllianceStations "$MAX_ALLIANCE_STATIONS"
+  game MaximumBlocksPerCraft "$MAX_BLOCKS"
+  game MaximumFightersPerSectorAndPlayer "$MAX_FIGHTERS"
+
+  # Whoever is no longer in the form loses their place. Those added with commands in the game keep it.
+  ids() { printf %s "$1" | grep -oE '[0-9]{17}' | sort -u; }
+  removed() {  # LIST IDS: the ids that were in the form at the last start and now aren't
+    ids "$2" > "$galaxy/.playhub-$1.new"
+    [ ! -f "$galaxy/.playhub-$1" ] || grep -vxFf "$galaxy/.playhub-$1.new" "$galaxy/.playhub-$1"
+    mv "$galaxy/.playhub-$1.new" "$galaxy/.playhub-$1"
+  }
+  for id in $(removed admins "$ADMIN_STEAM_IDS"); do
+    [ ! -f "$galaxy/admin.xml" ] || sed -i "s#<admin [^<>]*id=\"$id\"[^<>]*/>##g" "$galaxy/admin.xml"
+  done
+  touch "$galaxy/whitelist.txt"
+  for id in $(removed whitelist "$WHITELIST_STEAM_IDS"); do sed -i "/^$id/d" "$galaxy/whitelist.txt"; done
+  for id in $(ids "$WHITELIST_STEAM_IDS"); do
+    grep -q "^$id" "$galaxy/whitelist.txt" && continue
+    [ -z "$(tail -c1 "$galaxy/whitelist.txt")" ] || echo >> "$galaxy/whitelist.txt"
+    echo "$id" >> "$galaxy/whitelist.txt"
+  done
+
+  mods="$galaxy/modconfig.lua"
+  numbers() { printf %s "$1" | grep -oE '[0-9]{6,}' | awk '!seen[$0]++'; }
+  if [ -n "$MODS$CLIENT_MODS" ]; then
+    {
+      echo '-- Written by PlayHub'
+      echo 'modLocation = ""'
+      echo 'forceEnabling = false'
+      echo 'mods = {'
+      for id in $(numbers "$MODS"); do echo "    {workshopid = \"$id\"},"; done
+      echo '}'
+      echo 'allowed = {'
+      for id in $(numbers "$CLIENT_MODS"); do echo "    {id = \"$id\"},"; done
+      echo '}'
+    } > "$mods"
+  elif grep -q '^-- Written by PlayHub' "$mods" 2>/dev/null; then
+    rm "$mods"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Avorion Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    description: One admin can join on top of these
+    default: 10
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown in the chat to players who join
+  ADMIN_STEAM_IDS:
+    label: Admin Steam IDs
+    description: The 17-digit SteamID64 of each admin, separated by commas
+    placeholder: "76561198000000000"
+  PUBLIC_LISTING:
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server list. Without this, players will hardly be able to find it
+    default: true
+  WHITELIST:
+    type: boolean
+    label: Only Allow Whitelisted Players
+    default: false
+  WHITELIST_STEAM_IDS:
+    label: Whitelisted Steam IDs
+    description: The 17-digit SteamID64 of each player, separated by commas
+  VAC:
+    type: boolean
+    label: Valve Anti-Cheat (VAC)
+    default: true
+
+  GALAXY_NAME:
+    section: Galaxy
+    description: Another name starts another galaxy. The old one is kept. Letters and numbers only
+    default: PlayHub
+    required: true
+  SEED:
+    section: Galaxy
+    description: For a new galaxy. Letters and numbers. Leave empty for a random one
+  SCENARIO:
+    type: integer
+    section: Galaxy
+    description: For a new galaxy
+    enum: [1, 0]
+    enum_labels: {1: Normal, 0: Creative}
+    default: 1
+  SAME_START_SECTOR:
+    type: boolean
+    label: All Players Start in the Same Sector
+    section: Galaxy
+    default: true
+  FACTIONS:
+    type: integer
+    label: Number of Factions
+    section: Galaxy
+    description: Best set before a new galaxy is created
+    default: 350
+    min: 1
+    max: 1700
+  RIFTS:
+    type: integer
+    label: Number of Rifts
+    section: Galaxy
+    description: Best set before a new galaxy is created
+    default: 200
+    min: 0
+    max: 500
+  BARRIER:
+    type: boolean
+    label: Barrier Around the Center
+    section: Galaxy
+    default: true
+  STORYLINE:
+    type: boolean
+    label: Guided Storyline
+    section: Galaxy
+    default: true
+  EVENTS_FACTOR:
+    type: number
+    label: Event Rate
+    section: Galaxy
+    description: 2 for twice as many events
+    default: 1
+    min: 0
+    max: 10
+  ASTEROID_FACTOR:
+    type: number
+    label: Resource Asteroid Rate
+    section: Galaxy
+    default: 1
+    min: 0
+    max: 10
+  WRECKAGE_FACTOR:
+    type: number
+    label: Resource Wreckage Rate
+    section: Galaxy
+    default: 1
+    min: 0
+    max: 10
+
+  DIFFICULTY:
+    type: integer
+    section: Rules
+    enum: [-3, -2, -1, 0, 1, 2, 3]
+    enum_labels: {-3: Beginner, -2: Easy, -1: Normal, 0: Veteran, 1: Expert, 2: Hardcore, 3: Insane}
+    default: 0
+  STARTING_RESOURCES:
+    type: integer
+    section: Rules
+    description: As much as on this difficulty
+    enum: [-4, -3, -2, -1, 0]
+    enum_labels: {-4: Quick start (most), -3: Beginner, -2: Easy, -1: Normal, 0: Veteran (least)}
+    default: 0
+  INFINITE_RESOURCES:
+    type: boolean
+    section: Rules
+    description: Always on in the Creative scenario
+    default: false
+  PVP:
+    type: boolean
+    label: Players Can Damage Each Other
+    section: Rules
+    default: true
+  COLLISION_DAMAGE:
+    type: number
+    section: Rules
+    description: From 0 (none) to 1 (full)
+    default: 1
+    min: 0
+    max: 1
+  NPC_DAMAGE:
+    type: number
+    label: Damage Dealt by NPC Ships
+    section: Rules
+    description: 2 for twice as much. Leave empty for the game's own choice
+    min: 0
+    max: 100
+  PERMA_DESTRUCTION:
+    type: boolean
+    label: Destroyed Ships Are Lost Forever
+    section: Rules
+    default: false
+  BOARDING:
+    type: boolean
+    label: Allow Boarding
+    section: Rules
+    default: true
+  LOGOUT_INVINCIBILITY:
+    type: boolean
+    label: Protect Ships of Offline Players
+    section: Rules
+    default: true
+  LOGOUT_INVINCIBILITY_DELAY:
+    type: integer
+    label: Protection Starts After (seconds)
+    section: Rules
+    default: 30
+    min: 0
+  INITIAL_RELATIONS:
+    type: integer
+    label: First Relations With Factions
+    section: Rules
+    enum: [-3, -2, -1, 0, 1, 2, 3]
+    enum_labels: {-3: -3 (best), 3: 3 (worst)}
+    default: 0
+  RELATION_GAIN:
+    type: number
+    label: Relation Gain Rate
+    section: Rules
+    default: 1
+    min: 0
+    max: 100
+  RELATION_LOSS:
+    type: number
+    label: Relation Loss Rate
+    section: Rules
+    default: 1
+    min: 0
+    max: 100
+
+  ALL_BUILDING_KNOWLEDGE:
+    type: boolean
+    label: New Players Know All Building Materials
+    section: Building
+    default: false
+  SHIPYARD_BUILDING:
+    type: boolean
+    label: Some Blocks Need a Shipyard
+    section: Building
+    default: true
+  REPAIR_IN_COMBAT:
+    type: boolean
+    label: Allow Repairs in Combat
+    section: Building
+    default: false
+  UNLIMITED_PROCESSING:
+    type: boolean
+    label: Unlimited Processing Power
+    section: Building
+    description: Ships can be of any size without knowing the next material
+    default: false
+  UNLIMITED_SHIP_SIZE:
+    type: boolean
+    section: Building
+    description: Ships can keep growing after they reach the highest processing power
+    default: false
+  MAX_BLOCKS:
+    type: integer
+    label: Blocks per Ship
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_SHIPS:
+    type: integer
+    label: Ships per Player
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_STATIONS:
+    type: integer
+    label: Stations per Player
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_ALLIANCE_SHIPS:
+    type: integer
+    label: Ships per Alliance
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_ALLIANCE_STATIONS:
+    type: integer
+    label: Stations per Alliance
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_FIGHTERS:
+    type: integer
+    label: Fighters per Player and Sector
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+
+  MODS:
+    label: Workshop Mods
+    section: Mods
+    description: Steam Workshop numbers, separated by commas. Players get them when they join
+    placeholder: 1769379152, 1817506461
+  CLIENT_MODS:
+    label: Mods Players May Use Themselves
+    section: Mods
+    description: Steam Workshop numbers of mods that only players need, separated by commas
+
+  SAVE_MINUTES:
+    type: integer
+    label: Save Every (minutes)
+    section: Server
+    default: 10
+    min: 1
+    max: 1440
+  BACKUPS:
+    type: boolean
+    label: Hourly Backups of Player Progress
+    section: Server
+    description: Kept for a week, in /data/.avorion/backups
+    default: true
+  ALIVE_SECTORS:
+    type: integer
+    label: Active Sectors per Player
+    section: Server
+    description: Sectors with a player's ships that keep running while they are elsewhere. More need more memory
+    default: 5
+    min: 0
+    max: 500
+  WORKER_THREADS:
+    type: integer
+    label: Simulation Threads
+    section: Server
+    description: Not more than the machine has CPU cores
+    default: 3
+    min: 1
+    max: 64
