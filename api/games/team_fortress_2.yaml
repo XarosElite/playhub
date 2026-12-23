@@ -52,7 +52,6 @@ setup: |
       tf mp_winlimit "$WIN_LIMIT"
       tf mp_windifference "$WIN_DIFFERENCE"
       tf mp_chattime "$CHAT_TIME"
-      tf mp_waitingforplayers_time "$WAITING_TIME"
       tf mp_bonusroundtime "$BONUS_ROUND_TIME"
       tf mp_stalemate_enable "$SUDDEN_DEATH"
       tf mp_stalemate_meleeonly "$SUDDEN_DEATH_MELEE"
@@ -168,12 +167,6 @@ fields:
     default: 10
     min: 1
     max: 120
-  WAITING_TIME:
-    type: integer
-    label: Wait for Players at the Start of a Map (seconds)
-    section: Rounds
-    default: 30
-    min: 0
   BONUS_ROUND_TIME:
     type: integer
     label: Time After a Round (seconds)

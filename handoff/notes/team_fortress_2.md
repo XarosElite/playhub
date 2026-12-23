@@ -15,3 +15,4 @@ Status: READY TO TEST. The game was never started or downloaded.
 
 To look at in the test logs: is tf_medieval 1 and the MOTD file set on the first map (given at launch); do the mvm map and Mannpower mode work; which maps have .nav files (bots); real memory use (limits are a guess: 1Gi/3Gi); Workshop maps were not tried.
 Not the game's defaults: 30 minutes per map (game: no limit), voting for a map change on, Mann vs. Machine starts with 1 player (game: 3).
+- mp_waitingforplayers_time was refused as an unknown command (hidden by the game), so that setting is gone.

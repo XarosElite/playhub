@@ -1,6 +1,8 @@
 # LinuxGSM installs the game into /data. It runs left4dead/cfg/server.cfg at every map, and that runs
 # playhub.cfg, which is written here. What players can vote on or a lobby brings along (map, mode,
-# difficulty) is only set on the command line, or every new chapter would undo it.
+# difficulty) is only set at the start, or every new chapter would undo it. The game drops the mode from a +map
+# option, so a file does it. Many settings known from guides (survivor_limit, sv_allow_votes, ammo_*) aren't here,
+# as the game hides them from its console ("Unknown command"), and it has no other way to set them.
 # The player limit is fixed by the game: 4, or 8 in Versus. -maxplayers does nothing.
 name: Left 4 Dead
 category: Shooters
@@ -42,9 +44,8 @@ linuxgsm:
     fi
     defaultmap="${ph_prefix}${ph_campaign}${ph_maps[ph_chapter - 1]}"
     [ "$ph_campaign" != "lighthouse" ] || defaultmap="l4d_sv_lighthouse"
-    defaultmap="${defaultmap} ${ph_mode}"
-    ph_difficulty="${DIFFICULTY}"
-    startparameters="-game left4dead -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +motdfile playhub_motd.txt +z_difficulty ${ph_difficulty} +map ${defaultmap}"
+    [ ! -d /data/serverfiles/left4dead/cfg ] || printf '%s\n' "z_difficulty ${DIFFICULTY}" "map ${defaultmap} ${ph_mode}" > /data/serverfiles/left4dead/cfg/playhub_start.cfg
+    startparameters="-game left4dead -strictportbind -ip ${ip} -port ${port} +clientport ${clientport} +motdfile playhub_motd.txt +exec playhub_start.cfg"
 setup: |
   dir=/data/serverfiles/left4dead
   # The game can't have a " inside a value.
@@ -61,29 +62,6 @@ setup: |
       l4d sv_region "$REGION"
       l4d sv_voiceenable "$VOICE_CHAT"
       l4d sv_alltalk "$ALL_TALK"
-      l4d director_afk_timeout "$AFK_TIMEOUT"
-      l4d director_min_start_players "$MIN_START_PLAYERS"
-      l4d survivor_limit "$SURVIVOR_LIMIT"
-      l4d z_max_player_zombies "$INFECTED_LIMIT"
-      l4d versus_force_start_time "$VERSUS_START_TIME"
-      l4d survivor_incap_health "$INCAP_HEALTH"
-      l4d survivor_incap_decay_rate "$INCAP_DECAY"
-      l4d survivor_ledge_grab_health "$LEDGE_HEALTH"
-      l4d survivor_allow_crawling "$CRAWLING"
-      l4d survivor_respawn_with_guns "$RESPAWN_GUNS"
-      l4d z_survivor_respawn_health "$RESPAWN_HEALTH"
-      l4d ammo_smg_max "$AMMO_SMG"
-      l4d ammo_buckshot_max "$AMMO_SHOTGUN"
-      l4d ammo_assaultrifle_max "$AMMO_RIFLE"
-      l4d ammo_huntingrifle_max "$AMMO_HUNTING_RIFLE"
-      l4d sv_allow_votes "$ALLOW_VOTES"
-      l4d sv_vote_issue_kick_allowed "$VOTE_KICK"
-      l4d sv_vote_kick_ban_duration "$KICK_BAN_MINUTES"
-      l4d sv_vote_issue_change_difficulty_allowed "$VOTE_DIFFICULTY"
-      l4d sv_vote_issue_change_mission_allowed "$VOTE_CAMPAIGN"
-      l4d sv_vote_issue_change_map_now_allowed "$VOTE_CHAPTER"
-      l4d sv_vote_issue_change_map_later_allowed "$VOTE_CHAPTER"
-      l4d sv_vote_issue_restart_game_allowed "$VOTE_RESTART"
       l4d sv_cheats "$CHEATS"
       # Without sv_cheats the game refuses these, and has them at its own values.
       if [ "$CHEATS" = 1 ]; then
@@ -151,37 +129,6 @@ fields:
     enum: [Easy, Normal, Hard, Impossible]
     enum_labels: {Hard: Advanced, Impossible: Expert}
     default: Normal
-  SURVIVOR_LIMIT:
-    type: integer
-    label: Survivors
-    section: Match
-    description: Bots take the place of missing players
-    default: 4
-    min: 1
-    max: 4
-  INFECTED_LIMIT:
-    type: integer
-    label: Players on the Infected Team
-    section: Match
-    description: In Versus
-    default: 4
-    min: 0
-    max: 4
-  MIN_START_PLAYERS:
-    type: integer
-    label: Players Needed to Start
-    section: Match
-    description: Nobody can move until this many have joined
-    default: 1
-    min: 1
-    max: 8
-  VERSUS_START_TIME:
-    type: integer
-    label: Versus Start Time (seconds)
-    section: Match
-    description: The round starts after this time, even if survivors are still in the safe room
-    default: 90
-    min: 10
   LOBBY_ONLY:
     type: boolean
     label: Only Allow Joining From a Lobby
@@ -224,13 +171,6 @@ fields:
       6: Middle East
       7: Africa
     default: -1
-  AFK_TIMEOUT:
-    type: integer
-    label: Idle Time (seconds)
-    section: Players
-    description: A bot takes over from players who do nothing for this long
-    default: 45
-    min: 10
   VOICE_CHAT:
     type: boolean
     section: Players
@@ -241,122 +181,6 @@ fields:
     type: boolean
     label: Voice Chat Between Teams
     section: Players
-    true_value: "1"
-    false_value: "0"
-    default: true
-  INCAP_HEALTH:
-    type: integer
-    label: Health While Down
-    section: Survivors
-    default: 300
-    min: 1
-  INCAP_DECAY:
-    type: integer
-    label: Health Lost per Second While Down
-    section: Survivors
-    default: 3
-    min: 0
-  LEDGE_HEALTH:
-    type: integer
-    label: Health While Hanging From a Ledge
-    section: Survivors
-    default: 300
-    min: 1
-  CRAWLING:
-    type: boolean
-    label: Crawl While Down
-    section: Survivors
-    true_value: "1"
-    false_value: "0"
-    default: false
-  RESPAWN_GUNS:
-    type: integer
-    label: Weapon After Coming Back
-    section: Survivors
-    description: For survivors who died in the last chapter
-    enum: [0, 1, 2]
-    enum_labels: {0: Only a pistol, 1: A weaker version of their last one, 2: Their last one}
-    default: 1
-  RESPAWN_HEALTH:
-    type: integer
-    label: Health After Coming Back
-    section: Survivors
-    default: 50
-    min: 1
-    max: 100
-  AMMO_SMG:
-    type: integer
-    label: Submachine Gun
-    section: Spare Ammo
-    default: 480
-    min: 0
-    max: 999
-  AMMO_SHOTGUN:
-    type: integer
-    label: Shotguns
-    section: Spare Ammo
-    default: 128
-    min: 0
-    max: 999
-  AMMO_RIFLE:
-    type: integer
-    label: Assault Rifle
-    section: Spare Ammo
-    default: 360
-    min: 0
-    max: 999
-  AMMO_HUNTING_RIFLE:
-    type: integer
-    label: Hunting Rifle
-    section: Spare Ammo
-    default: 150
-    min: 0
-    max: 999
-  ALLOW_VOTES:
-    type: boolean
-    label: Allow Votes
-    section: Votes
-    true_value: "1"
-    false_value: "0"
-    default: true
-  VOTE_KICK:
-    type: boolean
-    label: Kick a Player
-    section: Votes
-    true_value: "1"
-    false_value: "0"
-    default: true
-  KICK_BAN_MINUTES:
-    type: integer
-    label: Ban After a Kick (minutes)
-    section: Votes
-    default: 5
-    min: 1
-  VOTE_DIFFICULTY:
-    type: boolean
-    label: Change the Difficulty
-    section: Votes
-    true_value: "1"
-    false_value: "0"
-    default: true
-  VOTE_CAMPAIGN:
-    type: boolean
-    label: Change the Campaign
-    section: Votes
-    true_value: "1"
-    false_value: "0"
-    default: true
-  VOTE_CHAPTER:
-    type: boolean
-    label: Change the Chapter
-    section: Votes
-    true_value: "1"
-    false_value: "0"
-    default: true
-  VOTE_RESTART:
-    type: boolean
-    label: Restart the Chapter
-    section: Votes
     true_value: "1"
     false_value: "0"
     default: true
