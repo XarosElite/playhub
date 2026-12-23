@@ -29,7 +29,7 @@ setup: |
 
   # The game takes a seed, and whether to build the first house, only as answers to questions
   # on its console. So it makes such a world once here, in a folder of its own, and stops again.
-  new="$game/playhub-new-world"
+  new="$game/playhub_new_world"
   seed="$(printf %s "$WORLD_SEED" | LC_ALL=C tr -cd 'A-Za-z0-9 ' | cut -c1-50)"
   wait_for() {
     until grep -qE "$1" "$new/log"; do
@@ -57,13 +57,13 @@ setup: |
     wait "$pid"
     [ -f "$new/saves/worlds/$world/world.dat" ]
   )
-  rm -rf "${game:?}/playhub-new-world"
+  rm -rf "${game:?}/playhub_new_world"
   if [ ! -f "$saves/$world/world.dat" ] && { [ -n "$seed" ] || [ "$SPAWN_GUIDE" = n ]; }; then
     echo "PlayHub: creating the world $world"
     if create_world; then
       # Without a world.dat, the old folder has nothing but settings, which are written again below.
       mkdir -p "$saves" && rm -rf "${saves:?}/${world:?}" && mv "$new/saves/worlds/$world" "$saves/$world" || exit 1
-      rm -rf "${game:?}/playhub-new-world"
+      rm -rf "${game:?}/playhub_new_world"
     else
       cat "$new/log"
       echo "PlayHub: the world could not be created, see above. Trying again in a minute."

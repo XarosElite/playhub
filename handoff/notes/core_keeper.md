@@ -19,3 +19,8 @@ Check the arguments in the official README in serverfiles; write yaml; test setu
 ## Doubts
 - Empty password gives a random one, so an "open" server may not be possible with direct connect.
 - LinuxGSM guesses queryport = port+1; unclear if the game answers a2s.
+## Update 2 (official ARGUMENTS.txt/README.txt in serverfiles + decompiled Pug.Other.dll, sources in scratchpad/ck/*.cs)
+- ServerConfig.json (class ServerPrefsData): gameId, password, world, worldName, worldSeed (string), hashedWorldSeed, maxNumberPlayers, maxNumberPacketsSentPerFrame, networkSendRate, worldMode (int 0,1,2,4), guestMode, seasonOverride (-1 = by date). Contrary to the web, password and season do work there. So: fill it with jq, only -port and -ip as arguments.
+- Not in the JSON: -activatecontent, -activateallcontent, -allowonlyplatform.
+- The first player to join becomes owner while the admin list file is empty; offer admin Steam IDs.
+- Server is 0.6 GB.

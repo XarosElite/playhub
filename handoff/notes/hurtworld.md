@@ -1,6 +1,7 @@
 # Hurtworld (`hurtworld`) handoff notes
 
-Status: IN PROGRESS. No yaml or test plan written yet.
+Status: READY TO TEST. api/games/hurtworld.yaml and scratchpad/tests/hurtworld.json are written. The real game was never started.
+The lists under Left and Doubts below are from the start and are done, except the real test.
 
 ## Done
 - Read the brief, the games README, the config.py docs, quake3.yaml and the helpers.
@@ -35,3 +36,9 @@ Status: IN PROGRESS. No yaml or test plan written yet.
   within 10 s once hosting and deletes it. Plan: a wrapper (LinuxGSM `preexecutable`) that turns Ctrl+C into `quit` there.
 - daylength, nightlength, playerlootmode only work once hosting, so via runtimeexec.cfg. spawncooldown can never work. timelock/autowipe quit the
   game and nothing restarts it, so left out.
+
+## Update 2 / final report
+- Setup tested in the image: twice in a row, awkward values, then emptied; owner's lines in autoexec.cfg survive. Wrapper tested in tmux with a stand-in game: Ctrl+C gives `quit`, a killed session kills the game.
+- All commands in setup exist in the decompiled ConsoleManager.cs. Download 1.3 GB (steamcmd.net), 3.7 GB installed.
+- Only the real test can show: `-logfile /dev/stdout`, saving within the 30 s Docker and LinuxGSM allow, Workshop mods, memory (3Gi/8Gi is a guess).
+- Decompiled source stays in scratchpad/hw/src for fixes; the game files were deleted.

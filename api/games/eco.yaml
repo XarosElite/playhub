@@ -1,0 +1,463 @@
+# The developer's own image, with the game in it. The server reads its settings from
+# JSON files, which start as a copy of the image's Configs/<name>.eco.template.
+name: Eco
+category: Building & Simulation
+note: >-
+  Players can only join normally if the server has a token from an Eco account (see Server Token).
+  Large worlds need a lot of memory.
+image: strangeloopgames/eco-game-server:latest
+internal_port: 3000
+protocol: udp
+port_env: ECO_GAME_SERVER_PORT
+ports:
+  # The game itself also needs this one, and it has the world's web page with map and laws.
+  - {name: web, port: 3001, protocol: tcp, env: ECO_WEB_SERVER_PORT}
+data_path: /app/Storage
+resources:
+  cpu_request: "1"
+  memory_request: 3Gi
+  memory_limit: 8Gi
+  storage: 10Gi
+entrypoint: [./EcoServer, --nogui]
+setup: |
+  data=/app/Storage
+  dir=$data/Configs
+  lists=$dir/.playhub-lists
+  mkdir -p "$dir" "$data/Mods/UserCode"
+  [ -s "$lists" ] || echo '{}' > "$lists"
+
+  # Mods live in the volume, next to links to the game's own ones in the image.
+  if [ ! -L /app/Mods ]; then
+    mv /app/Mods /app/Mods.image
+    ln -s "$data/Mods" /app/Mods
+  fi
+  for file in /app/Mods.image/*; do
+    [ "${file##*/}" = UserCode ] || ln -sfn "$file" "$data/Mods/${file##*/}"
+  done
+
+  functions='
+    def text($name): env[$name] // "";
+    def num($name): env[$name] | tonumber;
+    def bool($name): env[$name] == "true";
+    def words($name): text($name) | [splits("[,;\\s]+")] | map(select(. != ""));
+    def ids($name): words($name) | map(select(test("^[0-9]{1,9}$")) | tonumber);
+    # Replaces what PlayHub put in a list before, and keeps what was added in the game.
+    def merge($name; $new): . - ($before[0][$name] // []) - $new + $new;
+  '
+  # eco NAME FILTER: changes the settings file NAME with a jq filter. Everything else in it is
+  # kept: what admins changed in the game, and the server's ID.
+  eco() {
+    [ -s "$dir/$1.eco" ] || cp "/app/Configs/$1.eco.template" "$dir/$1.eco"
+    if changed=$(jq --slurpfile before "$lists" "$functions $2" "$dir/$1.eco") && [ -n "$changed" ]; then
+      printf '%s\n' "$changed" > "$dir/$1.eco"
+    else
+      echo "PlayHub: $1.eco could not be changed, so its settings are not up to date."
+    fi
+  }
+
+  world=$(printf %s "$WORLD_NAME" | tr -cd 'A-Za-z0-9_-')
+  export WORLD_FILE="${world:-Game}"
+  export NAME_LINE="$(printf %s "$SERVER_NAME" | tr -d '\000-\037\177')"
+
+  eco Network '
+    .Name = text("NAME_LINE")
+    | .DetailedDescription = text("SERVER_DESCRIPTION")
+    | .Password = text("SERVER_PASSWORD")
+    | .PublicServer = bool("PUBLIC_SERVER")
+    | .ServerCategory = text("SERVER_CATEGORY")
+    | .DiscordAddress = text("DISCORD_INVITE")
+    | .DefaultSlots = num("MAX_PLAYERS")
+    | .RconPassword = ""
+    | .UPnPEnabled = false'
+  eco Localization '.Language = text("SERVER_LANGUAGE")'
+  eco Users '
+    .TimeRequiredForAFKMinutes = num("AFK_MINUTES")
+    | .UserPermission.Admins.Collection["System.String"]["$values"] |= merge("admins"; words("ADMINS"))
+    | .UserPermission.WhiteList.Collection["System.String"]["$values"] |= merge("whitelist"; words("WHITELIST"))'
+  eco Storage '.SaveName = text("WORLD_FILE")'
+  eco Backup '.BackupFrequencyInHours = num("BACKUP_INTERVAL")'
+  eco Difficulty '
+    .GameSettings.HasMeteor = bool("METEOR")
+    | .GameSettings.AnimalBehavior = text("ANIMAL_BEHAVIOR")
+    | .GameSettings.ExhaustionEnabled = bool("EXHAUSTION")
+    | .GameSettings.StructuralIntegrityPreset = text("STRUCTURAL_INTEGRITY")
+    | .GameSettings.AdvancedGameSettings |= (
+        .MeteorImpactInDays = num("METEOR_DAYS")
+        | .MaxProfessionsPerCitizen = num("MAX_PROFESSIONS")
+        | .MaxSpecialtiesPerCitizen = num("MAX_SPECIALTIES")
+        | .SkillCostMultiplier = num("SKILL_COST")
+        | .CostPerAdditionalSpecialty = num("SPECIALTY_EXTRA_COST")
+        | .SpecialtyRefundPercentage = num("SPECIALTY_REFUND") / 100
+        | .CraftResourceMultiplier = num("CRAFT_RESOURCES")
+        | .CraftTimeMultiplier = num("CRAFT_TIME")
+        | .StackSizeMultiplier = num("STACK_SIZE")
+        | .WeightMultiplier = num("ITEM_WEIGHT")
+        | .FuelEfficiencyMultiplier = num("FUEL_EFFICIENCY")
+        | .GrowthRateMultiplier = num("GROWTH_RATE")
+        | .ConnectionRangeMultiplier = num("STORAGE_RANGE")
+        | .ShelfLifeMultiplier = num("SHELF_LIFE")
+        | .ClaimPapersGrantedUponSkillscrollConsumed = num("CLAIM_PAPERS")
+        | .BrokenPartsWillDisableVehicles = bool("VEHICLES_BREAK")
+        | .AllowDeepOceanBuilding = bool("DEEP_OCEAN_BUILDING"))
+    | .EndgameCraftCost = text("ENDGAME_COST")
+    | .PlayerCanDrownWhenSwimming = bool("DROWNING")'
+  # The preset above is only a label. These are the rules the game itself writes for each one.
+  eco World '
+    text("STRUCTURAL_INTEGRITY") as $preset
+    | (if $preset == "Off" then "Off" else "Full" end) as $simulation
+    | (if $preset == "Hardcore" then "Breaking" else $preset end) as $mode
+    | .StructuralIntegrity |= (
+        .ConstructedBlocksNeedSupport.Simulation = $simulation
+        | .NaturalBlocksNeedSupport.Simulation = $simulation
+        | if $preset == "Off" then . else
+            .ConstructedBlocksNeedSupport.Mode = $mode | .NaturalBlocksNeedSupport.Mode = $mode
+          end
+        | if $mode == "Breaking" then
+            .ConstructedBlocksNeedSupport.CollapseSecondsWhenUnsupported = (if $preset == "Hardcore" then 60 else 3600 end)
+            | .ConstructedBlocksNeedSupport.CollapseSecondsWhenCutOff = 0
+            | .NaturalBlocksNeedSupport.CollapseSecondsWhenUnsupported = 10
+            | .NaturalBlocksNeedSupport.CollapseSecondsForLooseGround = 0
+          else . end
+        | .ObjectsNeedSupport.Enabled = ($mode == "Breaking"))'
+  eco Exhaustion '
+    (.MondayExhaustionRefreshHours, .TuesdayExhaustionRefreshHours, .WednesdayExhaustionRefreshHours,
+      .ThursdayExhaustionRefreshHours) = num("EXHAUSTION_WEEKDAY_HOURS")
+    | (.FridayExhaustionRefreshHours, .SaturdayExhaustionRefreshHours, .SundayExhaustionRefreshHours)
+      = num("EXHAUSTION_WEEKEND_HOURS")'
+  eco EcoSim '
+    .ClimateSettings.PollutionMultiplier = num("POLLUTION")
+    | .ClimateSettings.SeaLevelSimEnabled = bool("SEA_LEVEL")'
+  eco Features '
+    .VoiceChatEnabled = bool("VOICE_CHAT")
+    | .ExplosionCanDestroyConstructedBlocks = bool("EXPLOSIONS_DESTROY_BUILDINGS")
+    | .ExplosionCanDestroyWorldObjects = bool("EXPLOSIONS_DESTROY_BUILDINGS")'
+  eco Sleep '.AllowFastForward = bool("SLEEP_FAST_FORWARD")'
+  eco ModKit '
+    .SubscribedMods["System.Int32"]["$values"] |= merge("mods"; ids("MOD_IDS"))
+    | .TrackedCollections["System.Int32"]["$values"] |= merge("collections"; ids("MOD_COLLECTIONS"))
+    | .ModUpdateMode = (if bool("UPDATE_MODS") then "Install" else "Notify" end)'
+
+  # Only for a world that doesn't exist yet. The numbers are the game's own for each size.
+  if [ ! -e "$data/$WORLD_FILE.eco" ]; then
+    cp /app/Configs/WorldGenerator.eco.template "$dir/WorldGenerator.eco"
+    eco WorldGenerator '
+      text("WORLD_SIZE") as $size
+      | {Small: 72, Medium: 100, Large: 160}[$size] as $chunks
+      | .MapSizePreset = $size
+      | .Dimensions.WorldWidth = $chunks
+      | .Dimensions.WorldLength = $chunks
+      | .HeightmapModule.Source.Config |= (
+          .Seed = num("WORLD_SEED")
+          | if $size == "Small" then . else
+              ($size == "Large") as $large
+              | (.NumRainforests, .NumWarmForests, .NumCoolForests, .NumTaigas, .NumTundras, .NumIces, .NumDeserts,
+                  .NumWetlands, .NumHighDeserts, .NumSteppes) = 2
+              | (.NumContinentsRange, .NumSmallIslandsRange, .NumRiversRange)
+                = {min: (if $large then 3 else 2 end), max: 4}
+              | .IslandWeight = (if $large then 0.03 else 0.04 end)
+              | .LakeSizeRange = (if $large then {min: 0.003, max: 0.004} else {min: 0.0025, max: 0.0035} end)
+              | .NumLakesRange = {min: (if $large then 4 else 3 end), max: 5}
+            end)'
+  fi
+  # What PlayHub put in the lists, for the next start.
+  added=$(jq -n --slurpfile before "$lists" "$functions"'
+    {admins: words("ADMINS"), whitelist: words("WHITELIST"), mods: ids("MOD_IDS"), collections: ids("MOD_COLLECTIONS")}')
+  [ -z "$added" ] || printf '%s\n' "$added" > "$lists"
+
+  set -- "$@" "-configDir=$dir"
+  token=$(printf %s "$SERVER_TOKEN" | tr -d ' \t\r\n"')
+  if [ -n "$token" ]; then
+    set -- "$@" "-userToken=$token"
+  else
+    echo "PlayHub: no server token, so the server starts in Eco's offline mode. Players who are online in Eco can't join it."
+    set -- "$@" -offline
+  fi
+  unset SERVER_TOKEN
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Eco Server
+  - field: SERVER_DESCRIPTION
+    description: Shown in the server browser. Up to 500 characters
+  - field: SERVER_PASSWORD
+    description: Leave empty to let everyone in who can see the server
+  - MAX_PLAYERS
+fields:
+  SERVER_TOKEN:
+    type: password
+    section: Server
+    description: >-
+      Made at play.eco/account under Server Authentication. Without it the server runs in offline mode,
+      where only players whose game is offline too can join
+  PUBLIC_SERVER:
+    type: boolean
+    label: List Publicly
+    section: Server
+    description: Show it in the server browser. Needs a server token
+    default: false
+  SERVER_CATEGORY:
+    section: Server
+    description: Where the server browser lists it
+    enum: [None, Beginner, Established, BeginnerHard, Strange]
+    enum_labels: {BeginnerHard: Beginner (hard)}
+    default: None
+  DISCORD_INVITE:
+    label: Discord Invite
+    section: Server
+    description: Shown to players
+    placeholder: https://discord.gg/abc123
+  SERVER_LANGUAGE:
+    section: Server
+    enum: [English, French, Spanish, German, Korean, BrazilianPortuguese, SimplifedChinese, Russian, Italian, Portuguese, Hungarian, Japanese, Norwegian, Polish, Dutch, Romanian, Danish, Czech, Swedish, Ukrainian, Greek, Arabic, Vietnamese, Turkish]
+    enum_labels: {BrazilianPortuguese: Portuguese (Brazil), SimplifedChinese: Chinese (simplified)}
+    default: English
+  ADMINS:
+    section: Server
+    description: Strange Loop Games IDs or SteamID64 numbers, separated by commas. Admins can use chat commands such as /ban
+  WHITELIST:
+    label: Players Without Password
+    section: Server
+    description: Strange Loop Games IDs or SteamID64 numbers of players who don't need the password, separated by commas
+  AFK_MINUTES:
+    type: integer
+    label: Kick Inactive Players After (minutes)
+    section: Server
+    description: 0 for never
+    min: 0
+    default: 0
+  VOICE_CHAT:
+    type: boolean
+    section: Server
+    default: true
+  BACKUP_INTERVAL:
+    type: number
+    label: Hours Between Backups
+    section: Server
+    description: Backups are kept next to the world
+    min: 0.25
+    max: 168
+    default: 0.5
+  WORLD_NAME:
+    section: World
+    description: A new name starts a new world and keeps the old one. Letters, numbers, - and _ only
+    default: Game
+  WORLD_SIZE:
+    section: World
+    description: Only for a new world. Larger ones need much more memory
+    enum: [Small, Medium, Large]
+    enum_labels: {Small: Small (0.52 km²), Medium: Medium (1 km²), Large: Large (2.56 km²)}
+    default: Small
+  WORLD_SEED:
+    type: integer
+    section: World
+    description: Only for a new world. 0 for a random one
+    min: 0
+    max: 2147483647
+    default: 0
+  METEOR:
+    type: boolean
+    section: World
+    description: A meteor hits the world unless players stop it in time
+    default: true
+  METEOR_DAYS:
+    type: number
+    label: Days Until the Meteor Hits
+    section: World
+    description: Real days
+    min: 1
+    max: 10000
+    default: 30
+  POLLUTION:
+    type: number
+    label: Pollution Multiplier
+    section: World
+    min: 0
+    default: 1
+  SEA_LEVEL:
+    type: boolean
+    label: Sea Level Rises
+    section: World
+    description: When pollution warms the world
+    default: true
+  GROWTH_RATE:
+    type: number
+    label: Plant Growth Multiplier
+    section: World
+    min: 0.01
+    max: 100
+    default: 1
+  ANIMAL_BEHAVIOR:
+    label: Animals
+    section: World
+    enum: [AttackNormally, DefensiveOnly, None]
+    enum_labels: {AttackNormally: Attack, DefensiveOnly: Only defend themselves, None: Always flee}
+    default: AttackNormally
+  STRUCTURAL_INTEGRITY:
+    section: World
+    description: What happens to buildings and caves without enough support
+    enum: ["Off", Informational, Disabling, Breaking, Hardcore]
+    enum_labels:
+      "Off": Nothing
+      Informational: Only shown with the hammer and pickaxe
+      Disabling: Buildings crack and stop working
+      Breaking: They fall, buildings after an hour
+      Hardcore: They fall, buildings after a minute
+    default: "Off"
+  EXPLOSIONS_DESTROY_BUILDINGS:
+    type: boolean
+    section: World
+    description: Also destroy objects such as machines
+    default: true
+  DEEP_OCEAN_BUILDING:
+    type: boolean
+    label: Building in the Deep Ocean
+    section: World
+    default: false
+  MAX_PROFESSIONS:
+    type: integer
+    label: Professions per Player
+    section: Skills
+    description: There are 10. Fewer make players depend on each other
+    min: 0
+    max: 100
+    default: 10
+  MAX_SPECIALTIES:
+    type: integer
+    label: Specialties per Player
+    section: Skills
+    description: There are 34
+    min: 0
+    max: 100
+    default: 34
+  SKILL_COST:
+    type: number
+    label: Skill Cost Multiplier
+    section: Skills
+    description: Experience needed for the next star. Lower is faster
+    min: 0.01
+    default: 1
+  SPECIALTY_EXTRA_COST:
+    type: number
+    label: Extra Stars per Known Specialty
+    section: Skills
+    description: Makes each further specialty cost more. 0 for the same cost
+    min: 0
+    max: 100
+    default: 0
+  SPECIALTY_REFUND:
+    type: integer
+    label: Stars Returned for Giving Up a Specialty (%)
+    section: Skills
+    min: 0
+    max: 100
+    default: 0
+  CLAIM_PAPERS:
+    type: number
+    label: Claim Papers per New Skill
+    section: Skills
+    description: Land a player can claim for each skill scroll they read
+    min: 0
+    default: 0
+  CRAFT_RESOURCES:
+    type: number
+    label: Crafting Material Multiplier
+    section: Crafting and Items
+    description: Lower needs fewer materials
+    min: 0.01
+    default: 1
+  CRAFT_TIME:
+    type: number
+    label: Crafting Time Multiplier
+    section: Crafting and Items
+    min: 0.01
+    default: 1
+  ENDGAME_COST:
+    label: Laser and Computer Lab Cost
+    section: Crafting and Items
+    enum: [Normal, Expensive]
+    default: Normal
+  STACK_SIZE:
+    type: number
+    label: Stack Size Multiplier
+    section: Crafting and Items
+    min: 0.25
+    max: 100
+    default: 1
+  ITEM_WEIGHT:
+    type: number
+    label: Item Weight Multiplier
+    section: Crafting and Items
+    min: 0.01
+    max: 100
+    default: 1
+  FUEL_EFFICIENCY:
+    type: number
+    label: Fuel Efficiency Multiplier
+    section: Crafting and Items
+    min: 0.01
+    max: 100
+    default: 1
+  STORAGE_RANGE:
+    type: number
+    label: Storage Link Range Multiplier
+    section: Crafting and Items
+    description: How far workbenches reach for storage
+    min: 0.5
+    max: 10
+    default: 1
+  SHELF_LIFE:
+    type: number
+    label: Food Shelf Life Multiplier
+    section: Crafting and Items
+    min: 0.01
+    default: 1
+  VEHICLES_BREAK:
+    type: boolean
+    label: Broken Parts Stop Vehicles
+    section: Crafting and Items
+    default: true
+  EXHAUSTION:
+    type: boolean
+    label: Limit Play Time
+    section: Players
+    description: Players get exhausted after the hours below and can't work until the next day
+    default: true
+  EXHAUSTION_WEEKDAY_HOURS:
+    type: number
+    label: Hours per Day, Monday to Thursday
+    section: Players
+    min: 0
+    max: 24
+    default: 3
+  EXHAUSTION_WEEKEND_HOURS:
+    type: number
+    label: Hours per Day, Friday to Sunday
+    section: Players
+    min: 0
+    max: 24
+    default: 6
+  DROWNING:
+    type: boolean
+    label: Swimmers Can Drown
+    section: Players
+    description: Swimmers who run out of calories are moved to the nearest land
+    default: true
+  SLEEP_FAST_FORWARD:
+    type: boolean
+    label: Sleep to Pass Time
+    section: Players
+    description: Time runs faster while everyone online sleeps. Not for public servers
+    default: false
+  MOD_IDS:
+    label: mod.io Mods
+    section: Mods
+    description: Mod ID numbers from mod.io, separated by commas. Restart the server a few minutes after its start to load new ones
+  MOD_COLLECTIONS:
+    label: mod.io Collections
+    section: Mods
+    description: ID numbers of mod.io collections, separated by commas
+  UPDATE_MODS:
+    type: boolean
+    label: Install and Update Mods Automatically
+    section: Mods
+    description: Otherwise admins install them with /mods sync
+    default: true

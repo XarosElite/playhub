@@ -1,0 +1,6 @@
+# windrose: notes (in progress)
+- Image indifferentbroccoli/windrose-server-docker:latest (4.7 GB unpacked, Wine 11, runs init.sh as root then su steam). Scripts in the image = GitHub main.
+- Game: Steam app 4129620, anonymous, 0.9 GB download, 3 GB on disk. Data: /home/steam/server-files.
+- Direct connection (USE_DIRECT_CONNECTION=true) needs SERVER_PORT on TCP and UDP. Invite codes are the only alternative, not both.
+- World settings are in WorldDescription.json (docs: https://playwindrose.com/dedicated-server-guide/), applied by R5WorldDescriptionUpdater.exe. File only exists after the first run, so plan: `setup` extends /home/steam/server/functions.sh.
+- Alternative: official native Linux image windroseserver/windroseserver (same build, uid 1000, 2.2 GB, game included, volume R5/Saved).

@@ -1,6 +1,6 @@
 # vintage_story
 
-Status: research done, yaml not written yet.
+Status: READY TO TEST. Yaml, dry run, setup test and tests/vintage_story.json are done; the real game was never started.
 
 ## Image
 - The named `indifferentbroccoli/vintagestory-server-docker` does not exist. Same publisher has `indifferentbroccoli/vintage-story-server-docker` (215 MB, .NET 10, game 1.22+). Entrypoint `/home/vintagestory/scripts/init.sh`, runs as root then gosu PUID/PGID 1000. Has jq, curl, wget.
@@ -18,9 +18,14 @@ Status: research done, yaml not written yet.
 - WelcomeMessage must not be null. SIGTERM saves and stops cleanly.
 - Mods: https://mods.vintagestory.at/api/mod/ID gives releases with `mainfile`, `modversion`, `tags` (game versions).
 
+## Verified
+Setup and the image's own scripts were run in the image with a stub in place of dotnet: defaults, awkward values, emptied values, change of game version both ways, a version that doesn't exist, mods added and removed.
+
 ## Left
-yaml, dry run, setup test in the image, tests/vintage_story.json, final report.
+Run the test plan. 65 settings. Check in its log that StartupCommands work (/worldconfig, /op) and that the mod loads.
 
 ## Doubts
 - `latest` follows new game versions; a future one may need a newer .NET image.
-- yaml written (first version), dry run done or in progress
+- Players taken off the admin list are set to the default role at every start, even if made admin again in the game.
+- World rules changed on an existing world: the game says to restart once more for all to apply.
+- Memory (2 to 6 GB) is from the image's README, not measured.

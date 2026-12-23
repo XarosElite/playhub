@@ -1,6 +1,6 @@
 # Necesse (`necesse`) handoff
 
-Status: yaml written, setup not tested yet; see "Left"
+Status: READY TO TEST, see the update at the end
 
 ## Done
 - Image `ghcr.io/gameservermanagers/gameserver:nec` (1.04 GB) pulled. Steam app 1169370 downloads anonymously, 291 MB, brings its own Java.
@@ -20,7 +20,11 @@ Status: yaml written, setup not tested yet; see "Left"
 - Start script sets no -Xmx: use preexecutable="env JAVA_TOOL_OPTIONS=-Xmx..".
 
 ## Left
-Write yaml, dry run, test setup twice with awkward values, write test plan, final report.
+Nothing before the test queue.
 
 ## Doubts
 The seed prompts can only be proven by the test queue, since the game must not be started here.
+
+## Update: READY TO TEST
+Yaml (31 settings) and test plan written. Dry run OK. `setup` tested in the image with a stand-in for java that asks the same questions (twice, awkward values, emptied again, failing creation). Files and arguments read back correctly by the game's own parser classes. The real game was never started. Docker volume removed; `scratchpad/necwork/` (decompiled code) can be deleted.
+Left: the test queue, above all run 2 (seed and no elder's house through the console questions, log line "PlayHub: creating the world").

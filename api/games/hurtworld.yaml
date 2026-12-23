@@ -1,0 +1,345 @@
+# The game runs serverfiles/autoexec.cfg when it starts, one console command per line, and
+# serverfiles/runtimeexec.cfg as soon as the world is up (it looks for it every 10 seconds, then deletes it).
+# There is no config file for the game and no join password.
+name: Hurtworld
+category: Survival & Sandbox
+note: Downloads about 1.3 GB at the first start (4 GB installed). The game has no server password, anyone can join
+image: ghcr.io/gameservermanagers/gameserver:hw
+internal_port: 12871
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: Query, port: 12881, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: Query
+resources:
+  cpu_request: 500m
+  memory_request: 3Gi
+  memory_limit: 8Gi
+  storage: 10Gi
+linuxgsm:
+  # The commands LinuxGSM would pass with -exec are in autoexec.cfg: here, a shell would read the server's name.
+  # Without a UTF-8 LANG, as in LinuxGSM's hourly update, the game misreads other letters in that file.
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    maxplayers="${MAX_PLAYERS}"
+    servername="PlayHub"
+    export LANG=en_US.UTF-8
+    preexecutable="/bin/bash /data/playhub-run.sh"
+    startparameters="-batchmode -nographics -logfile /dev/stdout"
+setup: |
+  dir=/data/serverfiles
+  cfg=$dir/autoexec.cfg
+
+  # LinuxGSM stops the game with Ctrl+C, which it doesn't save on. It does on "quit".
+  cat > /data/playhub-run.sh <<'EOF'
+  #!/bin/bash
+  # Written by PlayHub at every start. Runs the game, and has it save when it is stopped.
+  cd /data/serverfiles || exit 1
+  tell() { printf '%s\n' "$1" > runtimeexec.tmp && mv -f runtimeexec.tmp runtimeexec.cfg; }
+  stopping=
+  trap 'stopping=1' INT TERM
+  trap 'kill -KILL "$game" 2> /dev/null; exit 1' HUP
+  rm -f runtimeexec.cfg
+  [ ! -s /data/playhub-runtime.cfg ] || tell "$(cat /data/playhub-runtime.cfg)"
+  setsid "$@" &
+  game=$!
+  while kill -0 "$game" 2> /dev/null; do
+      if [ "$stopping" = 1 ]; then
+          stopping=done
+          echo "PlayHub: saving the world and stopping"
+          tell quit
+      fi
+      sleep 1
+  done
+  rm -f runtimeexec.cfg
+  wait "$game"
+  EOF
+
+  # A command ends at a ; or a line break, and a " would change where its words end.
+  text() { printf '%s' "$1" | tr '\r\n\t;"' "   ,'"; }
+  flag() { [ "$2" = true ] && echo "$1 1" || echo "$1 0"; }
+  ids() { printf '%s' "$2" | grep -oE '[0-9]+' | awk -v command="$1" '!seen[$0]++ { print command, $0 }'; }
+
+  # PlayHub's settings are a block at the top, the owner's own lines go below it.
+  begin='// PlayHub begin. Rewritten at every start, put your own commands below the end.'
+  end='// PlayHub end'
+  touch "$cfg"
+  tr -d '\r' < "$cfg" | awk -v begin="$begin" -v end="$end" '
+      $0 == begin { inside = 1 }
+      !inside { print }
+      $0 == end { inside = 0 }
+  ' > "$cfg.own"
+  {
+      echo "$begin"
+      echo "servername $(text "$SERVER_NAME")"
+      [ -z "$WELCOME_MESSAGE" ] || echo "greetingmessage $(text "$WELCOME_MESSAGE")"
+      echo "queryport $QUERY_PORT"
+      echo "maxplayers $MAX_PLAYERS"
+      echo "connectionqueuesize $QUEUE_SIZE"
+      ids addadmin "$ADMIN_STEAM_IDS"
+      ids addreserved "$RESERVED_STEAM_IDS"
+      ids loadmod "$WORKSHOP_MODS"
+      flag creativemode "$CREATIVE_MODE"
+      flag friendlyfire "$FRIENDLY_FIRE"
+      flag mapenabled "$SHOW_MAP"
+      flag itempingenabled "$ITEM_PING"
+      flag bhopfriction "$LIMIT_BUNNY_HOPPING"
+      echo "combatlogtimeout $COMBAT_LOG_TIMEOUT"
+      flag structuredecayenabled "$STRUCTURE_DECAY"
+      echo "structuredecaymodifytime $((STRUCTURE_DECAY_DELAY_HOURS * 3600))"
+      echo "structuredecayfrequency $((STRUCTURE_DECAY_INTERVAL_MINUTES * 60))"
+      echo "structuredecaydamage $STRUCTURE_DECAY_DAMAGE_MIN $STRUCTURE_DECAY_DAMAGE_MAX"
+      echo "stakedeauthtime $((STAKE_HOURS * 3600))"
+      echo "vehicledecaytime $((VEHICLE_DECAY_MINUTES * 60))"
+      echo "startbaselimit $START_BASE_LIMIT"
+      # The game complains in its log when these are set before it runs, but keeps them.
+      [ "$STRUCTURE_LIMIT" = 50000 ] || echo "structurecomplexitylimit 0 $STRUCTURE_LIMIT"
+      [ "$MACHINE_LIMIT" = 200 ] || echo "structurecomplexitylimit 1 $MACHINE_LIMIT"
+      [ "$PLANT_LIMIT" = 25 ] || echo "structurecomplexitylimit 2 $PLANT_LIMIT"
+      echo "maxping $([ "$MAX_PING" = 0 ] && echo 9999 || echo "$MAX_PING")"
+      echo "afkkicktime $((AFK_KICK_MINUTES * 60))"
+      flag enforceeac "$ANTI_CHEAT"
+      flag chatconnectionmessagesenabled "$CHAT_JOIN_MESSAGES"
+      flag chatdeathmessagesenabled "$CHAT_DEATH_MESSAGES"
+      echo "autobackupinterval $((BACKUP_INTERVAL_HOURS * 3600))"
+      map=$(printf '%s' "$MAP" | tr -cd 'A-Za-z0-9_-')
+      echo "host $GAME_PORT ${map:-nullius}"
+      echo "$end"
+      cat "$cfg.own"
+  } > "$cfg.new" && cat "$cfg.new" > "$cfg"
+  rm -f "$cfg.new" "$cfg.own"
+
+  # These only work once the world is up.
+  {
+      [ -z "$DAY_MINUTES" ] || echo "daylength $((DAY_MINUTES * 60))"
+      [ -z "$NIGHT_MINUTES" ] || echo "nightlength $((NIGHT_MINUTES * 60))"
+      [ "$DEATH_DROPS" = 0 ] || echo "playerlootmode $DEATH_DROPS"
+  } > /data/playhub-runtime.cfg
+
+  # The game never deletes its backups.
+  if [ -d "$dir/AutosaveBackups" ]; then
+      ls -1t "$dir/AutosaveBackups" | tail -n +31 | while IFS= read -r old; do rm -f "$dir/AutosaveBackups/$old"; done
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Hurtworld Server
+  - field: MAX_PLAYERS
+    default: 50
+    max: 160
+fields:
+  WELCOME_MESSAGE:
+    label: Welcome Message
+    description: Shown in the chat to players who join
+  ADMIN_STEAM_IDS:
+    label: Admins
+    description: SteamID64 numbers, separated by commas. Admins can use the console commands in the game
+    placeholder: "76561198000000000"
+  RESERVED_STEAM_IDS:
+    label: Reserved Slots
+    description: SteamID64 numbers of players who can join when the server is full
+  QUEUE_SIZE:
+    type: integer
+    label: Waiting Queue
+    description: Players who can wait for a free slot
+    default: 20
+    min: 0
+    max: 160
+
+  MAP:
+    section: World
+    description: nullius, or w- and the number of a Steam Workshop map, e.g. w-1234567890. Each map has its own save
+    default: nullius
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    section: World
+    description: Steam Workshop numbers, separated by commas. A world doesn't load any more without the mods it was saved with
+  DAY_MINUTES:
+    type: integer
+    label: Day Length (minutes)
+    section: World
+    description: Leave empty for the map's own
+    min: 1
+    max: 1440
+  NIGHT_MINUTES:
+    type: integer
+    label: Night Length (minutes)
+    section: World
+    description: Leave empty for the map's own
+    min: 1
+    max: 1440
+  BACKUP_INTERVAL_HOURS:
+    type: integer
+    label: Backup Every (hours)
+    section: World
+    description: Copies the save to the AutosaveBackups folder. The newest 30 are kept at each start. 0 for no backups
+    default: 0
+    min: 0
+    max: 168
+
+  CREATIVE_MODE:
+    type: boolean
+    label: Free Building
+    section: Gameplay
+    description: Building costs no materials
+    default: false
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Gameplay
+    description: Members of a clan can hurt each other
+    default: true
+  DEATH_DROPS:
+    type: integer
+    label: Dropped on Death
+    section: Gameplay
+    description: The game calls everything but the first option experimental
+    enum: [0, 1, 2, 3, 4, 5, 6]
+    enum_labels:
+      0: Everything
+      1: Backpack
+      2: Backpack and 1 random item
+      3: Backpack and 2 random items
+      4: Backpack and 3 random items
+      5: Nothing
+      6: Everything is destroyed
+    default: 0
+  SHOW_MAP:
+    type: boolean
+    label: In-Game Map
+    section: Gameplay
+    default: true
+  ITEM_PING:
+    type: boolean
+    label: Show Items in Chat
+    section: Gameplay
+    description: Players can link their items in the chat
+    default: true
+  LIMIT_BUNNY_HOPPING:
+    type: boolean
+    label: Limit Bunny Hopping
+    section: Gameplay
+    description: Landing slows players down before they can jump again
+    default: false
+  COMBAT_LOG_TIMEOUT:
+    type: integer
+    label: Stay After Leaving (seconds)
+    section: Gameplay
+    description: How long players stay in the world after they disconnect
+    default: 5
+    min: 1
+    max: 1000
+
+  STAKE_HOURS:
+    type: integer
+    label: Ownership Stake Lasts (hours)
+    section: Building
+    description: How long a fully stocked stake protects a base
+    default: 120
+    min: 1
+    max: 8760
+  STRUCTURE_DECAY:
+    type: boolean
+    label: Buildings Decay
+    section: Building
+    description: Only those without an ownership stake
+    default: true
+  STRUCTURE_DECAY_DELAY_HOURS:
+    type: integer
+    label: Decay Starts After (hours)
+    section: Building
+    description: Hours since something was last built there
+    default: 24
+    min: 0
+    max: 8760
+  STRUCTURE_DECAY_INTERVAL_MINUTES:
+    type: integer
+    label: Decay Interval (minutes)
+    section: Building
+    description: In this time, each part of a building is damaged about once
+    default: 10
+    min: 1
+    max: 1440
+  STRUCTURE_DECAY_DAMAGE_MIN:
+    type: integer
+    label: Lowest Decay Damage
+    section: Building
+    default: 5
+    min: 0
+    max: 10000
+  STRUCTURE_DECAY_DAMAGE_MAX:
+    type: integer
+    label: Highest Decay Damage
+    section: Building
+    default: 10
+    min: 0
+    max: 10000
+  VEHICLE_DECAY_MINUTES:
+    type: integer
+    label: Unclaimed Vehicles Vanish After (minutes)
+    section: Building
+    default: 20
+    min: 1
+    max: 100000
+  START_BASE_LIMIT:
+    type: integer
+    label: Starter Bases per Player
+    section: Building
+    default: 5
+    min: 0
+    max: 1000
+  STRUCTURE_LIMIT:
+    type: integer
+    label: Building Size Limit
+    section: Building
+    description: How complex one building can get. Higher needs more memory and CPU
+    default: 50000
+    min: 1
+    max: 1000000
+  MACHINE_LIMIT:
+    type: integer
+    label: Machine Limit
+    section: Building
+    description: Machines in one building
+    default: 200
+    min: 0
+    max: 100000
+  PLANT_LIMIT:
+    type: integer
+    label: Plant Limit
+    section: Building
+    description: Plants in one building
+    default: 25
+    min: 0
+    max: 100000
+
+  MAX_PING:
+    type: integer
+    label: Highest Ping
+    section: Players
+    description: Players with a slower connection are kicked after a while. 0 for no limit
+    default: 0
+    min: 0
+    max: 998
+  AFK_KICK_MINUTES:
+    type: integer
+    label: Kick Idle Players After (minutes)
+    section: Players
+    default: 15
+    min: 1
+    max: 10000
+  ANTI_CHEAT:
+    type: boolean
+    label: Require Anti-Cheat
+    section: Players
+    default: true
+  CHAT_JOIN_MESSAGES:
+    type: boolean
+    label: Announce Players Joining
+    section: Players
+    default: true
+  CHAT_DEATH_MESSAGES:
+    type: boolean
+    label: Announce Deaths
+    section: Players
+    default: true

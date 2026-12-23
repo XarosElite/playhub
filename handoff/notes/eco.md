@@ -20,3 +20,13 @@ Status: in progress. No yaml or test plan yet.
 ## Doubts
 - What works without a token (`-offline`) is unknown.
 - Whether the server follows the links to Configs and UserCode must be tested.
+
+## Update 1 (from decompiled code, scratchpad/eco/src)
+- `-configDir=/app/Storage/Configs` moves the settings into the volume; templates are still read from /app/Configs, and keys missing in a file get the template's values.
+- ECO_GAME_SERVER_PORT and ECO_WEB_SERVER_PORT set the ports, so they can be the `env` of the two ports.
+- Token: `-userToken=...`; without one `-offline` starts the server unlisted, with Steam used to check players. `-offline` wins if both are given.
+- RCON only starts with a password; keep RconPassword empty. Switch UPnP off.
+- Network.eco also gets the server's ID and Passport: edit it, never replace it.
+- The presets GameSpeed, CollaborationLevel, SimulationLevel and StructuralIntegrityPreset do nothing when only written to Difficulty.eco (the GUI calculates the multipliers from them). Offer the multipliers (AdvancedGameSettings) instead.
+- World size and seed are in WorldGenerator.eco and only used when Storage/<SaveName>.eco doesn't exist.
+- .NET follows linked folders (tested), so /app/Mods can link to the volume, with __core__ linked back to the image's copy.

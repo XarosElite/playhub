@@ -19,5 +19,10 @@ Brief: scratchpad/BRIEF.md. Owns only api/games/craftopia.yaml and scratchpad/te
   Difficulty 0-4 (4 = Hell, in the game's own menu). enemyPoolSizeRate 1-10 is new. autoSavePerHour, grassBend are read but unused.
   ageLevel and islandLevel are 0-based in the ini (console command shows them +1). Creative player values are resent on every join.
   Ban list is in persistentDataPath (HOME=/data, so kept).
+- Setup tested in the image against the Game-Server-Configs ini, twice per case, with awkward values, a cut multi-byte name, emptied values and no ini.
 ## Left
-- yaml, dry run, setup tests, tests/craftopia.json, clean up ct-dl.
+- Run the tests from the queue (tests/craftopia.json). The game itself was never started. Look at: memory (guessed 4Gi/8Gi), one single
+  WorldSave after the restart, ageLevel in DefaultServerSetting.ini (the last age, field max is 11), `creative current` output.
+- scratchpad/ct-dl (decompiled source, for fixing a failed test) can be deleted afterwards.
+## Final report
+READY TO TEST: 6587/udp, 25 settings, about 7.7 GB download, no server list and no a2s status.

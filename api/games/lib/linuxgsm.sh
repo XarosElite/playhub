@@ -24,3 +24,9 @@ if [ ! -f /data/.playhub-installed ]; then
     }
     touch /data/.playhub-installed
 fi
+# Nothing else notices a game that crashed: the container only follows its log. LinuxGSM's monitor starts it
+# again, but it also restarts games that load slowly, so it only runs when the game's session is gone.
+rm -f /app/lgsm/lock/*.lock
+printf '%s\n' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+    "* * * * * linuxgsm pgrep -u linuxgsm -f '^tmux .* -s $GAMESERVER( |\$)' >/dev/null || (cd /app && ./$GAMESERVER monitor >/dev/null 2>&1)" \
+    > /etc/cron.d/playhub-restart

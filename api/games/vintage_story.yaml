@@ -119,7 +119,7 @@ setup: |
     | {
       startingClimate: env.STARTING_CLIMATE, graceTimer: env.GRACE_TIMER, worldClimate: env.WORLD_CLIMATE,
       worldWidth: env.WORLD_SIZE, worldLength: env.WORLD_SIZE, polarEquatorDistance: env.POLAR_EQUATOR_DISTANCE,
-      landcover: env.LAND_COVER, globalForestation: env.FORESTATION, globalTemperature: env.GLOBAL_TEMPERATURE,
+      landcover: env.LAND_COVER, oceanscale: "5", globalForestation: env.FORESTATION, globalTemperature: env.GLOBAL_TEMPERATURE,
       globalPrecipitation: env.GLOBAL_PRECIPITATION
     } as $new_world
     | .ServerDescription = (env.SERVER_DESCRIPTION // "")

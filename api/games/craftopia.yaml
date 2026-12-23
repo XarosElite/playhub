@@ -16,7 +16,7 @@ setup: |
   cfg=/data/serverfiles/ServerSetting.ini
   # The game looks for the world by its name without <tags> and cut to 28 bytes. With
   # any other name it would not find the world again and make a new one at every start.
-  world="$(printf %s "$WORLD_NAME" | tr -d '<>\r\n' | sed 's/^[[:space:]]*//' | head -c 28 | iconv -c -f UTF-8 -t UTF-8 | sed 's/[[:space:]]*$//')"
+  world="$(printf %s "$WORLD_NAME" | tr -d '<>\r\n' | sed 's/^[[:space:]]*//' | head -c 28 | iconv -c -f UTF-8 -t UTF-8 2>/dev/null | sed 's/[[:space:]]*$//')"
   ph_ini "$cfg" GameWorld name "${world:-PlayHub}"
   ph_ini "$cfg" GameWorld difficulty "$DIFFICULTY"
   ph_ini "$cfg" GameWorld gameMode "$GAME_MODE"
