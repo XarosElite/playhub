@@ -13,8 +13,8 @@ ports:
   - {name: raw, port: 7788, protocol: udp, env: RAW_PORT}
   - {name: beacon, port: 15000, protocol: udp, env: BEACON_PORT}
   - {name: query, port: 27165, protocol: udp, env: QUERY_PORT}
-status_query: a2s
-status_port: query
+# The game opens its query port, but never reads what arrives there (tried 2026-12-23).
+status_query: none
 resources:
   cpu_request: "1"
   memory_request: 6Gi
