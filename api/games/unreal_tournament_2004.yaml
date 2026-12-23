@@ -53,6 +53,14 @@ setup: |
   set_ini Engine.AccessControl GamePassword "$SERVER_PASSWORD"
   set_ini Engine.AccessControl AdminPassword "$ADMIN_PASSWORD"
   set_ini IpDrv.MasterServerUplink DoUplink "$PUBLIC"
+  # The makers' list servers are gone, these are run by players (and are LinuxGSM's defaults).
+  set_ini IpDrv.MasterServerUplink UplinkToGamespy False
+  set_ini IpDrv.MasterServerLink LANPort 11777
+  sed -i '/^MasterServerList=/d; /^LANPort=11777/r /dev/stdin' "$ini" <<'EOF'
+  MasterServerList=(Address="ut2004master.333networks.com",Port=28902)
+  MasterServerList=(Address="ut2004master.errorist.eu",Port=28902)
+  MasterServerList=(Address="utmaster.openspy.net",Port=28902)
+  EOF
   set_ini xVoting.xVotingHandler bMapVote "$MAP_VOTE"
   set_ini xVoting.xVotingHandler bKickVote "$KICK_VOTE"
   set_ini xVoting.xVotingHandler KickPercent "$KICK_PERCENT"
