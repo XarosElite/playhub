@@ -1,7 +1,0 @@
-{
- "download_gb": 0.1,
- "runs": [
-  ["--restart", "--timeout", "900", "--exec", "sleep 10; grep -vi password /data/serverfiles/soldat.ini | grep -E '^(Port|Server_|Max_Pl|GameStyle|Weapon_1=|Random)'; sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' /data/log/console/solserver-console.log | tail -15 | cut -c1-160"],
-  ["--timeout", "900", "--set", "SERVER_NAME=Bob's \"x\" $HOME & y", "--set", "SERVER_PASSWORD=a b", "--set", "GAME_MODE=tdm", "--set", "MAPS=Aero, Arena2", "--set", "BOTS=4", "--exec", "sleep 10; grep -vi password /data/serverfiles/soldat.ini | grep -E '^(Port|Server_|Max_Pl|GameStyle|Weapon_1=|Random)'; sed -E 's/([0-9]+\\.){3}[0-9]+/IP/g' /data/log/console/solserver-console.log | tail -15 | cut -c1-160"]
- ]
-}

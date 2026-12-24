@@ -1,7 +1,0 @@
-{"download_gb": 1.7,
- "runs": [
-  ["--set", "WORLD_SIZE=1500", "--restart", "--timeout", "2400", "--exec", "rcon server.queryport; rcon server.hostname; rcon rcon.ip; ls /steamcmd/rust/server/playhub; cat /steamcmd/rust/server/playhub/cfg/serverauto.cfg | head -40"],
-  ["--set", "WORLD_SIZE=1000", "--set", "WORLD_SEED=777", "--set", "SERVER_NAME=-= \"Bob's\" $HOME & Co/ =-", "--set", "MAX_PLAYERS=12", "--set", "PVP=false", "--set", "TEAM_SIZE=3", "--set", "DECAY_SCALE=0.5", "--set", "ITEM_DESPAWN=900", "--set", "MINICOPTERS=2", "--set", "GLOBAL_CHAT=false", "--set", "SERVER_TAGS=weekly,pve,EU", "--set", "ADMIN_STEAM_IDS=76561198000000001", "--set", "OXIDE_ENABLED=true", "--timeout", "2400",
-   "--exec", "for c in server.hostname server.seed server.worldsize server.maxplayers server.pve relationshipmanager.maxteamsize decay.scale server.itemdespawn minicopter.population chat.globalchat server.tags craft.instant spawn.min_rate oxide.version; do rcon $c; done",
-   "--exec", "cat /steamcmd/rust/server/playhub/cfg/users.cfg; ls /steamcmd/rust/oxide"]
- ]}
