@@ -16,8 +16,8 @@ status_port: query
 data_path: /theforest
 resources:
   cpu_request: "1"
-  memory_request: 3Gi
-  memory_limit: 6Gi
+  memory_request: 4Gi
+  memory_limit: 8Gi
   storage: 10Gi
 env:
   SERVER_SETTINGS_MODE: manual

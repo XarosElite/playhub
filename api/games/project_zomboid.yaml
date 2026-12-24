@@ -23,7 +23,7 @@ env:
 resources:
   cpu_request: "1"
   memory_request: 4Gi
-  memory_limit: 8Gi
+  memory_limit: 10Gi
   storage: 20Gi
 entrypoint: [/home/steam/server/init.sh]
 setup: |
