@@ -13,3 +13,5 @@ Left / doubts, for a test on a machine with 100 GB free:
 - memory: request 2Gi is the image's stated minimum, limit 6Gi is a guess
 - the image runs as user 1000 and Kubernetes sets no fsGroup, so the volume must be writable for that user
 - CSTV is left out, because it would need a second public port that is unused by default
+
+12-24, real run (67 GB on disk, 0.8 GB memory when empty): installs in 20 minutes, stops in 2 s, starts again. Printed from gamemode_casual_server.cfg, the game has every value of the test plan (23 settings), map and player limit are right. Not seen: joining, Workshop maps, the other modes.
