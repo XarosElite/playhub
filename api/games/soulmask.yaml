@@ -4,7 +4,7 @@
 name: Soulmask
 category: Survival & Sandbox
 image: indifferentbroccoli/soulmask-server-docker:latest
-note: Downloads about 2 GB on the first start. It needs a lot of memory, 8 GB or more.
+note: Downloads about 2 GB on the first start. It needs a lot of memory, about 9 GB even when empty.
 internal_port: 8777
 protocol: udp
 port_env: GAME_PORT
@@ -15,7 +15,7 @@ status_query: a2s
 status_port: query
 resources:
   cpu_request: "1"
-  memory_request: 8Gi
+  memory_request: 9Gi
   memory_limit: 16Gi
   storage: 10Gi
 env:

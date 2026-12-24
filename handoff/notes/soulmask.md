@@ -11,3 +11,5 @@ Doubt, game behaviour: not confirmed that the game accepts a GameXishu.json writ
 Doubt, text and mods: double quotes in names and passwords become single quotes (the form says so for passwords only). Mod downloads are untested.
 Doubt, memory: 8Gi request and 16Gi limit are guesses, as sources say 6 to 16 GB. The 8 GB test cap may be tight, so an out-of-memory kill there would not prove the YAML wrong.
 Doubt, labels: some labels and hints are my reading of the Chinese descriptions and a hosting guide, notably "Higher is harder" for Enemy AI Level and "UTC" for the PvP hours. The PvP hours set all three regions, workdays and weekends alike.
+
+12-24: with a 10 GB cap it uses 8.5 GB when empty, saves, closes its database and stops in 19 s. The 132 s seen before came from the 8 GB test cap.
