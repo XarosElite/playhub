@@ -13,3 +13,4 @@ Doubt, resources: 5Gi request and 10Gi limit rest on one host's figure of about 
 Doubt, stopping: the image sends SIGTERM and I don't know if the game saves on it. Up to one autosave interval (default 5 minutes) could be lost.
 
 12-24: the run "failed" only because the test waited for "Session created", which this version never logs. The server was up in 15 seconds with the game port open; the test now waits for "Creating EOS Session". Not known: whether Epic's session really gets listed. A leftover that turned RCON on is removed.
+- 12-24: both runs OK, settings arrive. The game raises SaveIntervalSec=30 to 60, so the form starts at 60.

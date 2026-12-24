@@ -189,7 +189,7 @@ fields:
     type: integer
     label: Autosave Interval (seconds)
     section: World
-    min: 30
+    min: 60
     max: 3600
     default: 300
   STARTING_SEASON:

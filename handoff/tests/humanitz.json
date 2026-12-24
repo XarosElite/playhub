@@ -41,7 +41,7 @@
    "--set",
    "STARTING_SEASON=2",
    "--set",
-   "SAVE_INTERVAL=30",
+   "SAVE_INTERVAL=90",
    "--set",
    "ON_DEATH=0",
    "--set",

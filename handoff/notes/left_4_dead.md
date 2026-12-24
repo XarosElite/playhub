@@ -20,3 +20,4 @@ Final report: 47 settings, about 9.8 GB to download (image 1.04 GB, game 8.76 GB
 Correction (12-23, checked by hand on a real server): the first queue run was marked OK too early. 22 settings were refused as "Unknown command" (hidden by the game: survivor_limit, sv_allow_votes, ammo_* and so on, also as a start option), and Versus ran as Campaign, as the game drops the mode from +map on the command line. Those settings are gone (this game has no script language, unlike Left 4 Dead 2), and `+exec playhub_start.cfg` starts the map. Read back right: mode, difficulty, 8 places in Versus, name and all settings that need cheats.
 
 - srcds_run adds `+map <first map>` if it sees no +map, which replaced our start file's map and mode in the real run. `-nodefaultmap` stops that (12-23). My hand test had started srcds_linux directly and missed it.
+- 12-24: with -nodefaultmap both real runs are right: Versus on the chosen map, Hard, 8 places.
