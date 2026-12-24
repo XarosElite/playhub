@@ -14,7 +14,7 @@ status_query: none
 resources:
   cpu_request: "2"
   memory_request: 7Gi
-  memory_limit: 18Gi
+  memory_limit: 16Gi
   storage: 40Gi
 env:
   HOME: /home/gameserver
