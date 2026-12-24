@@ -23,12 +23,17 @@ or personal details). Never merge without asking: merging to `main` deploys.
 **To continue:** games marked `[~]` were unfinished when this was saved: read their notes, then finish the yaml and plan.
 Then go on with `[ ]`, run the test queue, and send failures back to be fixed.
 
+**State, 2026-12-24.** 92 games. 84 ran for real with default and changed settings (Don't Starve Together in offline mode).
+Eight can't run here, as they need an account, licence or an owned copy: arma_3, dayz, killing_floor, project_cars_2,
+starbound, running_with_rifles, fivem, hytale. Their `setup` was tested, their notes say how. Nobody has joined any of the
+servers with a real game yet: the tests see ports, status queries, logs and settings.
+
 **Before merging**
-1. Every game: `OK` in `results/SUMMARY`, or clearly listed for the owner as not tested, and why.
-2. Done 12-23: the API suite passes in full on Postgres (1029 tests).
-3. Run every suite: API (SQLite and Postgres), worker (also with real Docker and k3s), frontend, Playwright, nginx, lint.
-4. Deployment repo: NetworkPolicy must allow the port range TCP and UDP plus each game's internal ports; storage and
-   memory limits are too small for the big games. Volumes are on NFS: check that `chown` works and that uid 1000 can
-   write (maybe `fsGroup` in `kubernetes_backend.py`).
-5. Tell the owner: Minecraft's command blocks turn off on existing 1.21.9+ servers unless ticked, and form values
+1. Done 12-24: all suites pass (API 1093, worker with real Docker and k3s, frontend 380, Playwright 121, nginx).
+2. Deployment repo: NetworkPolicy must allow the port range TCP and UDP plus each game's internal ports; storage and
+   memory limits are too small for the big games (Counter-Strike 2: 100 GB storage). Volumes are on NFS: check that
+   `chown` works and that uid 1000 can write (maybe `fsGroup` in `kubernetes_backend.py`). Check `vm.max_map_count` on
+   the nodes for ARK: Survival Ascended.
+3. Tell the owner: Minecraft's command blocks turn off on existing 1.21.9+ servers unless ticked, and form values
    overwrite hand edits in server.properties.
+4. Ask the owner, then delete this folder and merge. Merging deploys.
