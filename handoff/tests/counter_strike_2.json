@@ -2,6 +2,7 @@
  "download_gb": 60,
  "runs": [
   [
+   "--follow",
    "--restart",
    "--timeout",
    "28800",
@@ -38,9 +39,9 @@
    "--set",
    "TEAM_NAME_1=Red & co",
    "--exec",
-   "sleep 60; cat > /tmp/rcon.pl <<'PL'\nuse IO::Socket::INET; my ($port,$pw,@c)=@ARGV; my $s;\nfor my $h (\"127.0.0.1\", split ' ', `hostname -I`) { $s=IO::Socket::INET->new(PeerAddr=>\"$h:$port\",Timeout=>5) and last }\n$s or die \"no rcon\\n\"; sub snd { my ($t,$b)=@_; print $s pack(\"V\",length($b)+10).pack(\"VV\",7,$t).$b.\"\\0\\0\"; $s->flush }\nsub rd { my $l; read($s,$l,4)==4 or die \"closed\\n\"; read($s,my $d,unpack(\"V\",$l)); return (unpack(\"VV\",$d),substr($d,8,-2)) }\nsnd(3,$pw); my @r=rd(); @r=rd() if $r[1]==0; print \"auth id $r[0]\\n\";\nfor (@c) { snd(2,$_); my @a=rd(); $a[2]=~s/\\s+$//; print \"$_ => $a[2]\\n\" }\nPL\nP=$(pgrep -f 'linuxsteamrt64/cs2' | tail -1); PW=$(tr '\\0' '\\n' < /proc/$P/environ | sed -n 's/^CS2_RCONPW=//p')\nperl /tmp/rcon.pl $(tr '\\0' '\\n' < /proc/$P/cmdline | grep -A1 -x -e -port | tail -1) \"$PW\" status hostname sv_password game_type game_mode sv_visiblemaxplayers mp_maxrounds mp_roundtime mp_freezetime mp_c4timer mp_startmoney mp_buy_anywhere mp_friendlyfire mp_damage_headshot_only sv_gravity sv_cheats sv_infinite_ammo bot_quota bot_quota_mode bot_difficulty mp_teamname_1 mp_autoteambalance sv_full_alltalk mp_overtime_enable",
+   "cd /home/steam/cs2-dedicated/game/csgo/cfg; cat gamemode_casual_server.cfg; printf '%s\\n' 'echo PLAYHUBCHECK' hostname sv_password game_type game_mode sv_visiblemaxplayers mp_maxrounds mp_roundtime mp_roundtime_defuse mp_freezetime mp_c4timer mp_startmoney mp_friendlyfire mp_damage_headshot_only sv_gravity sv_cheats bot_quota bot_quota_mode bot_difficulty mp_teamname_1 mp_autokick mp_overtime_enable sv_kick_ban_duration sv_full_alltalk mp_endmatch_votenextmap sv_enablebunnyhopping mp_humanteam mp_drop_knife_enable 'echo PLAYHUBEND' >> gamemode_casual_server.cfg; cat server.cfg",
    "--exec",
-   "grep -E 'VmRSS|VmHWM' /proc/$(pgrep -f linuxsteamrt64/cs2 | tail -1)/status; awk '{print $2}' /proc/net/udp /proc/net/tcp; du -sh /home/steam/cs2-dedicated; cat /home/steam/cs2-dedicated/game/csgo/cfg/playhub_*.cfg"
+   "P=$(pgrep -x cs2 | head -1); grep -E 'VmRSS|VmHWM' /proc/$P/status; tr '\\0' ' ' < /proc/$P/cmdline | sed 's/rcon_password [^ ]*/rcon_password X/'; awk '{print $2,$4}' /proc/net/tcp /proc/net/udp"
   ]
  ]
 }
