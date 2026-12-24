@@ -52,15 +52,18 @@ def wait_until_ready(container, game, spec, args) -> bool:
     seen, missing, answer = 0, wanted, None
     while time.monotonic() - started < args.timeout:
         container.reload()
-        if container.status != "running":
-            print(f"\n--- FAILED: it stopped (exit code {container.attrs['State']['ExitCode']}, "
-                  f"out of memory: {container.attrs['State']['OOMKilled']})")
-            return False
         log = container.logs().decode(errors="replace")
         if args.follow and len(log) > seen:
             print(log[seen:], end="", flush=True)
             seen = len(log)
-        missing = wanted - listening(container)
+        if container.status != "running":
+            print(f"\n--- FAILED: it stopped (exit code {container.attrs['State']['ExitCode']}, "
+                  f"out of memory: {container.attrs['State']['OOMKilled']})")
+            return False
+        try:
+            missing = wanted - listening(container)
+        except docker.errors.APIError:
+            continue  # it stopped just now, which the next round reports
         answer = "status not checked" if args.no_status else status(game, spec, args.host)
         if not missing and not isinstance(answer, Exception) and (not args.ready or re.search(args.ready, log)):
             print(f"\n--- READY after {time.monotonic() - started:.0f}s. Listens on {sorted(wanted)}. Status: {answer}")

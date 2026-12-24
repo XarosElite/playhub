@@ -74,9 +74,12 @@ setup: |
   missing() { for id in $items; do ls "$dir/steamapps/workshop/content/393420/$id"/*.win64.m?? > /dev/null 2>&1 || echo "$id"; done; }
   if [ -n "$items" ]; then
       for try in 1 2 3; do
-          set -- +force_install_dir "$dir" +login anonymous
-          for id in $items; do set -- "$@" +workshop_download_item 393420 "$id"; done
-          HOME=/data timeout 1200 steamcmd "$@" +quit < /dev/null
+          # In ( ), or it would replace the arguments of the container's own start command.
+          (
+              set -- +force_install_dir "$dir" +login anonymous
+              for id in $items; do set -- "$@" +workshop_download_item 393420 "$id"; done
+              HOME=/data timeout 1200 steamcmd "$@" +quit < /dev/null
+          )
           [ -n "$(missing)" ] || break
           sleep 5
       done

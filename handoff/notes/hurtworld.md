@@ -50,3 +50,4 @@ The lists under Left and Doubts below are from the start and are done, except th
 - Fix written: setup downloads mods and a w- map with SteamCMD (anonymous works, tested on 2015422570) and refuses to start with a clear
   message if one is missing. The wrapper kills a game that hangs on a mod update, the shared cron job starts it again. Setup tested with a stand-in SteamCMD.
 - Real run with the changed settings and the mod is started by scratchpad/hw/run.py, log in scratchpad/hw/run2.log. Judge that next.
+- 12-24: run 2 stopped at once: `set --` in setup replaced the start command's arguments, only with mods. Now in ( ).
