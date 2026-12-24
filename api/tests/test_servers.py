@@ -9,7 +9,8 @@ import pytest
 import app.depenencies as deps
 import app.internal.live as live
 import app.routers.servers as servers_router
-from app.models.servers import Server, ServerEvent
+from app.internal.config import GAMES
+from app.models.servers import Server, ServerEvent, ServerPort
 
 
 def events(db, name=None):
@@ -26,6 +27,23 @@ class TestList:
     def test_empty(self, client, alice):
         assert client.get("/servers/", headers=alice.headers).json() == {"msg": []}
 
+    def test_shows_the_port_players_join_on(self, client, alice, create_server, monkeypatch):
+        monkeypatch.setitem(GAMES, "minecraft", {
+            **GAMES["minecraft"], "join_port": "game",
+            "ports": [{"name": "game", "port": 25566, "protocol": "udp", "env": None}]})
+        client.get("/auth/me", headers=alice.headers)
+        create_server(alice, "mc1")
+        [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
+        assert (server["Ports"], server["Protocol"]) == ({"primary_port": 10001}, "udp")
+
+    def test_shows_the_servers_own_port_if_it_has_no_join_port(self, client, alice, create_server, monkeypatch):
+        create_server(alice, "mc1")
+        monkeypatch.setitem(GAMES, "minecraft", {
+            **GAMES["minecraft"], "join_port": "game",
+            "ports": [{"name": "game", "port": 25566, "protocol": "udp", "env": None}]})
+        [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
+        assert (server["Ports"], server["Protocol"]) == ({"primary_port": 10000}, "tcp")
+
     def test_serialisation(self, client, alice, create_server):
         client.get("/auth/me", headers=alice.headers)
         create_server(alice, "mc1")
@@ -34,6 +52,7 @@ class TestList:
         assert datetime.datetime.fromisoformat(created)
         assert server == {
             "GameType": "minecraft",
+            "GameName": "Minecraft: Java Edition",
             "ID": "mc1",  # no container yet: the name stands in
             "Image": "itzg/minecraft-server",
             "Name": "mc1",
@@ -88,7 +107,7 @@ class TestList:
         assert server["SharedWith"] is None
 
     def test_game_removed_from_catalog(self, client, alice, db):
-        db.add(Server(name="old", game_type="terraria", state="exited", port=10070, owner_id=alice.uid))
+        db.add(Server(name="old", game_type="no_such_game", state="exited", port=10070, owner_id=alice.uid))
         db.commit()
         [server] = client.get("/servers/", headers=alice.headers).json()["msg"]
         assert (server["Image"], server["Protocol"], server["SupportsPlayers"]) == ("unknown", "tcp", False)
@@ -138,8 +157,8 @@ class TestGet:
 class TestGames:
     def test_lists_the_public_catalog(self, client, alice):
         games = client.get("/servers/games", headers=alice.headers).json()["msg"]
-        assert [g["game_type"] for g in games] == ["minecraft", "palworld"]
-        pal = games[1]
+        assert [g["game_type"] for g in games] == list(GAMES)
+        pal = next(g for g in games if g["game_type"] == "palworld")
         assert pal["protocol"] == "udp"
         assert pal["common_fields"]["MAX_PLAYERS"]["default"] == 32
         assert "env" not in pal["common_fields"]["MAX_PLAYERS"]
@@ -157,14 +176,15 @@ class TestCreate:
         assert job.func == "tasks.gamejobs.create_server"
         server_id, name, spec = job.args
         assert (server_id, name) == (get_server_row("mc1").id, "mc1")
-        assert spec.pop("env") == {
+        env = spec.pop("env")
+        assert env.items() >= {
             "MAX_PLAYERS": "10", "EULA": "true", "MODE": "creative", "PVP": "true", "HARDCORE": "false",
-            "ENABLE_COMMAND_BLOCK": "false", "SEED": "42", "WORLD_TYPE": "normal",
-        }
+            "ENABLE_COMMAND_BLOCK": "false", "SEED": "42", "PLAYHUB_SETUP": GAMES["minecraft"]["env"]["PLAYHUB_SETUP"],
+        }.items()
         assert spec == {
             "game_type": "minecraft", "image": "itzg/minecraft-server", "port": 10000, "internal_port": 25565,
-            "protocol": "tcp", "data_path": "/data",
-            "resources": {"cpu_request": "500m", "memory_request": "1536Mi", "memory_limit": "3Gi"},
+            "protocol": "tcp", "data_path": "/data", "ports": [], "command": GAMES["minecraft"]["command"],
+            "resources": GAMES["minecraft"]["resources"],
         }
         assert job.meta == {"owner_id": alice.uid}
         assert job.job_timeout == 900
@@ -178,7 +198,7 @@ class TestCreate:
         create_server(alice, "pal1", game_type="palworld", environment={"MAX_PLAYERS": 16, "SERVER_NAME": "Pals"})
         spec = queue.last.args[2]
         env = spec["env"]
-        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (10000, "udp", 10000)
         assert env["PLAYERS"] == "16" and "MAX_PLAYERS" not in env
         assert env["SERVER_NAME"] == "Pals"
         assert (spec["image"], spec["data_path"]) == ("thijsvanloef/palworld-server-docker:latest", "/palworld")
@@ -188,6 +208,65 @@ class TestCreate:
         create_server(bob, "bbb")
         create_server(alice, "ccc")
         assert [job.args[2]["port"] for job in queue.jobs.values()] == [10000, 10001, 10002]
+
+    @pytest.fixture
+    def three_ports(self, monkeypatch):
+        """Palworld, if it also had a query and a beacon port."""
+        monkeypatch.setitem(GAMES, "palworld", {**GAMES["palworld"], "ports": [
+            {"name": "query", "port": 27015, "protocol": "udp", "env": "QUERY_PORT"},
+            {"name": "beacon", "port": 15000, "protocol": "both", "env": None},
+        ]})
+
+    def test_a_game_with_several_ports_gets_them_in_a_row(self, client, alice, queue, create_server, db, three_ports):
+        for name, game_type in (("aaa", "minecraft"), ("pal1", "palworld"), ("bbb", "minecraft")):
+            create_server(alice, name, game_type=game_type)
+        first, pal, last = [job.args[2] for job in queue.jobs.values()]
+        assert (first["port"], pal["port"], last["port"]) == (10000, 10001, 10004)
+        assert pal["ports"] == [
+            {"name": "query", "port": 10002, "internal_port": 10002, "protocol": "udp"},
+            {"name": "beacon", "port": 10003, "internal_port": 15000, "protocol": "both"},
+        ]
+        assert pal["env"]["QUERY_PORT"] == "10002"
+        assert [p.port for p in db.query(ServerPort).order_by(ServerPort.port)] == [10000, 10001, 10002, 10003, 10004]
+
+        client.delete("/servers/pal1", headers=alice.headers)
+        assert [p.port for p in db.query(ServerPort).order_by(ServerPort.port)] == [10000, 10004]
+
+    def test_a_gap_that_is_too_small_is_skipped(self, client, alice, queue, create_server, db, three_ports):
+        db.add(Server(name="old", game_type="minecraft", state="running", port=10002, owner_id="u"))  # without ServerPorts
+        db.commit()
+        create_server(alice, "pal1", game_type="palworld")
+        assert queue.last.args[2]["port"] == 10003
+
+    def test_a_further_port_taken_by_a_simultaneous_request(self, client, alice, queue, create_server, db, monkeypatch, three_ports):
+        real = servers_router.get_next_available_port
+
+        def race(requested_port, db, count=1):
+            port = real(requested_port=requested_port, db=db, count=count)
+            if port == 10000:
+                db.add(Server(name="rival", game_type="minecraft", state="starting", port=10002, owner_id="u",
+                              ports=[ServerPort(port=10002)]))
+                db.commit()
+            return port
+
+        monkeypatch.setattr(servers_router, "get_next_available_port", race)
+        create_server(alice, "pal1", game_type="palworld")
+        assert queue.last.args[2]["port"] == 10003
+
+    def test_new_settings_keep_the_ports_a_server_has(self, client, alice, queue, create_server, set_state, monkeypatch, three_ports):
+        def ports_after_a_change(players):
+            set_state("pal1", "running")
+            response = client.put("/servers/pal1/settings", headers=alice.headers, json={"environment": {"MAX_PLAYERS": players}})
+            assert response.status_code == 200
+            return [p["name"] for p in queue.last.args[2]["ports"]]
+
+        create_server(alice, "pal1", game_type="palworld")
+        assert ports_after_a_change(5) == ["query", "beacon"]
+        # The game gets another port later, which this server never reserved.
+        game = GAMES["palworld"]
+        monkeypatch.setitem(GAMES, "palworld", {**game, "ports": [*game["ports"], {"name": "new", "port": 1, "protocol": "udp", "env": "NEW"}]})
+        assert ports_after_a_change(6) == ["query", "beacon"]
+        assert "NEW" not in queue.last.args[2]["env"]
 
     def test_ports_in_use_on_the_host_are_skipped(self, client, alice, queue, create_server, monkeypatch):
         monkeypatch.setattr(deps, "is_port_available_on_host", lambda port: port not in (10000, 10001))
@@ -205,7 +284,7 @@ class TestCreate:
         """Another API replica commits a server with the same port just before this one does."""
         real = servers_router.get_next_available_port
 
-        def race(requested_port, db):
+        def race(requested_port, db, count=1):
             port = real(requested_port=requested_port, db=db)
             if port == 10000:
                 db.add(Server(name="rival", game_type="minecraft", state="starting", port=port, owner_id="uid-rival"))
@@ -221,7 +300,7 @@ class TestCreate:
     def test_name_taken_by_a_simultaneous_request(self, client, alice, queue, create_server, db, monkeypatch):
         real = servers_router.get_next_available_port
 
-        def race(requested_port, db):
+        def race(requested_port, db, count=1):
             db.add(Server(name="mc1", game_type="minecraft", state="starting", port=10050, owner_id="uid-rival"))
             db.commit()
             return real(requested_port=requested_port, db=db)
@@ -234,7 +313,7 @@ class TestCreate:
     def test_gives_up_if_every_port_is_snatched(self, client, alice, queue, create_server, db, monkeypatch):
         db.add(Server(name="rival", game_type="minecraft", state="running", port=10000, owner_id="uid-rival"))
         db.commit()
-        monkeypatch.setattr(servers_router, "get_next_available_port", lambda requested_port, db: 10000)
+        monkeypatch.setattr(servers_router, "get_next_available_port", lambda requested_port, db, count=1: 10000)
         create_server(alice, "mc1", expect=503)
         assert queue.jobs == {}
 
@@ -245,7 +324,7 @@ class TestCreate:
         together = threading.Barrier(4)
         waited = threading.local()
 
-        def pick_together(requested_port, db):
+        def pick_together(requested_port, db, count=1):
             port = real(requested_port=requested_port, db=db)
             if not getattr(waited, "done", False):
                 waited.done = True
@@ -330,7 +409,7 @@ class TestCreate:
                                json={"name": 123, "game_type": "minecraft", "environment": {}})
         assert response.status_code == 422
 
-    @pytest.mark.parametrize("game_type", [None, "terraria", 5, ""])
+    @pytest.mark.parametrize("game_type", [None, "no_such_game", 5, ""])
     def test_unsupported_game(self, client, alice, queue, game_type):
         response = client.post("/servers/create", headers=alice.headers,
                                json={"name": "mc1", "game_type": game_type, "environment": {}})
@@ -570,11 +649,11 @@ class TestSettings:
         assert response.status_code == 409
 
     def test_game_no_longer_in_catalog(self, client, alice, db):
-        db.add(Server(name="old", game_type="terraria", state="running", port=10070, owner_id=alice.uid, config={}))
+        db.add(Server(name="old", game_type="no_such_game", state="running", port=10070, owner_id=alice.uid, config={}))
         db.commit()
         response = client.put("/servers/old/settings", headers=alice.headers, json={"environment": {}})
         assert response.status_code == 400
-        assert response.json()["detail"] == "Unsupported game_type: terraria"
+        assert response.json()["detail"] == "Unsupported game_type: no_such_game"
 
     def test_shared_user_can_view_and_change(self, client, alice, bob, running_server, queue, db):
         client.get("/auth/me", headers=bob.headers)
@@ -595,7 +674,7 @@ class TestSettings:
         env = {**self.current(client, alice, "pal1"), "MAX_PLAYERS": 8}
         client.put("/servers/pal1/settings", headers=alice.headers, json={"environment": env})
         spec = queue.last.args[2]
-        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (8211, "udp", 10000)
+        assert (spec["internal_port"], spec["protocol"], spec["port"]) == (10000, "udp", 10000)
         assert spec["env"]["PLAYERS"] == "8"
 
 

@@ -1,0 +1,227 @@
+# LinuxGSM installs the game (with the community's patch 469) into /data and makes System/ut99server.ini from its
+# own Default.ini. Settings are written there at every start. Names and ranges are from the game's own scripts
+# (Engine.u, Botpack.u).
+name: Unreal Tournament
+category: Shooters
+note: The game from 1999, with the community's patch 469. The first start downloads about 100 MB. To join, open the game's console and type open followed by the address
+image: ghcr.io/gameservermanagers/gameserver:ut99
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+# Always the port after the first one. The game's server browser asks for the details there.
+ports:
+  - {name: query, port: 7778, protocol: udp, env: QUERY_PORT}
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^][A-Za-z0-9_-]/}"
+    case "${GAME_MODE}" in
+        Botpack.CTFGame) ph_first=CTF-Face ;;
+        Botpack.Domination) ph_first=DOM-Cinder ;;
+        Botpack.Assault) ph_first=AS-Frigate ;;
+        *) ph_first="DM-Deck16][" ;;
+    esac
+    ph_mutators="${MUTATORS//[^A-Za-z0-9_.,-]/}"
+    ph_options="?game=${GAME_MODE}?MaxPlayers=${MAX_PLAYERS}?GameSpeed=${GAME_SPEED}${TIME_LIMIT:+?TimeLimit=$TIME_LIMIT}"
+    # Teams have GoalTeamScore in the ini instead.
+    case "${GAME_MODE}" in Botpack.DeathMatchPlus | Botpack.LastManStanding) ph_options="${ph_options}${GOAL_SCORE:+?FragLimit=$GOAL_SCORE}" ;; esac
+    startparameters="server ${ph_map:-$ph_first}.unr${ph_options}${ph_mutators:+?Mutator=$ph_mutators} ini=${servercfgfullpath} -nohomedir"
+setup: |
+  ini=/data/serverfiles/System/ut99server.ini
+  set_ini() { ph_ini "$ini" "$1" "$2" "$(printf %s "$3" | tr -d '"\r' | tr '\n' ' ')"; }
+  set_ini URL Port "$GAME_PORT"
+  # The web admin page would need a port of its own.
+  set_ini UWeb.WebServer bEnabled False
+  set_ini Engine.GameReplicationInfo ServerName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo ShortName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo AdminName "$ADMIN_NAME"
+  for line in 1 2 3 4; do
+      set_ini Engine.GameReplicationInfo "MOTDLine$line" "$(printf '%s\n' "$MOTD" | sed -n "${line}p")"
+  done
+  set_ini Engine.GameInfo GamePassword "$SERVER_PASSWORD"
+  set_ini Engine.GameInfo AdminPassword "$ADMIN_PASSWORD"
+  set_ini Engine.GameInfo MaxPlayers "$MAX_PLAYERS"
+  set_ini Engine.GameInfo MaxSpectators "$MAX_SPECTATORS"
+  set_ini Engine.GameInfo bMuteSpectators "$MUTE_SPECTATORS"
+  # The game writes a statistics log for a service that is long gone.
+  set_ini Engine.GameInfo bWorldLog False
+  set_ini IpServer.UdpServerUplink DoUplink "$PUBLIC"
+  set_ini Botpack.DeathMatchPlus MinPlayers "$BOTS_FILL"
+  set_ini Botpack.DeathMatchPlus bHardCoreMode "$HARDCORE"
+  set_ini Botpack.ChallengeBotInfo Difficulty "$BOT_SKILL"
+  set_ini IpDrv.HTTPDownload RedirectToURL "$DOWNLOAD_URL"
+  set_ini IpDrv.TcpNetDriver AllowDownloads "$ALLOW_DOWNLOADS"
+
+  # What each mode has when nothing is filled in.
+  score= trans=False list=Botpack.TDMmaplist
+  case "$GAME_MODE" in
+      Botpack.TeamGamePlus) score=30 ;;
+      Botpack.CTFGame) score=3 trans=True list=Botpack.CTFmaplist ;;
+      Botpack.Domination) score=100 trans=True list=Botpack.DOMmaplist ;;
+      Botpack.Assault) list=Botpack.ASmaplist ;;
+  esac
+  [ "$TRANSLOCATOR" = default ] || trans=$TRANSLOCATOR
+  set_ini "$GAME_MODE" bUseTranslocator "$trans"
+  set_ini "$GAME_MODE" bCoopWeaponMode "$WEAPON_STAY"
+  set_ini "$GAME_MODE" bMultiWeaponStay "$WEAPON_STAY"
+  if [ -n "$score" ]; then
+      set_ini "$GAME_MODE" GoalTeamScore "${GOAL_SCORE:-$score}"
+      set_ini "$GAME_MODE" FriendlyFireScale "$FRIENDLY_FIRE"
+  fi
+
+  # Without any Maps lines the game uses its own list.
+  maps=$(printf %s "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_[]-' | sed '/^$/d; s/$/.unr/' | head -n 32 | awk '{ print "Maps[" NR - 1 "]=" $0 }')
+  maps="$maps" list="$list" awk '
+      function add() { if (ENVIRON["maps"] != "") print ENVIRON["maps"]; done = 1 }
+      { line = $0; sub(/\r$/, "", line) }
+      line ~ /^\[/ { on = (tolower(line) == tolower("[" ENVIRON["list"] "]")); print; if (on) add(); next }
+      on && /^Maps\[/ { next }
+      { print }
+      END { if (!done && ENVIRON["maps"] != "") { print "[" ENVIRON["list"] "]"; add() } }
+  ' "$ini" > "$ini.playhub" && cat "$ini.playhub" > "$ini"
+  rm -f "$ini.playhub"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub UT Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    description: For the adminlogin command in the game's console. Leave empty for no admins
+  ADMIN_NAME:
+    label: Admin Name
+    description: Shown with the server's details
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, up to four lines
+  PUBLIC: &switch
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server browser
+    true_value: "True"
+    false_value: "False"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [Botpack.DeathMatchPlus, Botpack.TeamGamePlus, Botpack.CTFGame, Botpack.Domination, Botpack.Assault, Botpack.LastManStanding]
+    enum_labels:
+      Botpack.DeathMatchPlus: Deathmatch
+      Botpack.TeamGamePlus: Team Deathmatch
+      Botpack.CTFGame: Capture the Flag
+      Botpack.Domination: Domination
+      Botpack.Assault: Assault
+      Botpack.LastManStanding: Last Man Standing
+    default: Botpack.DeathMatchPlus
+  GOAL_SCORE:
+    type: integer
+    label: Score to Win
+    section: Game
+    description: Lives in Last Man Standing, not used by Assault. Leave empty for the mode's own
+    min: 0
+    max: 1000
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: Leave empty for the mode's own, 0 for no limit
+    min: 0
+    max: 1000
+  GAME_SPEED:
+    type: number
+    label: Game Speed
+    section: Game
+    description: 1 is normal
+    default: 1
+    min: 0.1
+    max: 4
+  FRIENDLY_FIRE:
+    type: number
+    label: Friendly Fire
+    section: Game
+    description: Share of the damage that teammates do to each other, from 0 (none) to 1 (all)
+    default: 0
+    min: 0
+    max: 1
+  WEAPON_STAY:
+    <<: *switch
+    label: Weapons Stay
+    section: Game
+    description: A weapon can still be picked up after someone took it
+    default: true
+  TRANSLOCATOR:
+    section: Game
+    description: The device that teleports players
+    enum: [default, "True", "False"]
+    enum_labels: {default: Set by the mode, "True": "On", "False": "Off"}
+    default: default
+  HARDCORE:
+    <<: *switch
+    label: Hardcore Mode
+    section: Game
+    description: Faster, and weapons do more damage
+    default: true
+  MUTATORS:
+    section: Game
+    description: Class names separated by commas, for example Botpack.InstaGibDM, Botpack.LowGrav, Botpack.SniperArena or Botpack.FatBoy
+
+  BOTS_FILL:
+    type: integer
+    label: Fill Up with Bots To
+    section: Bots
+    description: Bots join until there are this many players, and leave when people come. 0 for no bots
+    default: 0
+    min: 0
+    max: 32
+  BOT_SKILL:
+    label: Bot Skill
+    section: Bots
+    enum: ["0", "1", "2", "3", "4", "5", "6", "7"]
+    enum_labels: {"0": Novice, "1": Average, "2": Experienced, "3": Skilled, "4": Adept, "5": Masterful, "6": Inhuman, "7": Godlike}
+    default: "1"
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Its name begins with the mode, so DM-, CTF-, DOM- or AS-. Leave empty for a map that fits
+    placeholder: DM-Turbine
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Up to 32 map names separated by commas. Leave empty for the usual ones
+    placeholder: DM-Turbine, DM-Morpheus
+
+  MAX_SPECTATORS:
+    type: integer
+    label: Most Spectators
+    section: Players
+    default: 2
+    min: 0
+    max: 32
+  MUTE_SPECTATORS:
+    <<: *switch
+    label: Mute Spectators
+    section: Players
+    description: Spectators can't write to the players
+  ALLOW_DOWNLOADS:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address where players get missing files. This one is run by fans of the game
+    default: http://uz.ut-files.com/

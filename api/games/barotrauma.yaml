@@ -1,0 +1,349 @@
+name: Barotrauma
+category: Survival & Sandbox
+note: Players vote on the submarine, and a round starts when most of them are ready. For a campaign, someone from the list of admins has to join and set it up
+image: ghcr.io/gameservermanagers/gameserver:bt
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+data_path: /data
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 3Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+# The server writes all settings back to its files, also what admins change in the game.
+# So `setup` only replaces the settings that PlayHub has.
+setup: |
+  cd /data/serverfiles 2>/dev/null || { mkdir -p /data/serverfiles && cd /data/serverfiles || exit 1; }
+  mkdir -p Data
+  python3 -I - <<'EOF'
+  import os, re, xml.etree.ElementTree as ET
+  env = lambda name: re.sub(r"[^\t\n\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "", os.environ.get(name, ""))
+
+  def load(file, tag):
+      try:
+          root = ET.parse(file).getroot()
+          if root.tag.lower() == tag.lower():
+              return root
+      except FileNotFoundError:
+          pass
+      except ET.ParseError:
+          os.replace(file, file + ".damaged")
+          print(f"PlayHub: {file} was damaged. It is now {file}.damaged.")
+      return ET.Element(tag)
+
+  def save(root, file):
+      ET.ElementTree(root).write(file + ".playhub", encoding="utf-8", xml_declaration=True)
+      os.replace(file + ".playhub", file)
+
+  def change(element, values):
+      names = {name.lower() for name in values}
+      for old in [name for name in element.attrib if name.lower() in names]:
+          del element.attrib[old]
+      element.attrib.update(values)
+
+  root = load("serversettings.xml", "serversettings")
+  for old in ("name", "ServerMessage", "public", "gamemodeidentifier"):
+      root.attrib.pop(old, None)
+  change(root, {
+      "port": env("GAME_PORT"), "queryport": env("QUERY_PORT"), "enableupnp": "false",
+      "ServerName": env("SERVER_NAME"), "ServerMessageText": env("WELCOME_MESSAGE"), "password": env("SERVER_PASSWORD"),
+      "MaxPlayers": env("MAX_PLAYERS"), "IsPublic": env("PUBLIC"), "PlayStyle": env("PLAY_STYLE"),
+      "GameModeIdentifier": env("GAME_MODE"), "ModeSelectionMode": env("MODE_CHOICE"),
+      "SubSelectionMode": env("SUB_CHOICE"), "SelectedLevelDifficulty": env("DIFFICULTY"),
+      "StartWhenClientsReady": env("AUTO_START"), "StartWhenClientsReadyRatio": str(float(env("AUTO_START_PERCENT")) / 100),
+      "RespawnMode": env("RESPAWN_MODE"), "RespawnInterval": env("RESPAWN_SECONDS"),
+      "SkillLossPercentageOnDeath": env("SKILL_LOSS"), "AllowFriendlyFire": env("FRIENDLY_FIRE"),
+      "LosMode": env("LINE_OF_SIGHT"), "ShowEnemyHealthBars": env("ENEMY_HEALTH_BARS"),
+      "BotCount": env("BOTS"), "BotSpawnMode": env("BOT_MODE"),
+      "TraitorProbability": str(float(env("TRAITOR_PERCENT")) / 100), "TraitorDangerLevel": env("TRAITOR_DANGER"),
+      "TraitorsMinPlayerCount": env("TRAITOR_PLAYERS"),
+      "KarmaEnabled": "false" if env("KARMA") == "off" else "true",
+      "VoiceChatEnabled": env("VOICE_CHAT"), "AllowSpectating": env("SPECTATORS"),
+      "AllowRewiring": env("REWIRING"), "AllowDisguises": env("DISGUISES"),
+      "AllowVoteKick": env("VOTE_KICK"), "AllowEndVoting": env("VOTE_END"),
+      "KickAFKTime": str(int(env("AFK_MINUTES")) * 60),
+  })
+  if env("KARMA") != "off":
+      change(root, {"KarmaPreset": env("KARMA")})
+  campaign = next((e for e in root if e.tag.lower() == "campaignsettings"), None)
+  if campaign is None:
+      campaign = ET.SubElement(root, "campaignsettings")
+  change(campaign, {
+      "PresetName": "Custom", "WorldHostility": env("CAMPAIGN_HOSTILITY"), "StartingBalanceAmount": env("CAMPAIGN_MONEY"),
+      "MaxMissionCount": env("CAMPAIGN_MISSIONS"), "RadiationEnabled": env("CAMPAIGN_RADIATION"),
+      "MissionRewardMultiplier": env("CAMPAIGN_REWARDS"), "ExperienceRewardMultiplier": env("CAMPAIGN_XP"),
+      "ShopPriceMultiplier": env("CAMPAIGN_PRICES"),
+  })
+  save(root, "serversettings.xml")
+
+  # Admins from this list are named "PlayHub ...". Others were added in the game and stay.
+  root = load("Data/clientpermissions.xml", "ClientPermissions")
+  for client in list(root):
+      if client.get("name", "").startswith("PlayHub "):
+          root.remove(client)
+  for number in dict.fromkeys(re.findall(r"\b\d{17}\b", env("ADMINS"))):
+      ET.SubElement(root, "Client", {"name": f"PlayHub {number}", "accountid": f"STEAM64_{number}", "preset": "Admin"})
+  save(root, "Data/clientpermissions.xml")
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Barotrauma Server
+    description: At most 60 characters
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 10
+    max: 16
+fields:
+  WELCOME_MESSAGE:
+    description: Shown in the server list and the lobby
+  PUBLIC:
+    type: boolean
+    label: Show in Server List
+    section: Access
+    default: true
+  ADMINS:
+    label: Admins
+    section: Access
+    description: SteamID64 numbers, separated by commas
+  VOICE_CHAT:
+    type: boolean
+    label: Voice Chat
+    section: Access
+    default: true
+  SPECTATORS:
+    type: boolean
+    label: Allow Spectators
+    section: Access
+    default: true
+  VOTE_KICK:
+    type: boolean
+    label: Vote to Kick Players
+    section: Access
+    default: true
+  AFK_MINUTES:
+    type: integer
+    label: Kick Inactive Players After (minutes)
+    section: Access
+    default: 10
+    min: 1
+    max: 1440
+  GAME_MODE:
+    label: Game Mode
+    section: Rounds
+    enum: [sandbox, mission, pvp, multiplayercampaign]
+    enum_labels:
+      sandbox: Sandbox
+      mission: Mission
+      pvp: PvP
+      multiplayercampaign: Campaign
+    default: mission
+  MODE_CHOICE:
+    label: Who Chooses the Game Mode
+    section: Rounds
+    enum: [Manual, Vote, Random]
+    enum_labels:
+      Manual: Always the one above, until an admin changes it
+      Vote: Players vote
+      Random: Random
+    default: Manual
+  SUB_CHOICE:
+    label: Who Chooses the Submarine
+    section: Rounds
+    enum: [Vote, Manual, Random]
+    enum_labels:
+      Vote: Players vote
+      Manual: Admins
+      Random: Random
+    default: Vote
+  AUTO_START:
+    type: boolean
+    label: Start When Players Are Ready
+    section: Rounds
+    description: Otherwise an admin has to start each round
+    default: true
+  AUTO_START_PERCENT:
+    type: integer
+    label: Ready Players Needed (%)
+    section: Rounds
+    default: 80
+    min: 1
+    max: 100
+  VOTE_END:
+    type: boolean
+    label: Vote to End the Round
+    section: Rounds
+    default: true
+  DIFFICULTY:
+    type: integer
+    label: Level Difficulty (%)
+    section: Rounds
+    description: Not used in a campaign
+    default: 20
+    min: 0
+    max: 100
+  PLAY_STYLE:
+    label: Play Style
+    section: Rounds
+    description: Only tells players what to expect
+    enum: [Casual, Serious, Roleplay, Rampage, SomethingDifferent]
+    enum_labels:
+      SomethingDifferent: Something different
+    default: Casual
+  RESPAWN_MODE:
+    label: Dead Players Come Back
+    section: Players
+    enum: [MidRound, BetweenRounds, Permadeath, None]
+    enum_labels:
+      MidRound: During the round
+      BetweenRounds: In the next round
+      Permadeath: As a new character (permadeath)
+      None: Never
+    default: MidRound
+  RESPAWN_SECONDS:
+    type: integer
+    label: Wait Before Coming Back (seconds)
+    section: Players
+    default: 30
+    min: 10
+    max: 600
+  SKILL_LOSS:
+    type: integer
+    label: Skills Lost on Death (%)
+    section: Players
+    default: 20
+    min: 0
+    max: 100
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Players
+    default: true
+  KARMA:
+    label: Karma
+    section: Players
+    description: Players who harm their own crew lose karma and get punished
+    enum: ["off", default, strict]
+    enum_labels:
+      "off": "Off"
+      default: Normal
+      strict: Strict
+    default: "off"
+  LINE_OF_SIGHT:
+    label: Behind Walls Players See
+    section: Players
+    enum: [Transparent, Opaque, None]
+    enum_labels:
+      Transparent: Only a dim picture
+      Opaque: Nothing
+      None: Everything
+    default: Transparent
+  ENEMY_HEALTH_BARS:
+    label: Enemy Health Bars
+    section: Players
+    enum: [ShowAll, BossHealthBarsOnly, HideAll]
+    enum_labels:
+      ShowAll: All
+      BossHealthBarsOnly: Only bosses
+      HideAll: None
+    default: ShowAll
+  REWIRING:
+    type: boolean
+    label: Players Can Rewire the Submarine
+    section: Players
+    default: true
+  DISGUISES:
+    type: boolean
+    label: Players Can Disguise Themselves
+    section: Players
+    default: true
+  BOTS:
+    type: integer
+    label: Bots
+    section: Bots and Traitors
+    default: 0
+    min: 0
+    max: 16
+  BOT_MODE:
+    label: How Bots Are Added
+    section: Bots and Traitors
+    enum: [Normal, Fill]
+    enum_labels:
+      Normal: Always this many
+      Fill: Only until the crew has this many people
+    default: Normal
+  TRAITOR_PERCENT:
+    type: integer
+    label: Chance of a Traitor (%)
+    section: Bots and Traitors
+    description: Secret tasks against the crew. 0 for none
+    default: 0
+    min: 0
+    max: 100
+  TRAITOR_DANGER:
+    type: integer
+    label: Traitor Danger Level
+    section: Bots and Traitors
+    description: 3 has the worst tasks
+    default: 1
+    min: 1
+    max: 3
+  TRAITOR_PLAYERS:
+    type: integer
+    label: Traitors From This Many Players
+    section: Bots and Traitors
+    default: 1
+    min: 1
+    max: 16
+  CAMPAIGN_HOSTILITY:
+    label: World Hostility
+    section: New Campaigns
+    enum: [Low, Medium, High, Hellish]
+    default: Medium
+  CAMPAIGN_MONEY:
+    label: Starting Money
+    section: New Campaigns
+    enum: [Low, Medium, High]
+    default: Medium
+  CAMPAIGN_MISSIONS:
+    type: integer
+    label: Missions at the Same Time
+    section: New Campaigns
+    default: 2
+    min: 1
+    max: 10
+  CAMPAIGN_RADIATION:
+    type: boolean
+    label: Jovian Radiation
+    section: New Campaigns
+    description: Radiation slowly spreads over the map and pushes the crew on
+    default: false
+  CAMPAIGN_REWARDS:
+    type: number
+    label: Mission Rewards
+    section: New Campaigns
+    default: 1
+    min: 0.5
+    max: 2
+  CAMPAIGN_XP:
+    type: number
+    label: Experience
+    section: New Campaigns
+    default: 1
+    min: 0.5
+    max: 2
+  CAMPAIGN_PRICES:
+    type: number
+    label: Shop Prices
+    section: New Campaigns
+    default: 1
+    min: 0.1
+    max: 3

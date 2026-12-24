@@ -1,0 +1,199 @@
+# LinuxGSM installs the server into /data. Settings are in server_config.sii in the game's own folder; their names are
+# from the makers' wiki (modding.scssoft.com, Dedicated Server). The server also needs two files that a player exports
+# from the game: which DLCs and mods there are, and the roads. Without an address for them it gets those of the
+# plain map from an open project (github.com/LsHallo/ets2-dedicated-convoy-server).
+name: American Truck Simulator
+category: Racing & Vehicles
+note: For convoys of up to 8 players. The first start downloads about 1.3 GB
+image: ghcr.io/gameservermanagers/gameserver:ats
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: 250m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: ""
+setup: |
+  dir="/data/.local/share/American Truck Simulator"
+  mkdir -p "$dir"
+  get() { curl -fsSL --retry 3 --max-time 600 -o "$dir/server_packages.new" "$1" && mv "$dir/server_packages.new" "$dir/$2"; }
+  fail() {
+      rm -f "$dir/server_packages.new"
+      echo "PlayHub: $1 Trying again in 5 minutes."
+      sleep 300
+      exit 1
+  }
+  # Which files are there now. Without this file the owner has put them there by hand, and they stay.
+  mark=$dir/.playhub-packages
+  want="${PACKAGES_SII_URL:-plain} ${PACKAGES_DAT_URL:-plain}"
+  if [ -n "$PACKAGES_SII_URL$PACKAGES_DAT_URL" ] || [ -f "$mark" ] || [ ! -s "$dir/server_packages.sii" ]; then
+      if [ "$(cat "$mark" 2> /dev/null)" != "$want" ]; then
+          if [ -n "$PACKAGES_SII_URL" ] && [ -n "$PACKAGES_DAT_URL" ]; then
+              get "$PACKAGES_SII_URL" server_packages.sii || fail "server_packages.sii can't be downloaded."
+              get "$PACKAGES_DAT_URL" server_packages.dat || fail "server_packages.dat can't be downloaded."
+              head -c 8 "$dir/server_packages.sii" | tr -d '\357\273\277' | grep -aqE '^(SiiN|BSII|ScsC)' \
+                  || fail "The address for server_packages.sii has something else, maybe a web page."
+          else
+              [ "$want" = "plain plain" ] || fail "It takes the addresses of both files."
+              from=https://raw.githubusercontent.com/LsHallo/ets2-dedicated-convoy-server/83647d5f/default_packages/ats
+              get "$from/server_packages.sii" server_packages.sii || fail "server_packages.sii can't be downloaded."
+              get "$from/server_packages.dat" server_packages.dat || fail "server_packages.dat can't be downloaded."
+              sha256sum -c --quiet - <<EOF || fail "The downloaded files have changed."
+  a4f6d740629ac196c57f1037e6f8d06d21e7a3abe7a2b0b9b5c0613756a61b50  $dir/server_packages.sii
+  08ce75d97d33e23f30f5286fba094392a59fcce28e5e752d0eb46a32e2683931  $dir/server_packages.dat
+  EOF
+          fi
+          printf '%s\n' "$want" > "$mark"
+      fi
+  fi
+
+  # The file can't have " or \ inside a value.
+  text() { printf ' %s: "%s"\n' "$1" "$(printf %s "$2" | tr '\n' ' ' | tr -d '"\\\r')"; }
+  value() { printf ' %s: %s\n' "$1" "$2"; }
+  {
+      echo "SiiNunit"
+      echo "{"
+      echo "server_config : Server {"
+      text lobby_name "$SERVER_NAME"
+      text description "$DESCRIPTION"
+      text welcome_message "$MOTD"
+      text password "$SERVER_PASSWORD"
+      value max_players "$MAX_PLAYERS"
+      value max_vehicles_total "$MAX_VEHICLES"
+      value max_ai_vehicles_player "$TRAFFIC_PER_PLAYER"
+      value max_ai_vehicles_player_spawn "$TRAFFIC_PER_PLAYER"
+      value connection_virtual_port 100
+      value query_virtual_port 101
+      value connection_dedicated_port "$GAME_PORT"
+      value query_dedicated_port "$QUERY_PORT"
+      text server_logon_token "$SERVER_TOKEN"
+      value player_damage "$PLAYER_DAMAGE"
+      value traffic "$TRAFFIC"
+      value hide_in_company "$HIDE_IN_COMPANY"
+      value hide_colliding "$HIDE_COLLIDING"
+      value force_speed_limiter "$SPEED_LIMITER"
+      value mods_optioning "$OPTIONAL_MODS"
+      value timezones "$TIME_ZONES"
+      value service_no_collision "$SERVICE_NO_COLLISION"
+      value in_menu_ghosting "$MENU_GHOSTS"
+      value name_tags "$NAME_TAGS"
+      value friends_only false
+      value show_server true
+      printf '%s\n' "$ADMINS" | tr -s ', \t\r\n' '\n' | tr -cd '\n0-9' | awk '
+          NF { id[n++] = $1 }
+          END { print " moderator_list: " n + 0; for (i = 0; i < n; i++) print " moderator_list[" i "]: " id[i] }'
+      echo "}"
+      echo "}"
+  } > "$dir/server_config.sii"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Convoy
+    description: Up to 63 characters
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 8
+fields:
+  DESCRIPTION:
+    description: Up to 63 characters
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join. Up to 127 characters
+  SERVER_TOKEN:
+    type: password
+    label: Server Token
+    description: Keeps the number that players search for the same after a restart. Make one for app 270880 at steamcommunity.com/dev/managegameservers
+  ADMINS:
+    label: Moderator Steam IDs
+    description: 64-bit Steam IDs separated by commas. Moderators can also change the time and the rain
+    placeholder: "76561198000000000"
+
+  PACKAGES_SII_URL:
+    label: Address of server_packages.sii
+    section: Map, DLCs and Mods
+    description: Type export_server_packages in the game's console and put the file on the web. Leave empty for the plain map of the United States
+    placeholder: https://example.com/server_packages.sii
+  PACKAGES_DAT_URL:
+    label: Address of server_packages.dat
+    section: Map, DLCs and Mods
+    description: The second file that the game made
+    placeholder: https://example.com/server_packages.dat
+  OPTIONAL_MODS: &switch
+    type: boolean
+    label: Allow Optional Mods to Be Missing
+    section: Map, DLCs and Mods
+    description: Players can join without the mods that are marked as optional
+    true_value: "true"
+    false_value: "false"
+    default: false
+
+  TRAFFIC:
+    <<: *switch
+    label: Traffic
+    section: Traffic
+    description: Cars and trucks driven by the computer
+    default: true
+  TRAFFIC_PER_PLAYER:
+    type: integer
+    label: Vehicles Around Each Player
+    section: Traffic
+    default: 50
+    min: 0
+    max: 200
+  MAX_VEHICLES:
+    type: integer
+    label: Most Vehicles in Total
+    section: Traffic
+    default: 100
+    min: 0
+    max: 500
+
+  PLAYER_DAMAGE:
+    <<: *switch
+    label: Damage Between Players
+    section: Driving
+    description: Players' trucks can damage each other
+    default: true
+  SPEED_LIMITER:
+    <<: *switch
+    label: Force Speed Limiter
+    section: Driving
+    description: Trucks can't go faster than the limiter allows
+  HIDE_COLLIDING:
+    <<: *switch
+    label: Hide Trucks in the Same Place
+    section: Driving
+    description: When players appear inside each other
+    default: true
+  HIDE_IN_COMPANY:
+    <<: *switch
+    label: Hide Players at Companies
+    section: Driving
+    description: Players don't see each other on company grounds
+  SERVICE_NO_COLLISION:
+    <<: *switch
+    label: No Collisions at Service Stations
+    section: Driving
+  MENU_GHOSTS:
+    <<: *switch
+    label: No Collisions with Paused Players
+    section: Driving
+  NAME_TAGS:
+    <<: *switch
+    label: Show Names
+    section: Driving
+    description: Names above the trucks
+    default: true
+  TIME_ZONES:
+    label: Time Zones
+    section: Driving
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": "Off", "1": Only the clock, "2": Full}
+    default: "0"

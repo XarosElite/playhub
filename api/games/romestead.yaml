@@ -1,0 +1,68 @@
+# The image writes the game's config.json from env vars, without escaping them, so
+# `setup` does that. These are all the settings the game's server reads. Without a world
+# name it asks for one on its console and never starts, and a seed that isn't a number
+# gives another world each time.
+name: Romestead
+category: Survival & Sandbox
+image: indifferentbroccoli/romestead-server-docker:latest
+note: Join by address and port. The server saves the world every 6 minutes and when it is stopped. It updates itself at every start, as it must have the same version as the players' game.
+internal_port: 8050
+protocol: udp
+port_env: PORT
+data_path: /home/steam/server-files
+status_query: none
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 5Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  UPDATE_ON_START: "true"
+  AUTO_CREATE_AND_LOAD_WORLD: "true"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  # The name is also the world's folder. The game itself refuses dots and slashes in it.
+  AUTO_START_WORLD_NAME=$(printf %s "$AUTO_START_WORLD_NAME" | tr './' '--' | tr -d '\000-\037\177' | sed 's/^ *//; s/ *$//')
+  AUTO_START_WORLD_NAME=$(ph_escape_quotes "${AUTO_START_WORLD_NAME:-PlayHub}")
+  PASSWORD=$(ph_escape_quotes "$(printf %s "$PASSWORD" | tr -d '\000-\037\177')")
+  export AUTO_START_WORLD_NAME PASSWORD
+common_fields:
+  - field: SERVER_PASSWORD
+    env: PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 32
+    description: The game is made for up to 8. More can make it slow
+fields:
+  WORLD_NAME:
+    env: AUTO_START_WORLD_NAME
+    label: World Name
+    section: World
+    description: Another name starts a new world and keeps the old one, which comes back with its name. Dots and slashes become dashes
+    default: PlayHub
+    required: true
+  WORLD_SIZE:
+    type: integer
+    env: AUTO_CREATE_WORLD_SIZE
+    label: World Size
+    section: World
+    description: Only used when a world is created
+    enum: [3, 0, 1, 2]
+    enum_labels: {3: Tiny (1024 x 1024), 0: Small (2048 x 2048), 1: Standard (3072 x 3072), 2: Large (4096 x 4096)}
+    default: 1
+  WORLD_SEED:
+    type: integer
+    env: AUTO_CREATE_WORLD_SEED
+    label: World Seed
+    section: World
+    description: A whole number. Leave empty for a random world. Only used when a world is created
+    min: -2147483648
+    max: 2147483647
+  ENABLE_CHEATS:
+    type: boolean
+    label: Enable Cheats
+    section: Rules
+    description: Lets every player on the server use the game's cheats
+    default: false

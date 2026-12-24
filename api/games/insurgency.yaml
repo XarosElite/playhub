@@ -1,0 +1,566 @@
+# LinuxGSM installs the game into /data. Every map runs insurgency/cfg/insserver.cfg, and that runs
+# playhub.cfg, which is written here. When a game starts on the map, it runs cfg/server_<mode>.cfg, or its
+# own default_server_<mode>.cfg if there is none. Those set round times, supply and bots, so such settings
+# only last if they are written there.
+name: Insurgency (2014)
+category: Shooters
+note: The first start downloads about 5 GB. This is the game from 2014, not Insurgency Sandstorm
+image: ghcr.io/gameservermanagers/gameserver:ins
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 3Gi
+  storage: 20Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+    # The setup script picks a map that has the mode.
+    defaultmap="$(cat /data/serverfiles/insurgency/playhub_map.txt 2>/dev/null || echo embassy_coop checkpoint)"
+    # Bots take slots too. In the cooperative modes mp_coop_lobbysize is what limits the players.
+    ph_bots="${BOTS_PER_TEAM:-0}"
+    ph_enemies="${BOTS_MAX:-26}"
+    maxplayers="${MAX_PLAYERS}"
+    case "${GAME_MODE}" in
+        checkpoint | hunt | survival | outpost | conquer)
+            maxplayers=$((maxplayers + ph_enemies))
+            [ "$maxplayers" -ge 32 ] || maxplayers=32
+            ;;
+        *)
+            [ "$ph_bots" -eq 0 ] || [ "$maxplayers" -ge $((ph_bots * 2 + 2)) ] || maxplayers=$((ph_bots * 2 + 2))
+            [ "$maxplayers" -ge 2 ] || maxplayers=2
+            ;;
+    esac
+    [ "$maxplayers" -le 49 ] || maxplayers=49
+    # The first map loads its weapons before it runs insserver.cfg.
+    extraparams=""
+    [ "${GEAR_RULES}" == "default" ] || extraparams="+mp_theater_override ${GEAR_RULES}"
+setup: |
+  dir=/data/serverfiles/insurgency
+  main=$dir/cfg/insserver.cfg
+  # The game can't have a " inside a value.
+  ins() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # LinuxGSM's file has a first map, which would start over at every map, and a playlist, which can change the map too.
+  if ! grep -q '^exec playhub.cfg' "$main" 2>/dev/null; then
+      [ ! -f "$main" ] || sed -E '/^[[:space:]]*"?(map|sv_playlist)"?[[:space:]]/d' "$main" > "$main.playhub"
+      printf '\n%s\n' 'exec playhub.cfg' >> "$main.playhub"
+      cat "$main.playhub" > "$main"
+      rm -f "$main.playhub"
+  fi
+
+  # Which maps have which mode, from the game's mapcycle*.txt and playlists. siege has no night version.
+  all="buhriz contact district drycanal embassy heights kandagal market ministry panj peak revolt siege sinjar station tell uprising verticality"
+  without() { for m in $all; do case " $1 " in *" $m "*) ;; *) printf '%s ' "$m" ;; esac; done; }
+  no_night=siege
+  case "$GAME_MODE" in
+      checkpoint) maps=$(without "kandagal panj peak station uprising") no_night=$all ;;
+      survival) maps=$(without "buhriz peak") ;;
+      push) maps=$(without "ministry uprising") ;;
+      firefight) maps=$(without "buhriz tell") ;;
+      skirmish) maps=$(without "buhriz sinjar tell") no_night="siege station uprising" ;;
+      occupy) maps=$(without sinjar) ;;
+      strike) maps=$(without "kandagal ministry siege uprising") no_night="peak sinjar tell" ;;
+      ambush) maps=$(without "buhriz panj peak") ;;
+      elimination) maps=$(without "contact kandagal ministry uprising") ;;
+      infiltrate) maps="contact district market ministry revolt" no_night="contact district market revolt" ;;
+      flashpoint) maps="contact heights peak revolt" no_night=$all ;;
+      *) maps=$all ;;
+  esac
+  suffix=
+  [ "$GAME_MODE" != checkpoint ] || suffix=_coop
+  # versions MAP: its names in this mode at the chosen time of day
+  versions() {
+      case " $no_night " in *" $1 "*) echo "$1$suffix"; return ;; esac
+      [ "$TIME_OF_DAY" = night ] || echo "$1"
+      [ "$TIME_OF_DAY" = day ] || echo "$1_night"
+  }
+  first=
+  for m in $maps; do [ "$m" != "$START_MAP" ] || first=$m; done
+  if [ -z "$first" ]; then
+      first=${maps%% *}
+      echo "PlayHub: the map $START_MAP doesn't have the mode $GAME_MODE, starting with $first."
+  fi
+  echo "$(versions "$first" | head -n 1) $GAME_MODE" > "$dir/playhub_map.txt"
+  printf %s "$MAP_ROTATION" | tr ',;\r' '\n\n\n' | tr -cd 'A-Za-z0-9_ \t\n-' | while read -r map mode rest || [ -n "$map" ]; do
+      [ -n "$map" ] || continue
+      mode=${mode:-$GAME_MODE}
+      if [ "$mode" = checkpoint ]; then case " $all " in *" $map "*) map=${map}_coop ;; esac; fi
+      echo "$map $mode"
+      map=
+  done > "$dir/mapcycle_playhub.txt"
+  [ -s "$dir/mapcycle_playhub.txt" ] || for m in $maps; do
+      versions "$m" | sed "s/\$/ $GAME_MODE/"
+  done > "$dir/mapcycle_playhub.txt"
+
+  if [ -n "$MOTD" ]; then
+      printf '%s\n' "$MOTD" > "$dir/motd_playhub.txt"
+      motd=motd_playhub.txt
+  else
+      motd=motd.txt
+  fi
+  gear=$GEAR_RULES
+  [ "$gear" != default ] || gear=
+  bots=$BOTS_PER_TEAM
+  case "$GAME_MODE" in checkpoint | hunt | survival | outpost | conquer) bots=0 ;; esac
+  items=$(printf %s "$WORKSHOP_ITEMS" | tr -c '0-9' '\n' | sed '/^$/d')
+  if [ -n "$items" ]; then
+      printf '%s\n' "$items" > "$dir/subscribed_file_ids.txt"
+      workshop=1
+  else
+      rm -f "$dir/subscribed_file_ids.txt"
+      workshop=0
+  fi
+  {
+      echo '// Written by PlayHub at every start. Put your own settings in insserver.cfg, below the line that runs this file.'
+      ins mapcyclefile mapcycle_playhub.txt
+      ins hostname "$SERVER_NAME"
+      ins sv_password "$SERVER_PASSWORD"
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      ins rcon_password ""
+      ins sv_contact "$CONTACT"
+      ins sv_tags "$TAGS"
+      ins motdfile "$motd"
+      ins sv_playlist "$PLAYLIST"
+      ins mp_theater_override "$gear"
+      ins sv_map_voting "$MAP_VOTING"
+      ins mp_coop_lobbysize "$MAX_PLAYERS"
+      ins mp_coop_ai_teammates "$AI_TEAMMATES"
+      ins mp_checkpoint_counterattack_disable "$NO_COUNTERATTACKS"
+      ins ins_bot_difficulty "$BOT_DIFFICULTY"
+      ins bot_damage "$BOT_DAMAGE"
+      ins ins_bot_quota "$bots"
+      ins mp_friendlyfire "$FRIENDLY_FIRE"
+      ins mp_friendlyfire_damage "$FRIENDLY_FIRE_DAMAGE"
+      ins mp_tkpunish "$TK_PUNISH"
+      ins mp_autokick "$AUTO_KICK"
+      ins mp_autokick_tk_limit "$TK_LIMIT"
+      ins mp_autokick_idlers "$IDLE_KICK"
+      ins mp_teams_auto_join "$AUTO_JOIN"
+      ins mp_autoteambalance "$AUTO_BALANCE"
+      ins mp_teams_unbalance_limit "$TEAM_DIFFERENCE"
+      ins mp_minteamplayers "$MIN_TEAM_PLAYERS"
+      ins mp_supply_gain "$SUPPLY_GAIN"
+      ins sv_hud_deathmessages "$DEATH_MESSAGES"
+      ins sv_hud_targetindicator "$TEAMMATE_NAMES"
+      ins sv_voiceenable "$VOICE_CHAT"
+      ins mp_voice_use_3d_voip "$VOICE_3D"
+      ins sv_alltalk "$ALL_TALK"
+      ins sv_deadtalk "$DEAD_CHAT"
+      ins sv_deadvoice "$DEAD_VOICE"
+      ins sv_allow_votes "$ALLOW_VOTES"
+      ins sv_vote_issue_kick_allowed "$VOTE_KICK"
+      ins sv_vote_issue_changelevel_allowed "$VOTE_MAP"
+      ins sv_vote_issue_changegamemode_allowed "$VOTE_MODE"
+      ins sv_vote_issue_botcount_allowed "$VOTE_BOTS"
+      ins sv_vote_issue_botdifficulty_allowed "$VOTE_BOTS"
+      ins sv_cheats "$CHEATS"
+      ins sv_allowdownload "$ALLOW_DOWNLOAD"
+      ins sv_downloadurl "$DOWNLOAD_URL"
+      # The Workshop would otherwise replace the map rotation with its own maps.
+      ins sv_workshop_mapcycle_start 0
+      ins sv_workshop_enabled "$workshop"
+  } > "$dir/cfg/playhub.cfg"
+
+  # Players can vote for another mode, so every mode gets its file. Empty settings stay at the mode's own.
+  set_if() { [ -z "$2" ] || ins "$1" "$2"; }
+  for mode in checkpoint hunt survival outpost conquer push firefight skirmish occupy strike ambush elimination infiltrate flashpoint; do
+      {
+          echo '// Written by PlayHub at every start. The first line loads the values of the game.'
+          echo "exec default_server_$mode.cfg"
+          set_if mp_maxrounds "$MAX_ROUNDS"
+          set_if mp_winlimit "$WIN_LIMIT"
+          set_if mp_winlimit_coop "$WIN_LIMIT"
+          [ -z "$ROUND_TIME" ] || set_if mp_roundtime $((ROUND_TIME * 60))
+          set_if mp_cp_capture_time "$CAPTURE_TIME"
+          set_if mp_supply_token_base "$SUPPLY"
+          case "$mode" in
+              checkpoint | hunt | conquer)
+                  set_if "ins_bot_count_${mode}_min" "$BOTS_MIN"
+                  set_if "ins_bot_count_${mode}_max" "$BOTS_MAX"
+                  ;;
+              survival | outpost)
+                  set_if "ins_bot_count_${mode}_start_min" "$BOTS_MIN"
+                  set_if "ins_bot_count_${mode}_start_max" "$BOTS_MAX"
+                  set_if "ins_bot_count_${mode}_max" "$BOTS_MAX"
+                  ;;
+          esac
+      } > "$dir/cfg/server_$mode.cfg"
+  done
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Insurgency Server
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Double quotes can't be used
+  - field: MAX_PLAYERS
+    description: Without bots. The cooperative modes are made for up to 8 players
+    default: 8
+    max: 32
+fields:
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional. Lets players keep the server in their favorites when its address changes. Free at steamcommunity.com/dev/managegameservers, for app 222880. Use one per server
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, may contain HTML. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Public. For players who want to reach the server's owner
+  TAGS:
+    label: Server List Tags
+    description: Words players can search for, separated by commas
+  PLAYLIST:
+    label: Official Playlist
+    description: With one, players can also find the server through Play in the game. It sets the gear rules and starting supply itself and must fit the mode, or it is turned off
+    enum: [custom, nwi/coop, nwi/coop_hardcore, nwi/coop_elite, nwi/conquer, nwi/pvp_sustained, nwi/pvp_tactical]
+    enum_labels:
+      custom: None
+      nwi/coop: Cooperative
+      nwi/coop_hardcore: Hardcore Cooperative
+      nwi/coop_elite: Elite Cooperative
+      nwi/conquer: Conquer
+      nwi/pvp_sustained: Sustained Combat (Push, Skirmish, Strike, Occupy)
+      nwi/pvp_tactical: Tactical Operations (Elimination)
+    default: custom
+
+  GAME_MODE:
+    label: Mode
+    section: Mode and Maps
+    enum: [checkpoint, hunt, survival, outpost, conquer, push, firefight, skirmish, occupy, strike, ambush, elimination, infiltrate, flashpoint]
+    enum_labels:
+      checkpoint: "Checkpoint (together against bots)"
+      hunt: "Hunt (together against bots)"
+      survival: "Survival (together against bots)"
+      outpost: "Outpost (together against bots)"
+      conquer: "Conquer (together against bots)"
+      push: Push
+      firefight: Firefight
+      skirmish: Skirmish
+      occupy: Occupy
+      strike: Strike
+      ambush: Ambush
+      elimination: Elimination
+      infiltrate: Infiltrate
+      flashpoint: Flashpoint
+    default: checkpoint
+  START_MAP:
+    label: First Map
+    section: Mode and Maps
+    description: Not every map has every mode. If this one doesn't, another is used
+    enum: [buhriz, contact, district, drycanal, embassy, heights, kandagal, market, ministry, panj, peak, revolt, siege, sinjar, station, tell, uprising, verticality]
+    default: embassy
+  TIME_OF_DAY:
+    section: Mode and Maps
+    description: Checkpoint, Flashpoint and most maps of Infiltrate are only played by day
+    enum: [both, day, night]
+    enum_labels: {both: Day and night, day: Day, night: Night}
+    default: both
+  MAP_ROTATION:
+    label: Map Rotation
+    section: Mode and Maps
+    description: Maps separated by commas, each with its own mode if you like, for example market, panj_night, heights hunt. Leave empty for all of the game's maps that have the mode
+  MAP_VOTING:
+    type: boolean
+    label: Vote for the Next Map
+    section: Mode and Maps
+    description: At the end of a map. Otherwise the rotation is followed
+    true_value: "1"
+    false_value: "0"
+    default: true
+
+  GEAR_RULES:
+    label: Weapons and Gear
+    section: Rules
+    enum: [default, classic, hardcore, elite]
+    enum_labels:
+      default: Normal
+      classic: Classic (official cooperative servers)
+      hardcore: Hardcore
+      elite: Elite
+    default: default
+  SUPPLY:
+    type: integer
+    label: Starting Supply
+    section: Rules
+    description: Points to buy weapons and gear with. Leave empty for the mode's own, usually 10
+    min: 0
+    max: 100
+  SUPPLY_GAIN:
+    type: boolean
+    label: Earn Supply
+    section: Rules
+    description: Players get more for objectives and kills during a round
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ROUND_TIME:
+    type: integer
+    label: Round Time (minutes)
+    section: Rules
+    description: Leave empty for the mode's own
+    min: 1
+    max: 60
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Game
+    section: Rules
+    description: Leave empty for the mode's own
+    min: 1
+  WIN_LIMIT:
+    type: integer
+    label: Rounds to Win the Game
+    section: Rules
+    description: Leave empty for the mode's own
+    min: 1
+  CAPTURE_TIME:
+    type: integer
+    label: Capture Time (seconds)
+    section: Rules
+    description: To take an objective. Leave empty for the mode's own
+    min: 1
+  DEATH_MESSAGES:
+    type: boolean
+    label: Show Kills on Screen
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TEAMMATE_NAMES:
+    type: boolean
+    label: Show Names of Teammates
+    section: Rules
+    description: When looking at them
+    true_value: "1"
+    false_value: "0"
+    default: true
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Rules
+    description: For practice. Every player can use cheat commands
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  BOT_DIFFICULTY:
+    type: integer
+    label: Skill of Bots
+    section: Bots
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Easy, 1: Normal, 2: Hard, 3: Impossible}
+    default: 1
+  BOT_DAMAGE:
+    type: number
+    label: Damage of Bots
+    section: Bots
+    description: 1 is as much as players do. The official cooperative servers use 0.6
+    default: 0.6
+    min: 0
+    max: 10
+  BOTS_MIN:
+    type: integer
+    label: Enemies for One Player
+    section: Bots
+    description: In the cooperative modes. The number grows with the players. Leave empty for the mode's own
+    min: 1
+    max: 40
+  BOTS_MAX:
+    type: integer
+    label: Enemies for a Full Team
+    section: Bots
+    description: In the cooperative modes. Leave empty for the mode's own, 16 to 26. Bots and players together can't be more than 49
+    min: 1
+    max: 47
+  AI_TEAMMATES:
+    type: boolean
+    label: Bots as Teammates
+    section: Bots
+    description: They fill the free places on the players' team in the cooperative modes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NO_COUNTERATTACKS:
+    type: boolean
+    label: No Counterattacks
+    section: Bots
+    description: In Checkpoint, the enemy doesn't try to take objectives back
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BOTS_PER_TEAM:
+    type: integer
+    label: Bots per Team
+    section: Bots
+    description: In the modes where players fight each other. Bots leave as players join. 0 for no bots
+    default: 0
+    min: 0
+    max: 16
+
+  AUTO_JOIN:
+    type: boolean
+    label: Choose Teams Automatically
+    section: Teams
+    description: Players are put on a team when they join
+    true_value: "1"
+    false_value: "0"
+    default: true
+  AUTO_BALANCE:
+    type: boolean
+    label: Balance Teams Automatically
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  TEAM_DIFFERENCE:
+    type: integer
+    label: Largest Team Difference
+    section: Teams
+    description: How many more players one team may have. 0 for no limit
+    default: 1
+    min: 0
+    max: 16
+  MIN_TEAM_PLAYERS:
+    type: integer
+    label: Players per Team to Start
+    section: Teams
+    default: 1
+    min: 0
+    max: 16
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FRIENDLY_FIRE_DAMAGE:
+    type: number
+    label: Damage to Teammates
+    section: Teams
+    description: 1 for full damage, 0.25 for a quarter
+    default: 0.25
+    min: 0
+    max: 1
+  TK_PUNISH:
+    type: integer
+    label: Punish Team Killers
+    section: Teams
+    enum: [0, 1, 2]
+    enum_labels: {0: "No", 1: Warn them, 2: Kill them in the next round}
+    default: 1
+  AUTO_KICK:
+    type: boolean
+    label: Kick Team Killers
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  TK_LIMIT:
+    type: integer
+    label: Team Kills Before a Kick
+    section: Teams
+    default: 3
+    min: 1
+  IDLE_KICK:
+    type: integer
+    label: Kick Idle Players After (minutes)
+    section: Teams
+    description: 0 to never kick them
+    default: 0
+    min: 0
+
+  VOICE_CHAT:
+    type: boolean
+    section: Chat
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOICE_3D:
+    type: boolean
+    label: Voices Come From the Speaker
+    section: Chat
+    description: Voices get quieter with distance, and enemies nearby can hear them
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALL_TALK:
+    type: boolean
+    label: Voice Chat Between Teams
+    section: Chat
+    description: Everyone hears everyone
+    true_value: "1"
+    false_value: "0"
+    default: false
+  DEAD_CHAT:
+    type: boolean
+    label: The Dead Can Write to the Living
+    section: Chat
+    true_value: "1"
+    false_value: "0"
+    default: false
+  DEAD_VOICE:
+    type: boolean
+    label: The Dead Can Talk to the Living
+    section: Chat
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  ALLOW_VOTES:
+    type: boolean
+    label: Allow Votes
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_KICK:
+    type: boolean
+    label: Vote to Kick Players
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_MAP:
+    type: boolean
+    label: Vote to Change the Map
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_MODE:
+    type: boolean
+    label: Vote to Change the Mode
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  VOTE_BOTS:
+    type: boolean
+    label: Vote on Bots
+    section: Votes
+    description: Their number and skill
+    true_value: "1"
+    false_value: "0"
+    default: true
+
+  WORKSHOP_ITEMS:
+    label: Steam Workshop Items
+    section: Custom Maps
+    description: Numbers of maps and mods, separated by commas. The number is at the end of an item's Workshop address. Add new maps to the map rotation too
+    placeholder: "123456789, 987654321"
+  ALLOW_DOWNLOAD:
+    type: boolean
+    label: Send Custom Files to Players
+    section: Custom Maps
+    description: Such as maps they don't have
+    true_value: "1"
+    false_value: "0"
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Custom Maps
+    description: Web address of a copy of the insurgency folder, for faster downloads of custom maps
+    placeholder: http://example.com/insurgency/

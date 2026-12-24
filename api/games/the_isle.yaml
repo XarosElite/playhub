@@ -1,0 +1,227 @@
+# The Evrima version. The setting names were compared with the server program of December
+# 2026: guides on the internet also list some that it doesn't know (anymore), like
+# bServerDynamicWeather, bEnablePatrolZones and bServerFallDamage.
+name: "The Isle: Evrima"
+category: Survival & Sandbox
+note: Players find the server by its name in the game's server list. They need the Evrima version of the game
+image: ghcr.io/gameservermanagers/gameserver:ti
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: queue, port: 10000, protocol: tcp, env: QUEUE_PORT}
+status_query: none
+data_path: /data
+resources:
+  cpu_request: "2"
+  memory_request: 4Gi
+  memory_limit: 10Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+setup: |
+  dir=/data/serverfiles/TheIsle/Saved/Config/LinuxServer
+  mkdir -p "$dir"
+  text() { printf '"%s"' "$(printf %s "$1" | tr -d '\r\n' | sed 's/[\\"]/\\&/g')"; }
+  # list KEY VALUES CHARACTERS: one line per value.
+  list() { printf '%s\n' "$2" | tr -s ',; \t\r\n' '\n' | tr -cd "$3\n" | sed "/^\$/d; s/^/$1=/"; }
+  locked=false
+  [ -z "$SERVER_PASSWORD" ] || locked=true
+  # LinuxGSM's file turns on remote commands (RCON) with a known password, so nothing of it is kept.
+  {
+    cat <<EOF
+  [/Script/TheIsle.TIGameSession]
+  ServerName=$(text "$SERVER_NAME")
+  MaxPlayerCount=$MAX_PLAYERS
+  MapName=Gateway
+  bServerPassword=$locked
+  ServerPassword=$(text "$SERVER_PASSWORD")
+  bServerWhitelist=$WHITELIST
+  Discord=$(text "$DISCORD")
+  bEnableGlobalChat=$GLOBAL_CHAT
+  bQueueEnabled=$QUEUE
+  QueuePort=$QUEUE_PORT
+  bRconEnabled=false
+  bEnableHumans=$HUMANS
+  GrowthMultiplier=$GROWTH_RATE
+  bEnableDiets=$DIETS
+  bEnableMutations=$MUTATIONS
+  CorpseDecayMultiplier=$CORPSE_DECAY
+  bUseRegionSpawning=$REGION_SPAWNING
+  bUseRegionSpawnCooldown=true
+  RegionSpawnCooldownTimeSeconds=$REGION_COOLDOWN
+  bAllowRecordingReplay=$REPLAYS
+  ServerDayLengthMinutes=$DAY_MINUTES
+  ServerNightLengthMinutes=$NIGHT_MINUTES
+  bSpawnAI=$ANIMALS
+  AIDensity=$ANIMAL_DENSITY
+  AISpawnInterval=$ANIMAL_INTERVAL
+  bSpawnPlants=true
+  PlantSpawnMultiplier=$PLANT_RATE
+  bEnableMigration=$MIGRATIONS
+  bEnableMassMigration=$MASS_MIGRATIONS
+
+  [/Script/TheIsle.TIGameStateBase]
+  EOF
+    list AdminsSteamIDs "$ADMINS" 0-9
+    list WhitelistIDs "$WHITELIST_PLAYERS" 0-9
+    list VIPs "$VIPS" 0-9
+    list AllowedClasses "$DINOSAURS" A-Za-z
+    list DisallowedAIClasses "$BLOCKED_ANIMALS" A-Za-z
+  } > "$dir/Game.ini"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub The Isle Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 50
+    max: 200
+fields:
+  DISCORD:
+    label: Discord Link
+    description: Shown to players in the game
+    placeholder: https://discord.gg/...
+  ADMINS:
+    label: Admins
+    section: Access
+    description: SteamID64 numbers, separated by commas
+  WHITELIST:
+    type: boolean
+    label: Whitelist Only
+    section: Access
+    default: false
+  WHITELIST_PLAYERS:
+    label: Whitelisted Players
+    section: Access
+    description: SteamID64 numbers, separated by commas
+  QUEUE:
+    type: boolean
+    label: Queue When Full
+    section: Access
+    description: Players wait in line for a free slot
+    default: true
+  VIPS:
+    label: Players Who Skip the Queue
+    section: Access
+    description: SteamID64 numbers, separated by commas
+  GLOBAL_CHAT:
+    type: boolean
+    label: Chat With Everyone
+    section: Access
+    description: Otherwise only players nearby can read a message
+    default: false
+  REPLAYS:
+    type: boolean
+    label: Players Can Record Replays
+    section: Access
+    default: false
+  DINOSAURS:
+    label: Playable Dinosaurs
+    section: Dinosaurs
+    description: Names separated by commas. Leave empty for all
+    placeholder: Tyrannosaurus, Triceratops, Pteranodon
+  HUMANS:
+    type: boolean
+    label: Playable Humans
+    section: Dinosaurs
+    default: false
+  GROWTH_RATE:
+    type: number
+    label: Growth Speed
+    section: Dinosaurs
+    description: 2 grows twice as fast
+    default: 1
+    min: 0.1
+    max: 20
+  DIETS:
+    type: boolean
+    label: Diets
+    section: Dinosaurs
+    description: Dinosaurs need different kinds of food to do well
+    default: true
+  MUTATIONS:
+    type: boolean
+    label: Mutations
+    section: Dinosaurs
+    default: true
+  CORPSE_DECAY:
+    type: number
+    label: Corpse Decay Speed
+    section: Dinosaurs
+    default: 1
+    min: 0.1
+    max: 20
+  REGION_SPAWNING:
+    type: boolean
+    label: Players Choose Where They Start
+    section: Dinosaurs
+    description: They pick a region of the map
+    default: true
+  REGION_COOLDOWN:
+    type: integer
+    label: Wait Before Using a Region Again (seconds)
+    section: Dinosaurs
+    default: 30
+    min: 0
+    max: 3600
+  DAY_MINUTES:
+    type: integer
+    label: Length of a Day (minutes)
+    section: World
+    default: 45
+    min: 1
+    max: 1440
+  NIGHT_MINUTES:
+    type: integer
+    label: Length of a Night (minutes)
+    section: World
+    default: 20
+    min: 1
+    max: 1440
+  ANIMALS:
+    type: boolean
+    label: Animals
+    section: World
+    description: Animals played by the computer, food for carnivores
+    default: true
+  ANIMAL_DENSITY:
+    type: number
+    label: Number of Animals
+    section: World
+    description: 1 is normal. Lower it if the server is slow
+    default: 1
+    min: 0.1
+    max: 5
+  ANIMAL_INTERVAL:
+    type: integer
+    label: Seconds Between New Animals
+    section: World
+    default: 40
+    min: 5
+    max: 3600
+  BLOCKED_ANIMALS:
+    label: Animals That Don't Appear
+    section: World
+    description: Names separated by commas
+    placeholder: Boar, Goat
+  PLANT_RATE:
+    type: number
+    label: Number of Plants
+    section: World
+    description: Food for herbivores
+    default: 1
+    min: 0.1
+    max: 10
+  MIGRATIONS:
+    type: boolean
+    label: Migrations
+    section: World
+    description: The best feeding grounds move over time
+    default: true
+  MASS_MIGRATIONS:
+    type: boolean
+    label: Mass Migrations
+    section: World
+    description: Now and then all dinosaurs are called to one place
+    default: true

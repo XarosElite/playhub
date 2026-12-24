@@ -1,0 +1,95 @@
+# LinuxGSM installs the game into /data and reads /data/config-lgsm. The game's
+# own settings are in baseq3/q3server.cfg, which only exists after the install.
+name: Quake III Arena
+category: Shooters
+image: ghcr.io/gameservermanagers/gameserver:q3
+internal_port: 27960
+protocol: udp
+port_env: GAME_PORT
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP}"
+setup: |
+  cfg=/data/serverfiles/baseq3/q3server.cfg
+  q3() { ph_line "$cfg" "set $1" "set $1 \"$(printf %s "$2" | tr -d '"')\""; }
+  q3 sv_hostname "$SERVER_NAME"
+  q3 g_motd "$MOTD"
+  q3 g_password "$SERVER_PASSWORD"
+  q3 g_needpass "$([ -n "$SERVER_PASSWORD" ] && echo 1 || echo 0)"
+  [ -z "$ADMIN_PASSWORD" ] || q3 rconpassword "$ADMIN_PASSWORD"
+  q3 sv_maxclients "$MAX_PLAYERS"
+  q3 g_gametype "$GAME_TYPE"
+  q3 fraglimit "$FRAG_LIMIT"
+  q3 timelimit "$TIME_LIMIT"
+  q3 capturelimit "$CAPTURE_LIMIT"
+  q3 g_forcerespawn "$FORCE_RESPAWN"
+  q3 g_friendlyFire "$FRIENDLY_FIRE"
+  q3 bot_minplayers "$BOT_MIN_PLAYERS"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Quake III Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    label: RCON Password
+    description: For remote administration from the game's console. Leave empty for a random one
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+fields:
+  MOTD:
+    label: Welcome Message
+  GAME_TYPE:
+    type: integer
+    label: Game Type
+    section: Match
+    enum: [0, 1, 3, 4]
+    enum_labels: {0: Free for All, 1: Tournament, 3: Team Deathmatch, 4: Capture the Flag}
+    default: 0
+  START_MAP:
+    label: First Map
+    section: Match
+    description: For example q3dm17 or q3ctf1
+    default: q3dm17
+  FRAG_LIMIT:
+    type: integer
+    section: Match
+    default: 50
+    min: 0
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Match
+    default: 20
+    min: 0
+  CAPTURE_LIMIT:
+    type: integer
+    section: Match
+    description: For Capture the Flag
+    default: 8
+    min: 0
+  FORCE_RESPAWN:
+    type: integer
+    label: Automatic Respawn (seconds)
+    section: Rules
+    default: 15
+    min: 0
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BOT_MIN_PLAYERS:
+    type: integer
+    label: Fill With Bots Up To
+    section: Rules
+    description: Bots leave as players join. 0 for no bots
+    default: 0
+    min: 0
+    max: 64

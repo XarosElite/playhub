@@ -27,7 +27,7 @@ const EmptyState: React.FC<EmptyStateProps> = ({ filtered, onAdd, onClearFilters
                 <Text c="dimmed" maw={360}>
                     {filtered
                         ? 'Try a different search or clear the filters.'
-                        : 'Spin up a Minecraft or Palworld server in a couple of clicks. Servers shared with you show up here too.'}
+                        : 'Pick a game and spin up a server in a couple of clicks. Servers shared with you show up here too.'}
                 </Text>
             </motion.div>
             <motion.div variants={fadeUp}>

@@ -1,0 +1,510 @@
+# LinuxGSM installs the game into /data. All settings are in serverfiles/server.properties, which the game
+# writes again itself; server.example.properties next to it has every setting of the installed version.
+# The game answers the server list (TCP) and Steam's queries (UDP) on the port below its own. That can't be changed,
+# and without it the server isn't in the list. PlayHub hands out ports upwards, so the first port is that one and
+# players join on the second. The game's documents name TCP for that too, but it only opens UDP.
+name: Rising World
+category: Survival & Sandbox
+note: >-
+  The first start downloads about 0.7 GB (2.6 GB installed)
+image: ghcr.io/gameservermanagers/gameserver:rw
+internal_port: 4254
+protocol: both
+port_env: LIST_PORT
+ports:
+  - {name: game, port: 4255, protocol: udp, env: GAME_PORT}
+join_port: game
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 10Gi
+linuxgsm:
+  # LinuxGSM would take the branch "unity", which the game's makers now call "Do not use".
+  config: |
+    branch=""
+setup: |
+  dir=/data/serverfiles
+  cfg=$dir/server.properties
+  [ -s "$cfg" ] || cp "$dir/server.example.properties" "$cfg"
+  line() { printf '%s' "$1" | tr '\r\n\t' '   '; }
+  rw() { ph_line "$cfg" "$1" "$1=$(line "$2")"; }
+
+  # ids NAME IDS: adds IDS to the list on stdin, without those PlayHub added before. Players the
+  # owner added in the game stay.
+  ids() {
+      touch "/data/.playhub-$1"
+      printf '%s' "$2" | tr -c 'A-Za-z0-9_-' '\n' | grep . > "/data/.playhub-$1.new"
+      { grep -vxF -f "/data/.playhub-$1"; cat "/data/.playhub-$1.new"; } | awk 'NF && !seen[$0]++'
+      mv -f "/data/.playhub-$1.new" "/data/.playhub-$1"
+  }
+
+  rw Server_Port "$GAME_PORT"
+  # The restart command only stops the game then, and it is started again as after a crash.
+  rw Server_RestartEnabled False
+  rw Server_ClearConsole False
+  rw Server_Input True
+  rw Server_WebserverEnabled True
+
+  rw Server_Name "$SERVER_NAME"
+  rw Server_Description "$SERVER_DESCRIPTION"
+  rw Server_Password "$SERVER_PASSWORD"
+  rw Settings_MaxPlayers "$MAX_PLAYERS"
+  world=$(line "$WORLD_NAME" | tr -d '/\\:*?"<>|' | sed 's/^[. ]*//; s/[. ]*$//')
+  rw World_Name "${world:-New World}"
+  rw World_GameMode "$GAME_MODE"
+  rw Settings_GameMode "$([ "$GAME_MODE" = Creative ] && echo 1 || echo 0)"
+  rw Settings_PvE "$([ "$LISTED_AS" = PvP ] && echo False || echo True)"
+  rw Settings_PvP "$([ "$LISTED_AS" = PvE ] && echo False || echo True)"
+  rw Server_Contact "$SERVER_CONTACT"
+  rw Server_Visible "$LISTED"
+  rw World_Seed "$WORLD_SEED"
+  rw World_WorldType "$WORLD_TYPE"
+  rw World_Flatness "$WORLD_FLATNESS"
+  rw World_OreAmount "$ORE_AMOUNT"
+  rw World_MaxSector "$WORLD_MAX_SECTOR"
+  rw World_CavesDisabled "$CAVES_DISABLED"
+  rw World_OceanDisabled "$OCEAN_DISABLED"
+  rw World_DisabledNpcs "$DISABLED_NPCS"
+  rw Settings_TimeDuration "$DAY_LENGTH"
+  rw Settings_SeasonsEnabled "$SEASONS"
+  rw Settings_WeatherPreset "$WEATHER"
+  rw Settings_RegionalWeather "$REGIONAL_WEATHER"
+  rw Settings_PauseWhenEmpty "$PAUSE_WHEN_EMPTY"
+  rw Settings_PeacefulMode "$PEACEFUL_MODE"
+  rw Settings_CraftingProgression "$CRAFTING_PROGRESSION"
+  rw Settings_SharedCraftingProgression "$SHARED_PROGRESSION"
+  rw Settings_HungerThirstDurationFactor "$HUNGER_FACTOR"
+  rw Settings_NpcHitDamageFactor "$NPC_HIT_DAMAGE"
+  rw Settings_NpcDamageFactor "$NPC_DAMAGE"
+  rw Settings_ItemDurabilityFactor "$ITEM_DURABILITY"
+  rw Settings_SpawnProtection "$SPAWN_PROTECTION"
+  rw Settings_ItemDespawnTime "$ITEM_DESPAWN_TIME"
+  rw Settings_DeadBodyDespawnTime "$BODY_DESPAWN_TIME"
+  rw Settings_PlantGrowthDurationFactor "$PLANT_GROWTH_TIME"
+  rw Settings_OreSmeltingDurationFactor "$SMELTING_TIME"
+  rw Settings_CookingDurationFactor "$COOKING_TIME"
+  rw Settings_FurnaceFuelConsumptionFactor "$FUEL_USE"
+  rw Settings_NpcSpawnrateAnimals "$ANIMAL_RATE"
+  rw Settings_NpcSpawnrateBandits "$BANDIT_RATE"
+  rw Settings_NpcSpawnMonstersAtSurface "$SURFACE_MONSTERS"
+  rw Settings_NpcSpawnrateSurfaceMonsters "$SURFACE_MONSTER_RATE"
+  rw Settings_NpcSpawnrateUndergroundMonsters "$UNDERGROUND_MONSTER_RATE"
+  rw Settings_MaxNpcs "$MAX_NPCS"
+  rw Settings_NpcHungerEnabled "$ANIMAL_HUNGER"
+  rw Settings_NpcStarvingEnabled "$ANIMAL_STARVING"
+  rw Settings_BlueprintsRequireResources "$BLUEPRINT_RESOURCES"
+  rw Settings_GravityAffectsObjects "$GRAVITY"
+  rw Settings_PlayerUndoInSurvival "$UNDO_IN_SURVIVAL"
+  rw Settings_ShowPlayersOnMap "$PLAYERS_ON_MAP"
+  rw Settings_ChatEnabled "$CHAT"
+  rw Settings_ShowPlayerDeathMessage "$DEATH_MESSAGES"
+  rw Plugins_Enabled "$PLUGINS"
+
+  admins=$(sed -n 's/^Server_Admins=//p' "$cfg" | tr -d ' \r' | tr ';' '\n' | ids admins "$ADMIN_STEAM_IDS")
+  rw Server_Admins "$(printf '%s' "$admins" | tr '\n' ';')"
+  touch "$dir/whitelist.txt"
+  whitelist=$(tr -d '\r' < "$dir/whitelist.txt" | ids whitelist "$WHITELIST_STEAM_IDS")
+  { [ -z "$whitelist" ] || printf '%s\n' "$whitelist"; } > "$dir/whitelist.txt"
+  rw Server_UseWhitelist "$USE_WHITELIST"
+
+  # The game's own timer. PlayHub's lines are a block at the top, the owner's go below it.
+  timer=$dir/scheduler.txt
+  begin='## PlayHub begin. Written again at every start, put your own lines below the end'
+  end='## PlayHub end'
+  touch "$timer"
+  tr -d '\r' < "$timer" | awk -v begin="$begin" -v end="$end" '
+      $0 == begin { inside = 1 }
+      !inside { print }
+      $0 == end { inside = 0 }
+  ' > "$timer.own"
+  {
+      echo "$begin"
+      [ -z "$WELCOME_MESSAGE" ] || printf '@OnPlayerSpawn /say @%%name%% %s\n' "$(line "$WELCOME_MESSAGE")"
+      if [ "$RESTART_HOURS" -gt 0 ]; then
+          last=$((RESTART_HOURS - 1))
+          echo "@+${last}h45m /say The server restarts in 15 minutes"
+          echo "@+${last}h55m /yell The server restarts in 5 minutes"
+          echo "@+${last}h59m /saveall"
+          echo "@+${RESTART_HOURS}h /restart"
+      fi
+      echo "$end"
+      cat "$timer.own"
+  } > "$timer.new" && cat "$timer.new" > "$timer"
+  rm -f "$timer.new" "$timer.own"
+
+  echo "PlayHub: players connect to port $GAME_PORT"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Rising World Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 64
+    max: 200
+fields:
+  ADMIN_STEAM_IDS:
+    label: Admins
+    description: SteamID64 numbers, separated by commas. Admins made in the game stay admins
+    placeholder: "76561198000000000"
+  USE_WHITELIST:
+    type: boolean
+    label: Only Let Listed Players In
+    true_value: "True"
+    false_value: "False"
+    default: false
+  WHITELIST_STEAM_IDS:
+    label: Listed Players
+    description: SteamID64 numbers, separated by commas
+  WELCOME_MESSAGE:
+    label: Welcome Message
+    description: Shown in the chat to players who join. %name% becomes the player's name
+  RESTART_HOURS:
+    type: integer
+    label: Restart Every (hours)
+    description: The game's makers advise a restart every 24 hours. Players are warned in the chat. 0 for never
+    default: 0
+    min: 0
+    max: 720
+  SERVER_CONTACT:
+    label: Contact
+    description: Mail address or website shown to players
+  LISTED:
+    type: boolean
+    label: Show in Server List
+    true_value: "True"
+    false_value: "False"
+    default: true
+
+  WORLD_NAME:
+    label: World Name
+    section: World
+    description: Another name starts another world. The old one is kept
+    default: New World
+  GAME_MODE:
+    label: Game Mode
+    section: World
+    enum: [Survival, Creative]
+    default: Survival
+  WORLD_SEED:
+    label: Seed
+    section: World
+    description: Only for a new world, like the terrain settings below. Empty for a random one
+  WORLD_TYPE:
+    label: World Type
+    section: World
+    enum: [Default, Superflat, FlatIslands]
+    enum_labels: {FlatIslands: Flat Islands}
+    default: Default
+  WORLD_FLATNESS:
+    label: Terrain
+    section: World
+    enum: [VeryFlat, Flat, Default, Steep, VerySteep]
+    enum_labels: {VeryFlat: Very Flat, VerySteep: Very Steep}
+    default: Default
+  ORE_AMOUNT:
+    label: Ore Amount
+    section: World
+    enum: ["Off", Low, Default, High, VeryHigh]
+    enum_labels: {VeryHigh: Very High}
+    default: Default
+  WORLD_MAX_SECTOR:
+    type: integer
+    label: World Size (sectors)
+    section: World
+    description: Sectors around the first island. -1 for no limit
+    default: -1
+    min: -1
+    max: 1000
+  CAVES_DISABLED:
+    type: boolean
+    label: No Caves
+    section: World
+    true_value: "True"
+    false_value: "False"
+    default: false
+  OCEAN_DISABLED:
+    type: boolean
+    label: No Ocean
+    section: World
+    true_value: "True"
+    false_value: "False"
+    default: false
+  DISABLED_NPCS:
+    label: Animals and Enemies to Leave Out
+    section: World
+    description: Separated by commas, e.g. bandit,ghoul,skeleton,spider
+
+  DAY_LENGTH:
+    type: integer
+    label: Day Length (minutes)
+    section: Time and Weather
+    description: Real minutes for a day in the game
+    default: 60
+    min: 1
+    max: 1440
+  SEASONS:
+    type: boolean
+    label: Seasons
+    section: Time and Weather
+    true_value: "True"
+    false_value: "False"
+    default: true
+  WEATHER:
+    type: integer
+    label: Weather
+    section: Time and Weather
+    enum: [1, 2, 3, 0]
+    enum_labels: {1: Normal, 2: Sunny, 3: Unsettled, 0: Never changes}
+    default: 1
+  REGIONAL_WEATHER:
+    type: boolean
+    label: Different Weather per Region
+    section: Time and Weather
+    true_value: "True"
+    false_value: "False"
+    default: true
+  PAUSE_WHEN_EMPTY:
+    type: boolean
+    label: Pause When Empty
+    section: Time and Weather
+    description: Time, plants, furnaces and animals stand still while nobody is online
+    true_value: "True"
+    false_value: "False"
+    default: true
+
+  PEACEFUL_MODE:
+    type: boolean
+    label: Peaceful Mode
+    section: Survival
+    description: Enemies only attack when provoked
+    true_value: "True"
+    false_value: "False"
+    default: false
+  LISTED_AS:
+    label: Listed As
+    section: Survival
+    description: What the server list says. It does not change the rules
+    enum: [Both, PvE, PvP]
+    enum_labels: {Both: PvE and PvP}
+    default: Both
+  CRAFTING_PROGRESSION:
+    type: boolean
+    label: Unlock Recipes
+    section: Survival
+    description: Recipes have to be unlocked before they can be used
+    true_value: "True"
+    false_value: "False"
+    default: true
+  SHARED_PROGRESSION:
+    type: boolean
+    label: Share Unlocked Recipes
+    section: Survival
+    description: A recipe one player unlocks is unlocked for everyone
+    true_value: "True"
+    false_value: "False"
+    default: false
+  HUNGER_FACTOR:
+    type: number
+    label: Time Until Hungry or Thirsty
+    section: Survival
+    description: Multiplier. Higher is easier
+    default: 1
+    min: 0.01
+    max: 100
+  NPC_HIT_DAMAGE:
+    type: number
+    label: Damage to Players
+    section: Survival
+    description: Multiplier for what animals and enemies deal
+    default: 1
+    min: 0
+    max: 100
+  NPC_DAMAGE:
+    type: number
+    label: Damage to Animals and Enemies
+    section: Survival
+    description: Multiplier for what players deal
+    default: 1
+    min: 0
+    max: 100
+  ITEM_DURABILITY:
+    type: number
+    label: Item Durability
+    section: Survival
+    description: Multiplier. -1 for items that never break
+    default: 1
+    min: -1
+    max: 100
+  SPAWN_PROTECTION:
+    type: integer
+    label: Spawn Protection (seconds)
+    section: Survival
+    description: Animals and enemies leave new arrivals alone this long
+    default: 10
+    min: 0
+    max: 3600
+  ITEM_DESPAWN_TIME:
+    type: integer
+    label: Dropped Items Vanish After (seconds)
+    section: Survival
+    default: 600
+    min: 1
+    max: 604800
+  BODY_DESPAWN_TIME:
+    type: integer
+    label: Bodies Vanish After (seconds)
+    section: Survival
+    default: 1800
+    min: 1
+    max: 604800
+
+  PLANT_GROWTH_TIME:
+    type: number
+    label: Plant Growth Time
+    section: Speed
+    description: Multiplier for the time it takes. 0.5 is twice as fast
+    default: 1
+    min: 0.01
+    max: 100
+  SMELTING_TIME:
+    type: number
+    label: Smelting Time
+    section: Speed
+    description: Multiplier for the time it takes. 0.5 is twice as fast
+    default: 1
+    min: 0.01
+    max: 100
+  COOKING_TIME:
+    type: number
+    label: Cooking Time
+    section: Speed
+    description: Multiplier for the time it takes. 0.5 is twice as fast
+    default: 1
+    min: 0.01
+    max: 100
+  FUEL_USE:
+    type: number
+    label: Furnace Fuel Use
+    section: Speed
+    description: Multiplier
+    default: 1
+    min: 0
+    max: 100
+
+  ANIMAL_RATE:
+    type: number
+    label: Animals
+    section: Animals and Enemies
+    description: Multiplier for how many appear
+    default: 1
+    min: 0
+    max: 100
+  BANDIT_RATE:
+    type: number
+    label: Bandits
+    section: Animals and Enemies
+    description: Multiplier for how many appear
+    default: 1
+    min: 0
+    max: 100
+  SURFACE_MONSTERS:
+    type: boolean
+    label: Monsters at Night
+    section: Animals and Enemies
+    description: Monsters come to the surface at night
+    true_value: "True"
+    false_value: "False"
+    default: true
+  SURFACE_MONSTER_RATE:
+    type: number
+    label: Number of Monsters at Night
+    section: Animals and Enemies
+    description: Multiplier for how many appear
+    default: 1
+    min: 0
+    max: 100
+  UNDERGROUND_MONSTER_RATE:
+    type: number
+    label: Underground Monsters
+    section: Animals and Enemies
+    description: Multiplier for how many appear
+    default: 1
+    min: 0
+    max: 100
+  MAX_NPCS:
+    type: integer
+    label: Most Animals and Enemies
+    section: Animals and Enemies
+    description: In the whole world. -1 for no limit
+    default: -1
+    min: -1
+    max: 100000
+  ANIMAL_HUNGER:
+    type: boolean
+    label: Tamed Animals Get Hungry
+    section: Animals and Enemies
+    true_value: "True"
+    false_value: "False"
+    default: true
+  ANIMAL_STARVING:
+    type: boolean
+    label: Animals Can Starve
+    section: Animals and Enemies
+    true_value: "True"
+    false_value: "False"
+    default: true
+
+  BLUEPRINT_RESOURCES:
+    type: boolean
+    label: Blueprints Cost Materials
+    section: Building
+    true_value: "True"
+    false_value: "False"
+    default: true
+  GRAVITY:
+    type: boolean
+    label: Floating Objects Break
+    section: Building
+    true_value: "True"
+    false_value: "False"
+    default: true
+  UNDO_IN_SURVIVAL:
+    type: boolean
+    label: Undo in Survival
+    section: Building
+    description: Players can undo what they built in survival mode too
+    true_value: "True"
+    false_value: "False"
+    default: false
+
+  PLAYERS_ON_MAP:
+    type: boolean
+    label: Show Players on the Map
+    section: Players
+    true_value: "True"
+    false_value: "False"
+    default: false
+  CHAT:
+    type: boolean
+    label: Global Chat
+    section: Players
+    true_value: "True"
+    false_value: "False"
+    default: true
+  DEATH_MESSAGES:
+    type: boolean
+    label: Announce Deaths
+    section: Players
+    true_value: "True"
+    false_value: "False"
+    default: true
+  PLUGINS:
+    type: boolean
+    label: Plugins
+    section: Players
+    description: Loads the plugins in serverfiles/Plugins. Off saves memory
+    true_value: "True"
+    false_value: "False"
+    default: true

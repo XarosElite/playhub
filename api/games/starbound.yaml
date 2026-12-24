@@ -1,0 +1,188 @@
+# The server is part of the game on Steam (app 211820): an anonymous Steam login gets no files, and the separate
+# "Starbound Dedicated Server" app (533830) refuses it. All settings are in storage/starbound_server.config (JSON),
+# where the game itself also keeps its list of banned players.
+name: Starbound
+category: Survival & Sandbox
+note: Needs the login of a Steam account that owns Starbound, with Steam Guard turned off. Better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins. Downloads about 750 MB at the first start
+image: ghcr.io/gameservermanagers/gameserver:sb
+internal_port: 21025
+# Players use TCP, the status query UDP.
+protocol: both
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 1536Mi
+  memory_limit: 4Gi
+  storage: 10Gi
+env:
+  # No Steam login every hour. The game and its mods are updated at each start.
+  UPDATE_CHECK: "0"
+linuxgsm:
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+    workshopmods="${WORKSHOP_MODS}"
+setup: |
+  # Steam reports success, but sends no files, to an account that doesn't own the game.
+  if [ ! -f /data/serverfiles/linux/starbound_server ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Does this Steam account own Starbound? Trying again in 5 minutes."
+      sleep 300
+      exit 1
+  fi
+
+  cfg=/data/serverfiles/storage/starbound_server.config
+  names=/data/playhub-accounts.json  # the accounts PlayHub added, to remove them again
+  mkdir -p "${cfg%/*}"
+  if [ -s "$cfg" ] && ! jq -e 'type == "object"' "$cfg" > /dev/null 2>&1; then
+      echo "PlayHub: $cfg is not valid JSON. It is kept as $cfg.broken, and a new one is made."
+      mv -f "$cfg" "$cfg.broken"
+  fi
+  [ -s "$cfg" ] || echo '{}' > "$cfg"
+  jq -e 'type == "array"' "$names" > /dev/null 2>&1 || echo '[]' > "$names"
+
+  accounts=$(jq -n '
+      def trim: gsub("^\\s+|\\s+$"; "");
+      def name($value; $default): ($value // "" | trim) | if . == "" then $default else . end;
+      ([env.EXTRA_ACCOUNTS // "" | split(",")[] | select(contains(":")) | index(":") as $i
+          | {name: (.[:$i] | trim), password: (.[$i + 1:] | trim), admin: false}]
+       + [{name: name(env.PLAYER_ACCOUNT; "player"), password: (env.SERVER_PASSWORD // ""), admin: false},
+          {name: name(env.ADMIN_ACCOUNT; "admin"), password: (env.ADMIN_PASSWORD // ""), admin: true}])
+      | map(select(.name != "" and .password != "") | {(.name): {admin, password}}) | add // {}')
+
+  PH_ACCOUNTS="$accounts" jq --slurpfile old "$names" '
+      def on($name): env[$name] == "true";
+      (env.PH_ACCOUNTS | fromjson) as $accounts
+      | .serverName = env.SERVER_NAME
+      | .maxPlayers = (env.MAX_PLAYERS | tonumber)
+      | .maxTeamSize = (env.MAX_TEAM_SIZE | tonumber)
+      | .serverUsers = ((.serverUsers // {}) | with_entries(select(.key as $key | $old[0] | index([$key]) | not))) + $accounts
+      | .allowAnonymousConnections = ((env.SERVER_PASSWORD // "") == "" and (on("REQUIRE_ACCOUNT") | not))
+      | .anonymousConnectionsAreAdmin = on("EVERYONE_IS_ADMIN")
+      | .allowAdminCommands = on("ADMIN_COMMANDS")
+      | .allowAdminCommandsFromAnyone = on("ADMIN_COMMANDS_FOR_ALL")
+      | .allowAssetsMismatch = on("ALLOW_DIFFERENT_MODS")
+      | .serverFidelity = env.SIMULATION_DETAIL
+      | .safeScripts = on("SAFE_SCRIPTS")
+      | .scriptRecursionLimit = (env.SCRIPT_RECURSION_LIMIT | tonumber)
+      | .scriptInstructionLimit = (env.SCRIPT_INSTRUCTION_LIMIT | tonumber)
+      | .gameServerPort = 21025
+      | .runQueryServer = true
+      | .queryServerPort = 21025
+      | .runRconServer = false
+      | .rconServerPassword = ""
+      | .clearUniverseFiles = false
+  ' "$cfg" > "$cfg.playhub" && cat "$cfg.playhub" > "$cfg" && printf '%s' "$accounts" | jq -c keys > "$names"
+  rm -f "$cfg.playhub"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Starbound Server
+    description: Shown to server list tools. The game has no server browser, players join by address
+  - field: SERVER_PASSWORD
+    description: Players also enter the account name below when they join. Leave empty for a public server
+  - field: ADMIN_PASSWORD
+    description: For the admin account. Leave empty for no admin account
+  - field: MAX_PLAYERS
+    default: 8
+    max: 200
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name of an account that owns Starbound, not its email address or profile name
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+
+  PLAYER_ACCOUNT:
+    label: Account Name for Players
+    section: Accounts
+    description: Entered with the server password when joining. All players can share it
+    default: player
+  ADMIN_ACCOUNT:
+    label: Account Name for Admins
+    section: Accounts
+    description: Entered with the admin password when joining. Then type /admin in the chat
+    default: admin
+  EXTRA_ACCOUNTS:
+    type: password
+    label: More Accounts
+    section: Accounts
+    description: "name:password, separated by commas. These are not admins"
+  REQUIRE_ACCOUNT:
+    type: boolean
+    label: Only Let Accounts Join
+    section: Accounts
+    description: Always the case when there is a server password
+    default: false
+
+  ADMIN_COMMANDS:
+    type: boolean
+    label: Allow Admin Commands
+    section: Admin Rights
+    default: true
+  ADMIN_COMMANDS_FOR_ALL:
+    type: boolean
+    label: Admin Commands for Everyone
+    section: Admin Rights
+    description: Any player can use the admin commands, also without being an admin
+    default: false
+  EVERYONE_IS_ADMIN:
+    type: boolean
+    label: Players Without Account Are Admins
+    section: Admin Rights
+    default: false
+
+  MAX_TEAM_SIZE:
+    type: integer
+    label: Largest Party
+    section: Gameplay
+    description: Players in one party
+    default: 4
+    min: 1
+    max: 200
+  SIMULATION_DETAIL:
+    label: Simulation Detail
+    section: Gameplay
+    description: How often and how much worlds are updated, such as liquids. Lower needs less CPU
+    enum: [automatic, minimum, low, medium, high]
+    enum_labels: {automatic: Automatic, minimum: Minimum, low: Low, medium: Medium, high: High}
+    default: automatic
+
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    section: Mods
+    description: Numbers of Steam Workshop mods or collections, separated by commas. Players need the same mods. Worlds can break when a mod is removed
+    placeholder: "729480149"
+  ALLOW_DIFFERENT_MODS:
+    type: boolean
+    label: Allow Players With Other Mods
+    section: Mods
+    description: Off only lets players join whose game files and mods match the server's
+    default: true
+  SAFE_SCRIPTS:
+    type: boolean
+    label: Restrict Mod Scripts
+    section: Mods
+    description: Keeps mods away from the server's files. Only turn it off for mods you trust that need it
+    default: true
+  SCRIPT_RECURSION_LIMIT:
+    type: integer
+    label: Script Recursion Limit
+    section: Mods
+    description: Only raise it if a mod needs it
+    default: 100
+    min: 100
+    max: 10000
+  SCRIPT_INSTRUCTION_LIMIT:
+    type: integer
+    label: Script Instruction Limit
+    section: Mods
+    description: Only raise it if a mod needs it
+    default: 10000000
+    min: 10000000
+    max: 1000000000

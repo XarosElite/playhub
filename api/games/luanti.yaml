@@ -1,0 +1,484 @@
+# The project's own image is only the engine. `setup` downloads the game (what is played
+# on it) and mods from ContentDB, Luanti's own catalog. A world only works with the game
+# it was made with, so each game has its own worlds.
+name: Luanti (Minetest)
+category: Survival & Sandbox
+note: Players need the free Luanti app, version 5.0 or newer. They choose a name and password the first time they join
+image: ghcr.io/luanti-org/luanti:5
+internal_port: 30000
+protocol: udp
+# The server list shows the port the server listens on.
+port_env: GAME_PORT
+data_path: /var/lib/minetest
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 5Gi
+env:
+  LUANTI_USER_PATH: /var/lib/minetest
+entrypoint:
+  - /bin/sh
+  - -c
+  - exec /usr/local/bin/luantiserver --config "$LUANTI_CONFIG" --world "$LUANTI_WORLD" --gameid "$LUANTI_GAME" --logfile ''
+setup: |
+  data=/var/lib/minetest
+  version=$(/usr/local/bin/luantiserver --version | awk 'NR == 1 { print $2 }')
+  db=https://content.luanti.org/packages
+
+  # package TEXT: author/name, from that or from a link to its page. Empty if it is neither.
+  package() {
+    printf %s "$1" | sed -E 's#^https?://content\.(luanti\.org|minetest\.net)/packages/##; s#/+$##' |
+      grep -E '^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[a-z0-9_]+$'
+  }
+  # install FOLDER PACKAGE FILE...: puts a package in FOLDER. One of the FILEs marks its top folder.
+  # .playhub holds what is installed. Folders without it were not made here, and are left alone.
+  install() {
+    into=$1 pkg=$2 dest=$1/${2#*/}; shift 2
+    if [ -d "$dest" ] && [ ! -f "$dest/.playhub" ]; then
+      echo "PlayHub: using the files in $dest as they are"
+      return 0
+    fi
+    have=$(cat "$dest/.playhub" 2>/dev/null)
+    case "$have" in "$pkg "*) [ "$UPDATE_CONTENT" = true ] || return 0 ;; *) have= ;; esac
+    release=$(curl -sI --retry 2 --connect-timeout 20 --max-time 60 "$db/$pkg/download/?engine_version=$version" |
+      sed -nE 's|^[Ll]ocation:.*/releases/([0-9]+)/download.*|\1|p')
+    [ -z "$release" ] || [ "$have" != "$pkg $release" ] || return 0
+    tmp=$data/.playhub-download
+    rm -rf "$tmp"; mkdir -p "$tmp/files" "$into"
+    if [ -n "$release" ] && curl -sfL --retry 2 --connect-timeout 20 --max-time 1800 -o "$tmp/zip" "$db/$pkg/releases/$release/download/" &&
+       unzip -qo "$tmp/zip" -d "$tmp/files"; then
+      for top in "$tmp/files" "$tmp/files"/*; do
+        for file in "$@"; do
+          [ -f "$top/$file" ] || continue
+          echo "$pkg $release" > "$top/.playhub"
+          rm -rf "${dest:?}" && mv "$top" "$dest" && rm -rf "$tmp" || return 1
+          echo "PlayHub: installed $pkg, release $release"
+          return 0
+        done
+      done
+    fi
+    rm -rf "$tmp"
+    echo "PlayHub: $pkg can't be downloaded.${have:+ Staying on the installed release.}"
+    [ -n "$have" ]
+  }
+
+  game=$(package "${OTHER_GAME:-$GAME}")
+  if [ -z "$game" ]; then
+    echo "PlayHub: \"$OTHER_GAME\" is not a game. It must look like author/name, as in its address on content.luanti.org"
+    sleep 60; exit 1
+  fi
+  if ! install "$data/games" "$game" game.conf; then sleep 60; exit 1; fi
+  world=$(printf %s "$WORLD_NAME" | tr -c 'A-Za-z0-9_-' '_')
+  export LUANTI_CONFIG="$data/minetest.conf" LUANTI_GAME="${game#*/}"
+  export LUANTI_WORLD="$data/worlds/$LUANTI_GAME/${world:-world}"
+  mods=$LUANTI_WORLD/worldmods
+  mkdir -p "$mods"
+
+  # Mods in the world's own folder are always on.
+  keep=" "
+  add_mods() {
+    set -f; set -- $1; set +f  # split it at the spaces, without filling in wildcards
+    for mod in "$@"; do
+      pkg=$(package "$mod")
+      if [ -z "$pkg" ]; then echo "PlayHub: \"$mod\" is not a mod. It must look like author/name"; continue; fi
+      keep="$keep${pkg#*/} "
+      install "$mods" "$pkg" init.lua modpack.conf modpack.txt
+    done
+  }
+  add_mods "$(printf %s "$MODS" | tr ',;\t\r\n' '     ')"
+  for old in "$mods"/*/.playhub; do
+    old=${old%/.playhub}
+    case "$keep" in *" ${old##*/} "*) ;; *) [ ! -f "$old/.playhub" ] || rm -rf "${old:?}" ;; esac
+  done
+
+  # Whoever first joins with the admin's name chooses its password, so it is set before anyone can.
+  admin=$(printf %s "$ADMIN_NAME" | tr -cd 'A-Za-z0-9_-' | cut -c1-20)
+  rm -rf "${mods:?}/playhub_admin"
+  if [ -n "$admin" ] && [ -n "$ADMIN_PASSWORD" ]; then
+    mkdir -p "$mods/playhub_admin"
+    echo "name = playhub_admin" > "$mods/playhub_admin/mod.conf"
+    printf '%s\n' 'local name, password = core.settings:get("name"), core.settings:get("playhub_admin_password")' \
+      'core.after(0, function()' \
+      '	core.set_player_password(name, core.get_password_hash(name, password))' \
+      '	core.log("action", "PlayHub: set the password of the admin " .. name)' \
+      'end)' > "$mods/playhub_admin/init.lua"
+  else
+    [ -z "$admin" ] || echo "PlayHub: there is no admin, as the admin password is empty"
+    admin=
+  fi
+
+  # Settings changed in the game with /set are in the same file. Only the ones below are
+  # replaced, or removed if they are empty: then the game's own value counts.
+  new=$data/.playhub-settings.new
+  : > "$new"; chmod 600 "$new"
+  put() {
+    value=$(printf %s "$2" | tr '\r\n\t' '   ' | sed 's/^ *//; s/ *$//')
+    case "$value" in '{' | '"""') value= ;; esac  # these would start a block
+    printf '%s = %s\n' "$1" "$value" >> "$new"
+  }
+  put port "$GAME_PORT"
+  put server_name "$SERVER_NAME"
+  put server_description "$SERVER_DESCRIPTION"
+  put motd "$MOTD"
+  put default_password "$SERVER_PASSWORD"
+  put max_users "$MAX_PLAYERS"
+  put name "$admin"
+  put playhub_admin_password "${admin:+$ADMIN_PASSWORD}"
+  put server_announce "$ANNOUNCE"
+  put server_announce_send_players "$ANNOUNCE_PLAYERS"
+  put server_address "$SERVER_ADDRESS"
+  put server_url "$SERVER_URL"
+  put fixed_map_seed "$SEED"
+  put mg_name "$MAP_GENERATOR"
+  put mapgen_limit "$WORLD_LIMIT"
+  put static_spawnpoint "$SPAWN_POINT"
+  put creative_mode "$CREATIVE_MODE"
+  put enable_damage "$DAMAGE"
+  put enable_pvp "$PVP"
+  put time_speed "$TIME_SPEED"
+  put item_entity_ttl "$ITEM_LIFETIME"
+  put movement_speed_walk "$WALK_SPEED"
+  put movement_speed_jump "$JUMP_SPEED"
+  put movement_gravity "$GRAVITY"
+  put disallow_empty_password "$REQUIRE_PASSWORD"
+  put default_privs "$NEW_PLAYER_PRIVILEGES"
+  [ "$ANTICHEAT" = false ] && put anticheat_flags "nodigging, nointeraction, nomovement" || put anticheat_flags ""
+  put enable_rollback_recording "$ROLLBACK"
+  put chat_message_limit_per_10sec "$CHAT_LIMIT"
+  put max_block_send_distance "$VIEW_DISTANCE"
+  put active_block_range "$ACTIVE_DISTANCE"
+  # These belong to the games. Each game has its own names for them.
+  put mcl_difficulty "$DIFFICULTY"
+  put mobs_spawn "$SPAWN_MOBS"
+  put only_peaceful_mobs "$PEACEFUL_MOBS"
+  put mobs_griefing "$MOB_GRIEFING"
+  put mcl_keepInventory "$KEEP_INVENTORY"
+  case "$KEEP_INVENTORY" in true) put bones_mode keep ;; false) put bones_mode bones ;; *) put bones_mode "" ;; esac
+  put enable_tnt "$TNT"
+  put mcl_explosions_griefing "$TNT"
+  put tnt_enable "$TNT"
+  put enable_fire "$FIRE"
+  put mcl_enable_hunger "$HUNGER"
+  put hunger_enable "$HUNGER"
+  put enable_weather "$WEATHER"
+  put mcl_doWeatherCycle "$WEATHER"
+  put weather_enable "$WEATHER"
+  put mcl_playersSleepingPercentage "$SLEEPING_PLAYERS"
+  put give_initial_stuff "$STARTER_ITEMS"
+  put give_starting_inv "$STARTER_ITEMS"
+  put mcl_bonus_chest "$STARTER_ITEMS"
+  put give_initial_enable "$STARTER_ITEMS"
+  printf '%s\n' "$EXTRA_SETTINGS" | tr ';' '\n' > "$new.extra"
+  while IFS= read -r line; do
+    case "$line" in *=*) ;; *) continue ;; esac
+    key=$(printf %s "${line%%=*}" | tr -d ' \t\r')
+    case "$key" in
+      '' | *[!A-Za-z0-9_.:-]*) echo "PlayHub: \"$key\" is not a setting" ;;
+      port | bind_address | map-dir | name | playhub_* | secure.* | prometheus_*) echo "PlayHub: $key can't be set here" ;;
+      *) put "$key" "${line#*=}" ;;
+    esac
+  done < "$new.extra"
+  rm -f "$new.extra"
+
+  touch "$LUANTI_CONFIG" "$data/.playhub-settings"
+  # Files: the settings of this start, the names of those of the last one, and the config.
+  awk '
+    function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+    { at = index($0, "="); key = trim(at ? substr($0, 1, at - 1) : $0); value = at ? trim(substr($0, at + 1)) : "" }
+    FILENAME == ARGV[1] { if (!(key in ours)) order[++n] = key; ours[key] = value; next }
+    FILENAME == ARGV[2] { if (key != "" && !(key in ours)) ours[key] = ""; next }
+    text { if (!drop) print; if ($0 == "\"\"\"") text = drop = 0; next }
+    depth { if (!drop) print; if (value == "{") depth++; else if (trim($0) == "}") depth--; if (!depth) drop = 0; next }
+    {
+      drop = at && key !~ /^#/ && (key in ours)
+      if (!drop) print
+      if (at && key !~ /^#/ && value == "\"\"\"") text = 1
+      else if (at && key !~ /^#/ && value == "{") depth = 1
+      else drop = 0
+    }
+    END { for (i = 1; i <= n; i++) if (ours[order[i]] != "") print order[i] " = " ours[order[i]] }
+  ' "$new" "$data/.playhub-settings" "$LUANTI_CONFIG" > "$LUANTI_CONFIG.new" &&
+    cat "$LUANTI_CONFIG.new" > "$LUANTI_CONFIG" && chmod 600 "$LUANTI_CONFIG"
+  sed 's/ = .*//' "$new" > "$data/.playhub-settings"
+  rm -f "$new" "$LUANTI_CONFIG.new"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Luanti Server
+  - SERVER_DESCRIPTION
+  - field: SERVER_PASSWORD
+    description: New players must use it as their password to join. They choose Login, not Register, and can change it later in the game's menu. Leave empty to let everyone in
+  - field: MAX_PLAYERS
+    default: 15
+    max: 200
+  - field: ADMIN_PASSWORD
+    description: The password this player joins with. It is set again at every start
+fields:
+  ADMIN_NAME:
+    label: Admin
+    description: The name of the player who gets all privileges. Letters, digits, - and _, at most 20. Also needs the admin password
+  MOTD:
+    label: Welcome Message
+    description: Shown to players when they join
+  GAME:
+    section: Game and Mods
+    description: Each game has its own worlds. If you change it, the old game's world is kept
+    enum:
+      - Luanti/minetest_game
+      - Wuzzy/mineclone2
+      - ryvnf/mineclonia
+      - Warr1024/nodecore
+      - Wuzzy/repixture
+      - EmptyStar/asuna
+      - mt-mods/dreambuilder_game
+      - Mantar/exile
+      - Wuzzy/hades_revisited
+      - bell07/whynot_game
+    enum_labels:
+      Luanti/minetest_game: Minetest Game (basic, made for adding mods)
+      Wuzzy/mineclone2: VoxeLibre (like Minecraft)
+      ryvnf/mineclonia: Mineclonia (like Minecraft)
+      Warr1024/nodecore: NodeCore
+      Wuzzy/repixture: Repixture
+      EmptyStar/asuna: Asuna
+      mt-mods/dreambuilder_game: Dreambuilder
+      Mantar/exile: Exile
+      Wuzzy/hades_revisited: Hades Revisited
+      bell07/whynot_game: WhyNot?
+    default: Luanti/minetest_game
+  OTHER_GAME:
+    label: Another Game
+    section: Game and Mods
+    description: Instead of the one above, a game from content.luanti.org as author/name
+    placeholder: author/name
+  MODS:
+    section: Game and Mods
+    description: Mods from content.luanti.org as author/name, separated by commas. Also list the mods they need, or the server won't start
+    placeholder: TenPlus1/mobs, TenPlus1/mobs_animal
+  UPDATE_CONTENT:
+    type: boolean
+    label: Update Game and Mods
+    section: Game and Mods
+    description: Look for new versions at every start
+    default: true
+  EXTRA_SETTINGS:
+    label: More Settings
+    section: Game and Mods
+    description: Other settings of Luanti, the game or its mods as name = value, separated by semicolons
+    placeholder: mcl_enable_commandblocks = false; tnt_radius = 2
+
+  WORLD_NAME:
+    label: World
+    section: World
+    description: A new name creates a new world and keeps the old one
+    default: world
+  SEED:
+    label: World Seed
+    section: World
+    description: Leave empty for a random world. Only used when a world is created
+  MAP_GENERATOR:
+    section: World
+    description: Leave empty for the game's own. Only used when a world is created, and not every game works with all of them
+    enum: [v7, valleys, carpathian, v5, flat, fractal, v6, singlenode]
+    enum_labels:
+      v7: v7 (mountains and rivers)
+      valleys: Valleys
+      carpathian: Carpathian
+      v5: v5
+      flat: Flat
+      fractal: Fractal
+      v6: v6
+      singlenode: Empty
+  WORLD_LIMIT:
+    type: integer
+    label: World Size (blocks from the center)
+    section: World
+    description: Only used when a world is created
+    default: 31007
+    min: 100
+    max: 31007
+  SPAWN_POINT:
+    section: World
+    description: Where players always start, also after dying, as x,y,z. Leave empty for the game's own
+    placeholder: 0,10,0
+
+  CREATIVE_MODE:
+    type: boolean
+    section: Gameplay
+    description: Unlimited blocks for everyone
+    default: false
+  DAMAGE:
+    type: boolean
+    label: Players Take Damage
+    section: Gameplay
+    default: true
+  PVP:
+    type: boolean
+    label: PvP
+    section: Gameplay
+    default: true
+  TIME_SPEED:
+    type: integer
+    label: Speed of Time
+    section: Gameplay
+    description: 72 makes a day last 20 minutes, 144 makes it 10, and 0 stops time. Leave empty for the game's own
+    min: 0
+    max: 10000
+  ITEM_LIFETIME:
+    type: integer
+    label: Dropped Items Disappear After (seconds)
+    section: Gameplay
+    description: -1 keeps them. Leave empty for the game's own, usually 900
+    min: -1
+  WALK_SPEED:
+    type: number
+    section: Gameplay
+    description: Blocks per second. Leave empty for the game's own, usually about 4
+    min: 0
+    max: 100
+  JUMP_SPEED:
+    type: number
+    section: Gameplay
+    description: Leave empty for the game's own, usually about 6.5
+    min: 0
+    max: 100
+  GRAVITY:
+    type: number
+    section: Gameplay
+    description: Leave empty for the game's own, usually about 10
+    min: 0
+    max: 100
+
+  # Every game has its own set of these. Without a value, the game's own counts.
+  DIFFICULTY:
+    section: Game Rules
+    description: Only for Mineclonia. Leave empty for the game's own. /difficulty in the game wins over this
+    enum: [peaceful, easy, normal, hard]
+  SPAWN_MOBS:
+    label: Mobs Appear
+    section: Game Rules
+    description: For VoxeLibre, Mineclonia, Repixture and some mods. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  PEACEFUL_MOBS:
+    label: Only Peaceful Mobs
+    section: Game Rules
+    description: For VoxeLibre, Mineclonia, Repixture and some mods. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  MOB_GRIEFING:
+    label: Mobs Can Change Blocks
+    section: Game Rules
+    description: For VoxeLibre, Mineclonia and some mods. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  KEEP_INVENTORY:
+    label: Keep Inventory on Death
+    section: Game Rules
+    description: For Minetest Game, VoxeLibre and Mineclonia. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  TNT:
+    label: TNT Destroys Blocks
+    section: Game Rules
+    description: For Minetest Game, VoxeLibre, Mineclonia and Repixture. In Minetest Game and Repixture, No turns TNT off. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  FIRE:
+    label: Fire Spreads
+    section: Game Rules
+    description: For Minetest Game, VoxeLibre and Mineclonia. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  HUNGER:
+    label: Hunger
+    section: Game Rules
+    description: For VoxeLibre, Mineclonia and Repixture. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  WEATHER:
+    label: Changing Weather
+    section: Game Rules
+    description: For Minetest Game, VoxeLibre, Mineclonia and Repixture. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  STARTER_ITEMS:
+    label: Starter Items
+    section: Game Rules
+    description: Tools or a chest for new players. For Minetest Game, VoxeLibre, Mineclonia and Repixture. Leave empty for the game's own
+    enum: ["true", "false"]
+    enum_labels: {"true": "Yes", "false": "No"}
+  SLEEPING_PLAYERS:
+    type: integer
+    label: Players Who Must Sleep (%)
+    section: Game Rules
+    description: To skip the night. 0 means one player is enough. For VoxeLibre and Mineclonia. Leave empty for the game's own
+    min: 0
+    max: 100
+
+  NEW_PLAYER_PRIVILEGES:
+    section: Players
+    description: Separated by commas, for example interact, shout, fly, fast, home. Without interact, players can only look around
+    default: interact, shout
+  REQUIRE_PASSWORD:
+    type: boolean
+    label: No Empty Passwords
+    section: Players
+    description: Players must choose a password, so nobody else can join under their name
+    default: false
+  ANTICHEAT:
+    type: boolean
+    label: Cheat Protection
+    section: Players
+    default: true
+  ROLLBACK:
+    type: boolean
+    label: Record Changes to Blocks
+    section: Players
+    description: Lets admins see and undo what a player did, with /rollback_check and /rollback. Uses more disk space over time
+    default: false
+  CHAT_LIMIT:
+    type: integer
+    label: Chat Messages per 10 Seconds
+    section: Players
+    default: 8
+    min: 1
+
+  ANNOUNCE:
+    type: boolean
+    label: Show in the Server List
+    section: Server List
+    description: List the server in the game's Join Game tab
+    default: false
+  ANNOUNCE_PLAYERS:
+    type: boolean
+    label: Show Player Names
+    section: Server List
+    description: If off, the list only shows how many players there are
+    default: true
+  SERVER_ADDRESS:
+    section: Server List
+    description: The server's domain name for the list. Leave empty to use its IP address
+    placeholder: game.example.com
+  SERVER_URL:
+    label: Website
+    section: Server List
+    placeholder: https://example.com
+
+  VIEW_DISTANCE:
+    type: integer
+    label: View Distance (in 16 blocks)
+    section: Performance
+    description: How far players can see at most. Higher values need more memory and bandwidth
+    default: 13
+    min: 2
+    max: 64
+  ACTIVE_DISTANCE:
+    type: integer
+    label: Active Distance (in 16 blocks)
+    section: Performance
+    description: How far around players mobs move and plants grow. Higher values need more processing power
+    default: 4
+    min: 1
+    max: 16

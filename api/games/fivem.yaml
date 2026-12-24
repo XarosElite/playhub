@@ -1,0 +1,267 @@
+# FiveM and RedM are the same server with another `gamename`. The image has the server and the resources of
+# github.com/citizenfx/cfx-server-data. Only what is in /config is kept. Settings: https://docs.fivem.net/docs/server-manual/server-commands/
+name: FiveM
+category: Roleplay & Social
+note: For FiveM (GTA V) and RedM (Red Dead Redemption 2). Needs a free licence key from portal.cfx.re
+image: spritsail/fivem:latest
+internal_port: 30120
+protocol: both
+port_env: GAME_PORT
+status_query: none
+data_path: /config
+resources:
+  cpu_request: "1"
+  memory_request: 1Gi
+  memory_limit: 4Gi
+  storage: 20Gi
+entrypoint: [/bin/sh, /tmp/playhub.sh]
+setup: |
+  cd /config || exit 1
+  mkdir -p resources
+  # The standard resources are of the image, and new ones come with a new image.
+  rm -rf 'resources/[standard]' 'resources/[playhub]'
+  mkdir -p 'resources/[standard]' 'resources/[playhub]/playhub'
+  cp -r /opt/cfx-server-data/resources/* 'resources/[standard]/'
+
+  # Resources from the internet. The list tells which ones are there already.
+  mkdir -p 'resources/[downloads]'
+  touch .playhub-downloads
+  rm -rf .playhub-new
+  for url in $(printf '%s' "$DOWNLOADS" | tr -s ', \t\r\n' '\n'); do
+      case "$url" in https://*|http://*) ;; *) echo "PlayHub: $url is not an address. It is left out."; continue ;; esac
+      grep -qxF -- "$url" .playhub-downloads && continue
+      mkdir -p .playhub-new/files
+      if ! curl -fsSL --max-time 600 -o .playhub-new/file "$url"; then
+          echo "PlayHub: Can't download $url. It is left out."
+      elif ! unzip -q -o .playhub-new/file -d .playhub-new/files 2> /dev/null && ! tar -xf .playhub-new/file -C .playhub-new/files 2> /dev/null; then
+          echo "PlayHub: $url is neither a zip nor a tar file. It is left out."
+      else
+          # The resource can be the whole file, or one or more folders in it. A folder of GitHub ends with the branch.
+          name=$(basename "${url%%[?#]*}" | sed -E 's/\.(zip|tar|tgz|tar\.[a-z0-9]+)$//')
+          case "$url" in https://github.com/*/archive/*) name=$(printf %s "$url" | cut -d/ -f5) ;; esac
+          find .playhub-new/files -name fxmanifest.lua -o -name __resource.lua | sed 's:/[^/]*$::' | sort -u > .playhub-new/found
+          last=/
+          count=0
+          while IFS= read -r folder; do
+              # Not a resource inside of another one.
+              case "$folder/" in "$last"*) continue ;; esac
+              last=$folder/
+              own=$(basename "$folder")
+              case "$folder" in
+                  .playhub-new/files) own=$name ;;
+                  .playhub-new/files/*/*) ;;
+                  *) case "$url" in https://github.com/*/archive/*) own=$name ;; esac ;;
+              esac
+              own=$(printf %s "$own" | tr -cd 'A-Za-z0-9._-' | sed 's/^\.*//')
+              [ -n "$own" ] || continue
+              rm -rf "/config/resources/[downloads]/${own:?}"
+              if [ "$folder" = .playhub-new/files ]; then cp -r "$folder" "resources/[downloads]/$own"; else mv "$folder" "resources/[downloads]/$own"; fi
+              echo "PlayHub: Added the resource $own"
+              count=$((count + 1))
+          done < .playhub-new/found
+          if [ $count = 0 ]; then echo "PlayHub: There is no resource in $url."; else printf '%s\n' "$url" >> .playhub-downloads; fi
+      fi
+      rm -rf .playhub-new
+  done
+
+  # Lets in only the listed players. The names are what the server calls identifiers.
+  ids() { printf '%s\n' "$1" | tr -s ', \t\r;' '\n' | grep -xE '(license2?|steam|discord|fivem|xbl|live):[A-Za-z0-9]+'; }
+  cat > 'resources/[playhub]/playhub/fxmanifest.lua' <<'EOF'
+  fx_version 'cerulean'
+  games { 'gta5', 'rdr3' }
+  rdr3_warning 'I acknowledge that this is a prerelease build of RedM, and I am aware my resources *will* become incompatible once RedM ships.'
+  server_script 'server.lua'
+  EOF
+  {
+      echo "local allowed = {"
+      ids "$ALLOWLIST" | sed "s/.*/  ['&'] = true,/"
+      ids "$ADMINS" | sed "s/.*/  ['&'] = true,/"
+      cat <<'EOF'
+  }
+  AddEventHandler('playerConnecting', function(name, reject)
+    for _, id in ipairs(GetPlayerIdentifiers(source)) do
+      if allowed[id] then return end
+    end
+    local ids = table.concat(GetPlayerIdentifiers(source), ' '):gsub('ip:%S+%s*', '')
+    print(name .. ' is not on the allowlist: ' .. ids)
+    reject('You are not on the allowlist of this server.')
+    CancelEvent()
+  end)
+  EOF
+  } > 'resources/[playhub]/playhub/server.lua'
+
+  # In quotes only " is special, and a \ right before one.
+  text() { printf '%s' "$1" | tr '\r\n' '  ' | sed 's/"/\\"/g; s/\\*$//; s/^ *//'; }
+  {
+      echo "# Written by PlayHub at every start."
+      echo "endpoint_add_tcp \"0.0.0.0:$GAME_PORT\""
+      echo "endpoint_add_udp \"0.0.0.0:$GAME_PORT\""
+      printf 'sv_hostname "%s"\n' "$(text "$SERVER_NAME")"
+      printf 'sets sv_projectName "%s"\n' "$(text "$SERVER_NAME")"
+      [ -z "$DESCRIPTION" ] || printf 'sets sv_projectDesc "%s"\n' "$(text "$DESCRIPTION")"
+      [ -z "$TAGS" ] || printf 'sets tags "%s"\n' "$(text "$TAGS")"
+      printf 'sets locale "%s"\n' "$(printf %s "$LANGUAGE" | tr -cd 'A-Za-z-')"
+      printf 'sv_licenseKey "%s"\n' "$(printf %s "$LICENSE_KEY" | tr -cd 'A-Za-z0-9_-')"
+      echo "sv_maxclients $MAX_PLAYERS"
+      [ "$HIDDEN" = false ] || echo 'sv_master1 ""'
+      echo "sv_scriptHookAllowed $SCRIPT_HOOK"
+      echo "sv_pureLevel $PURE_LEVEL"
+      echo "sv_entityLockdown $ENTITIES"
+      echo "sv_enforceSteamAuth $STEAM_NEEDED"
+      echo "add_ace group.admin command allow"
+      echo "add_ace group.admin command.quit deny"
+      ids "$ADMINS" | sed 's/.*/add_principal identifier.& group.admin/'
+      [ -z "$(ids "$ALLOWLIST")" ] || { echo "ensure playhub"; echo "sets sv_appearAllowlisted true"; }
+      if [ "$STANDARD" = true ]; then
+          for name in mapmanager chat spawnmanager; do echo "ensure $name"; done
+          if [ "$GAME" = rdr3 ]; then echo "ensure redm-map-one"; else echo "ensure basic-gamemode"; echo "ensure fivem-map-skater"; fi
+      fi
+      [ -z "$(ls 'resources/[downloads]')" ] || echo "ensure [downloads]"
+      printf '%s' "$RESOURCES" | tr ',\r' '\n\n' | sed 's/^ *//; s/ *$//' | grep -E '^[A-Za-z0-9._ -]+$|^\[[A-Za-z0-9._ -]+\]$' | sed 's/.*/ensure "&"/'
+      printf '%s\n' "$EXTRA_CONFIG" | tr -d '\r'
+  } > server.cfg
+
+  # The server takes no notice of being told to stop, only of a command in its console.
+  cat > /tmp/playhub.sh <<'EOF'
+  cd /config
+  rm -f /tmp/playhub-console
+  mkfifo /tmp/playhub-console
+  set --
+  [ "$GAME_BUILD" = default ] || [ "$GAME" != gta5 ] || set -- +set sv_enforceGameBuild "$GAME_BUILD"
+  /opt/cfx-server/ld-musl-x86_64.so.1 --library-path /usr/lib/v8/:/lib/:/usr/lib/ -- /opt/cfx-server/FXServer \
+      +set citizen_dir /opt/cfx-server/citizen/ +set gamename "$GAME" +set onesync "$ONESYNC" "$@" \
+      +exec server.cfg < /tmp/playhub-console &
+  server=$!
+  exec 3> /tmp/playhub-console
+  started=$(date +%s)
+  trap 'stopped=1; echo quit >&3' TERM INT
+  wait $server
+  code=$?
+  while kill -0 $server 2> /dev/null; do wait $server; code=$?; done
+  # So a wrong key isn't checked again and again.
+  if [ -z "$stopped" ] && [ $(($(date +%s) - started)) -lt 60 ]; then
+      echo "PlayHub: The server stopped right away. Trying again in a minute."
+      trap 'exit 1' TERM INT
+      sleep 60 &
+      wait $!
+  fi
+  exit $code
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub FiveM Server
+    description: A name set on portal.cfx.re is used instead
+  - field: MAX_PLAYERS
+    default: 32
+    max: 2048
+    description: More than 48 need a paid plan of Cfx.re
+fields:
+  LICENSE_KEY:
+    type: password
+    label: Licence Key
+    description: Free, from portal.cfx.re under Servers. Stored with the server's files
+    required: true
+  GAME:
+    enum: [gta5, rdr3]
+    enum_labels: {gta5: FiveM (GTA V), rdr3: RedM (Red Dead Redemption 2)}
+    default: gta5
+  DESCRIPTION:
+    description: Shown in the server list
+  TAGS:
+    description: For the search in the server list, separated by commas
+    placeholder: roleplay, cars
+  LANGUAGE:
+    description: Shown in the server list, such as en-US or de-DE
+    default: en-US
+  HIDDEN: &switch
+    type: boolean
+    label: Private
+    description: Players can't join from the server list, only by address
+    true_value: "true"
+    false_value: "false"
+    default: false
+
+  STANDARD:
+    <<: *switch
+    label: Start the Standard Game
+    section: Resources
+    description: Chat, and a free roam mode where players appear at a skate park. Turn it off if a framework brings its own
+    default: true
+  DOWNLOADS:
+    label: Download Resources
+    section: Resources
+    description: Addresses of zip or tar files with resources, separated by spaces. All of them are started. Only use sources you trust, they run on the server
+    placeholder: https://github.com/OWNER/NAME/archive/refs/heads/main.zip
+  RESOURCES:
+    label: Start More Resources
+    section: Resources
+    description: Names of resources or [folders] that are in the resources folder, separated by commas
+    placeholder: playernames, player-data
+  EXTRA_CONFIG:
+    label: More Settings
+    section: Resources
+    description: Lines for server.cfg that resources ask for, separated by semicolons
+
+  GAME_BUILD:
+    label: Game Version
+    section: World
+    description: Only for FiveM. Each one has everything from the ones before
+    enum: [default, "1", "1604", "2060", "2189", "2372", "2545", "2612", "2699", "2802", "2944", "3095", "3258", "3407", "3570", "3751", "3889"]
+    enum_labels:
+      default: The server's own
+      "1": No add-ons
+      "1604": Arena War
+      "2060": Los Santos Summer Special
+      "2189": Cayo Perico Heist
+      "2372": Los Santos Tuners
+      "2545": The Contract
+      "2612": 2612 (after The Contract)
+      "2699": The Criminal Enterprises
+      "2802": Los Santos Drug Wars
+      "2944": San Andreas Mercenaries
+      "3095": The Chop Shop
+      "3258": Bottom Dollar Bounties
+      "3407": Agents of Sabotage
+      "3570": Money Fronts
+      "3751": A Safehouse in the Hills
+      "3889": The Kortz Center Heist
+    default: default
+  ONESYNC:
+    label: OneSync
+    section: World
+    description: The server knows where everything is. Needed for more than 64 players and by many resources
+    enum: ["on", legacy, "off"]
+    enum_labels: {"on": "On", legacy: Legacy, "off": "Off"}
+    default: "on"
+  ENTITIES:
+    label: Things Made by Players
+    section: World
+    description: Which cars, people and objects the game of a player may create
+    enum: [inactive, relaxed, strict]
+    enum_labels: {inactive: All, relaxed: None by scripts, strict: None}
+    default: inactive
+
+  ADMINS:
+    label: Admins
+    section: Players
+    description: "Identifiers such as fivem:123 or discord:123, separated by commas. They can use every command"
+  ALLOWLIST:
+    label: Only These Players
+    section: Players
+    description: Identifiers like above. The console shows those of players who were turned away. Leave empty to let everyone in
+  STEAM_NEEDED:
+    <<: *switch
+    label: Steam Needed
+    section: Players
+    description: Players have to link a Steam account to their Cfx.re account
+  PURE_LEVEL:
+    label: Changed Game Files
+    section: Players
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": Allowed, "1": Only sounds and known graphics mods, "2": Not allowed}
+    default: "0"
+  SCRIPT_HOOK:
+    <<: *switch
+    label: Allow Script Hook
+    section: Players
+    description: Lets players use mod menus, also for cheating

@@ -1,0 +1,256 @@
+# LinuxGSM installs the game into /data and makes System/ut2k4server.ini from its own UT2004.ini. The mode and the
+# rules are start options, which stay in force at every map change; the rest is written to the ini at every start.
+# Option names and ranges are from the game's own scripts (Engine.u, UnrealGame.u, xVoting.u).
+name: Unreal Tournament 2004
+category: Shooters
+note: The first start downloads about 1.7 GB. To join, open the game's console and type open followed by the address
+image: ghcr.io/gameservermanagers/gameserver:ut2k4
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+# Always the port after the first one. The game's server browser asks for the details there.
+ports:
+  - {name: query, port: 7778, protocol: udp, env: QUERY_PORT}
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 384Mi
+  # Unpacking the download takes almost 2 GB.
+  memory_limit: 4Gi
+  storage: 15Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^A-Za-z0-9_-]/}"
+    case "${GAME_MODE}" in
+        SkaarjPack.Invasion | BonusPack.*) ph_first=DM-Rankin ;;
+        XGame.xCTFGame) ph_first=CTF-FaceClassic ;;
+        Onslaught.ONSOnslaughtGame) ph_first=ONS-Torlan ;;
+        UT2k4Assault.ASGameInfo) ph_first=AS-Convoy ;;
+        XGame.xBombingRun) ph_first=BR-Anubis ;;
+        XGame.xDoubleDom) ph_first=DOM-SunTemple ;;
+        XGame.xVehicleCTFGame) ph_first=VCTF-UCMP2-RiverCanyon2 ;;
+        *) ph_first=DM-Rankin ;;
+    esac
+    ph_mutators="${MUTATORS//[^A-Za-z0-9_.,-]/}"
+    ph_options="?game=${GAME_MODE}?MaxPlayers=${MAX_PLAYERS}?MaxSpectators=${MAX_SPECTATORS}?MinPlayers=${BOTS_FILL}?Difficulty=${BOT_SKILL}"
+    ph_options="${ph_options}?GameSpeed=${GAME_SPEED}?FriendlyFireScale=${FRIENDLY_FIRE}?WeaponStay=${WEAPON_STAY}"
+    ph_options="${ph_options}${GOAL_SCORE:+?GoalScore=$GOAL_SCORE}${TIME_LIMIT:+?TimeLimit=$TIME_LIMIT}"
+    [ "${TRANSLOCATOR}" = default ] || ph_options="${ph_options}?Translocator=${TRANSLOCATOR}"
+    startparameters="server ${ph_map:-$ph_first}${ph_options}${ph_mutators:+?Mutator=$ph_mutators} -nohomedir ini=${servercfg} log=${gamelog}"
+setup: |
+  ini=/data/serverfiles/System/ut2k4server.ini
+  # LinuxGSM's install ends at a question for a CD key, before it makes this file.
+  grep -qi '^\[Engine.Engine\]' "$ini" 2> /dev/null || tr -d '\r' < /data/serverfiles/System/Default.ini > "$ini"
+  set_ini() { ph_ini "$ini" "$1" "$2" "$(printf %s "$3" | tr -d '"\r' | tr '\n' ' ')"; }
+  set_ini URL Port "$GAME_PORT"
+  # The web admin page would need a port of its own.
+  set_ini UWeb.WebServer bEnabled False
+  set_ini Engine.GameReplicationInfo ServerName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo ShortName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo MessageOfTheDay "$MOTD"
+  set_ini Engine.GameReplicationInfo AdminName "$ADMIN_NAME"
+  set_ini Engine.AccessControl GamePassword "$SERVER_PASSWORD"
+  set_ini Engine.AccessControl AdminPassword "$ADMIN_PASSWORD"
+  set_ini IpDrv.MasterServerUplink DoUplink "$PUBLIC"
+  # The makers' list servers are gone, these are run by players (and are LinuxGSM's defaults).
+  set_ini IpDrv.MasterServerUplink UplinkToGamespy False
+  set_ini IpDrv.MasterServerLink LANPort 11777
+  sed -i '/^MasterServerList=/d; /^LANPort=11777/r /dev/stdin' "$ini" <<'EOF'
+  MasterServerList=(Address="ut2004master.333networks.com",Port=28902)
+  MasterServerList=(Address="ut2004master.errorist.eu",Port=28902)
+  MasterServerList=(Address="utmaster.openspy.net",Port=28902)
+  EOF
+  set_ini xVoting.xVotingHandler bMapVote "$MAP_VOTE"
+  set_ini xVoting.xVotingHandler bKickVote "$KICK_VOTE"
+  set_ini xVoting.xVotingHandler KickPercent "$KICK_PERCENT"
+  set_ini xVoting.xVotingHandler VoteTimeLimit "$VOTE_TIME"
+  set_ini IpDrv.HTTPDownload RedirectToURL "$DOWNLOAD_URL"
+  set_ini IpDrv.TcpNetDriver AllowDownloads "$ALLOW_DOWNLOADS"
+
+  # Each mode has its own list of maps. The ones from the installation are kept, so that an empty field brings them back.
+  own=/data/serverfiles/System/.playhub-ut2k4server.ini
+  [ -s "$own" ] || cp "$ini" "$own"
+  case "$GAME_MODE" in
+      XGame.xTeamGame) list=XInterface.MapListTeamDeathMatch ;;
+      XGame.xCTFGame) list=XInterface.MapListCaptureTheFlag ;;
+      XGame.xDoubleDom) list=XInterface.MapListDoubleDomination ;;
+      XGame.xBombingRun) list=XInterface.MapListBombingRun ;;
+      Onslaught.ONSOnslaughtGame) list=Onslaught.ONSMapListOnslaught ;;
+      UT2k4Assault.ASGameInfo) list=UT2K4Assault.ASMapList ;;
+      SkaarjPack.Invasion) list=Skaarjpack.MapListSkaarjInvasion ;;
+      BonusPack.xMutantGame) list=BonusPack.MapListMutant ;;
+      BonusPack.xLastManStandingGame) list=BonusPack.MapListLastManStanding ;;
+      *) list=XInterface.MapListDeathMatch ;;
+  esac
+  section() { tr -d '\r' < "$1" | awk -v s="[$list]" '/^\[/ { on = ($0 == s); next } on && /^Maps=/'; }
+  maps=$(printf %s "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_-' | sed '/^$/d; s/^/Maps=/')
+  [ -n "$maps" ] || maps=$(section "$own")
+  if [ -n "$maps" ]; then
+      maps="$maps" list="$list" awk '
+          { line = $0; sub(/\r$/, "", line) }
+          line ~ /^\[/ { on = (line == "[" ENVIRON["list"] "]"); print; if (on) { print ENVIRON["maps"]; done = 1 }; next }
+          on && /^Maps=/ { next }
+          { print }
+          END { if (!done) { print "[" ENVIRON["list"] "]"; print ENVIRON["maps"] } }
+      ' "$ini" > "$ini.playhub" && cat "$ini.playhub" > "$ini"
+      rm -f "$ini.playhub"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub UT2004 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    description: For the adminlogin command in the game's console. Leave empty for no admins
+  ADMIN_NAME:
+    label: Admin Name
+    description: Shown with the server's details
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+  PUBLIC: &switch
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server browser
+    true_value: "True"
+    false_value: "False"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [XGame.xDeathMatch, XGame.xTeamGame, XGame.xCTFGame, Onslaught.ONSOnslaughtGame, UT2k4Assault.ASGameInfo, XGame.xBombingRun, XGame.xDoubleDom, SkaarjPack.Invasion, BonusPack.xMutantGame, BonusPack.xLastManStandingGame, XGame.xVehicleCTFGame]
+    enum_labels:
+      XGame.xDeathMatch: Deathmatch
+      XGame.xTeamGame: Team Deathmatch
+      XGame.xCTFGame: Capture the Flag
+      Onslaught.ONSOnslaughtGame: Onslaught
+      UT2k4Assault.ASGameInfo: Assault
+      XGame.xBombingRun: Bombing Run
+      XGame.xDoubleDom: Double Domination
+      SkaarjPack.Invasion: Invasion
+      BonusPack.xMutantGame: Mutant
+      BonusPack.xLastManStandingGame: Last Man Standing
+      XGame.xVehicleCTFGame: Vehicle Capture the Flag
+    default: XGame.xDeathMatch
+  GOAL_SCORE:
+    type: integer
+    label: Score to Win
+    section: Game
+    description: Leave empty for the mode's own, 0 for no limit
+    min: 0
+    max: 1000
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: Leave empty for the mode's own, 0 for no limit
+    min: 0
+    max: 1000
+  GAME_SPEED:
+    type: number
+    label: Game Speed
+    section: Game
+    description: 1 is normal
+    default: 1
+    min: 0.1
+    max: 4
+  FRIENDLY_FIRE:
+    type: number
+    label: Friendly Fire
+    section: Game
+    description: Share of the damage that teammates do to each other, from 0 (none) to 1 (all)
+    default: 0
+    min: 0
+    max: 1
+  WEAPON_STAY:
+    <<: *switch
+    label: Weapons Stay
+    section: Game
+    description: A weapon can still be picked up after someone took it
+    default: true
+  TRANSLOCATOR:
+    section: Game
+    description: The device that teleports players
+    enum: [default, "True", "False"]
+    enum_labels: {default: Set by the mode, "True": "On", "False": "Off"}
+    default: default
+  MUTATORS:
+    section: Game
+    description: Class names separated by commas, for example XGame.MutInstaGib, XGame.MutVampire, XGame.MutQuadJump or UnrealGame.MutLowGrav
+
+  BOTS_FILL:
+    type: integer
+    label: Fill Up with Bots To
+    section: Bots
+    description: Bots join until there are this many players, and leave when people come. 0 for no bots
+    default: 0
+    min: 0
+    max: 32
+  BOT_SKILL:
+    label: Bot Skill
+    section: Bots
+    description: Also how strong the monsters of Invasion are
+    enum: ["0", "1", "2", "3", "4", "5", "6", "7"]
+    enum_labels: {"0": Novice, "1": Average, "2": Experienced, "3": Skilled, "4": Adept, "5": Masterful, "6": Inhuman, "7": Godlike}
+    default: "1"
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Its name begins with the mode, like DM-, CTF-, ONS-, AS-, BR- or DOM-. Leave empty for a map that fits
+    placeholder: DM-Deck17
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas. Leave empty for the usual ones
+    placeholder: DM-Rankin, DM-Deck17
+  MAP_VOTE:
+    <<: *switch
+    label: Vote for the Next Map
+    section: Maps
+    description: Players choose after each game
+  VOTE_TIME:
+    type: integer
+    label: Time to Vote (seconds)
+    section: Maps
+    default: 70
+    min: 10
+    max: 600
+
+  MAX_SPECTATORS:
+    type: integer
+    label: Most Spectators
+    section: Players
+    default: 2
+    min: 0
+    max: 32
+  KICK_VOTE:
+    <<: *switch
+    label: Vote to Kick
+    section: Players
+    description: Players can vote someone out
+  KICK_PERCENT:
+    type: integer
+    label: Votes Needed to Kick (%)
+    section: Players
+    default: 51
+    min: 1
+    max: 100
+  ALLOW_DOWNLOADS:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address where players get missing files. This one is run by fans of the game
+    default: http://uz2.ut-files.com/

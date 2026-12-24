@@ -1,0 +1,452 @@
+# A Windows server run with Proton. The image can only set the name, one password,
+# the port and the player count, so `setup` writes enshrouded_server.json itself.
+# Keys, limits and defaults are from enshrouded_server_readme.txt, which comes with the server.
+name: Enshrouded
+category: Survival & Sandbox
+image: indifferentbroccoli/enshrouded-server-docker:latest
+note: Downloads about 4 GB on the first start, which takes a few minutes. It needs a lot of memory, 6 GB or more.
+internal_port: 15637
+protocol: udp
+# The only port. The server announces it to the server list.
+port_env: QUERY_PORT
+data_path: /home/steam/enshrouded
+status_query: a2s
+resources:
+  cpu_request: "2"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 25Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  GENERATE_SETTINGS: "false"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  cfg=/home/steam/enshrouded/enshrouded_server.json
+  # The server refuses to start if a group without a password has more permissions than another group.
+  if [ -z "$SERVER_PASSWORD" ] && [ -n "$GUEST_PASSWORD$VISITOR_PASSWORD" ]; then
+    echo "PlayHub: the guest and visitor passwords are not used, as the server has no password."
+    GUEST_PASSWORD= VISITOR_PASSWORD=
+  fi
+  ph_same=$(printf '%s\n' "$SERVER_PASSWORD" "$ADMIN_PASSWORD" "$GUEST_PASSWORD" "$VISITOR_PASSWORD" | sed '/^$/d' | sort | uniq -d)
+  [ -z "$ph_same" ] || echo "PlayHub: two groups have the same password. Give each its own, or players may get the wrong permissions."
+  export SERVER_PASSWORD ADMIN_PASSWORD GUEST_PASSWORD VISITOR_PASSWORD
+  # Everything else in the file, such as the bans made in the game, is kept.
+  if [ -s "$cfg" ] && ! tr -d '\r' < "$cfg" | jq -e 'type == "object"' > /dev/null 2>&1; then
+    echo "PlayHub: enshrouded_server.json was damaged. It is now enshrouded_server.json.damaged."
+    mv "$cfg" "$cfg.damaged"
+  fi
+  [ -s "$cfg" ] || echo '{}' > "$cfg"
+  tr -d '\r' < "$cfg" | jq '
+    def group($name; $password; $kick; $chests; $world; $base; $altars; $slots):
+      {name: $name, password: ($password // ""), canKickBan: $kick, canAccessInventories: $chests,
+       canEditWorld: $world, canEditBase: $base, canExtendBase: $altars, reservedSlots: $slots};
+    del(.password)
+    | .name = env.SERVER_NAME
+    | .saveDirectory = "./savegame"
+    | .logDirectory = "./logs"
+    | .ip = "0.0.0.0"
+    | .queryPort = (env.QUERY_PORT | tonumber)
+    | .slotCount = (env.MAX_PLAYERS | tonumber)
+    | .tags = [(if env.LOOKING_FOR_PLAYERS == "true" then "LookingForPlayers" else empty end),
+               (env.LANGUAGE_TAG, env.FOCUS_TAG | select(. != null and . != "" and . != "none"))]
+    | .voiceChatMode = env.VOICE_CHAT_MODE
+    | .enableVoiceChat = (env.VOICE_CHAT == "true")
+    | .enableTextChat = (env.TEXT_CHAT == "true")
+    # The game ignores gameSettings unless the preset is Custom, which starts from the same values as Default.
+    | .gameSettingsPreset = (if env.DIFFICULTY == "Default" then "Custom" else env.DIFFICULTY end)
+    | .gameSettings = {
+        playerHealthFactor: (env.PLAYER_HEALTH_FACTOR | tonumber),
+      playerManaFactor: (env.PLAYER_MANA_FACTOR | tonumber),
+      playerStaminaFactor: (env.PLAYER_STAMINA_FACTOR | tonumber),
+      playerBodyHeatFactor: (env.PLAYER_BODY_HEAT_FACTOR | tonumber),
+      playerDivingTimeFactor: (env.PLAYER_DIVING_TIME_FACTOR | tonumber),
+      shroudTimeFactor: (env.SHROUD_TIME_FACTOR | tonumber),
+      foodBuffDurationFactor: (env.FOOD_BUFF_DURATION_FACTOR | tonumber),
+      enableStarvingDebuff: (env.ENABLE_STARVING_DEBUFF == "true"),
+      fromHungerToStarving: (env.FROM_HUNGER_TO_STARVING | tonumber * 60000000000),
+      enableDurability: (env.ENABLE_DURABILITY == "true"),
+      tombstoneMode: (env.TOMBSTONE_MODE),
+      enableGliderTurbulences: (env.ENABLE_GLIDER_TURBULENCES == "true"),
+      experienceCombatFactor: (env.EXPERIENCE_COMBAT_FACTOR | tonumber),
+      experienceMiningFactor: (env.EXPERIENCE_MINING_FACTOR | tonumber),
+      experienceExplorationQuestsFactor: (env.EXPERIENCE_EXPLORATION_QUESTS_FACTOR | tonumber),
+      dayTimeDuration: (env.DAY_TIME_DURATION | tonumber * 60000000000),
+      nightTimeDuration: (env.NIGHT_TIME_DURATION | tonumber * 60000000000),
+      weatherFrequency: (env.WEATHER_FREQUENCY),
+      miningDamageFactor: (env.MINING_DAMAGE_FACTOR | tonumber),
+      resourceDropStackAmountFactor: (env.RESOURCE_DROP_STACK_AMOUNT_FACTOR | tonumber),
+      plantGrowthSpeedFactor: (env.PLANT_GROWTH_SPEED_FACTOR | tonumber),
+      factoryProductionSpeedFactor: (env.FACTORY_PRODUCTION_SPEED_FACTOR | tonumber),
+      perkCostFactor: (env.PERK_COST_FACTOR | tonumber),
+      perkUpgradeRecyclingFactor: (env.PERK_UPGRADE_RECYCLING_FACTOR | tonumber),
+      curseModifier: (env.CURSE_MODIFIER),
+      flameLevelFogRemoval: (env.FLAME_LEVEL_FOG_REMOVAL | tonumber),
+      randomSpawnerAmount: (env.RANDOM_SPAWNER_AMOUNT),
+      aggroPoolAmount: (env.AGGRO_POOL_AMOUNT),
+      enemyDamageFactor: (env.ENEMY_DAMAGE_FACTOR | tonumber),
+      enemyHealthFactor: (env.ENEMY_HEALTH_FACTOR | tonumber),
+      enemyStaminaFactor: (env.ENEMY_STAMINA_FACTOR | tonumber),
+      enemyPerceptionRangeFactor: (env.ENEMY_PERCEPTION_RANGE_FACTOR | tonumber),
+      threatBonus: (env.THREAT_BONUS | tonumber),
+      bossDamageFactor: (env.BOSS_DAMAGE_FACTOR | tonumber),
+      bossHealthFactor: (env.BOSS_HEALTH_FACTOR | tonumber),
+      pacifyAllEnemies: (env.PACIFY_ALL_ENEMIES == "true"),
+      tamingStartleRepercussion: (env.TAMING_STARTLE_REPERCUSSION)
+      }
+    | .userGroups = [
+        (if (env.ADMIN_PASSWORD // "") == "" then empty else
+          group("Admin"; env.ADMIN_PASSWORD; true; true; true; true; true; env.ADMIN_RESERVED_SLOTS | tonumber) end),
+        group("Friend"; env.SERVER_PASSWORD; false; env.PLAYERS_OPEN_CHESTS == "true"; true;
+          env.PLAYERS_EDIT_BASES == "true"; env.PLAYERS_EXTEND_BASES == "true"; 0),
+        (if (env.GUEST_PASSWORD // "") == "" then empty else
+          group("Guest"; env.GUEST_PASSWORD; false; false; true; false; false; 0) end),
+        (if (env.VISITOR_PASSWORD // "") == "" then empty else
+          group("Visitor"; env.VISITOR_PASSWORD; false; false; false; false; false; 0) end)
+      ]
+  ' > "$cfg.playhub" && mv "$cfg.playhub" "$cfg" || echo "PlayHub: could not write the settings."
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Enshrouded Server
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Each password must be different
+  - field: ADMIN_PASSWORD
+    description: Joining with this password instead lets a player kick and ban others and do everything in bases. Leave empty for no admins
+  - field: MAX_PLAYERS
+    default: 16
+    max: 16
+fields:
+  LOOKING_FOR_PLAYERS:
+    type: boolean
+    label: Looking for Players
+    section: Server List
+    description: Tag that helps new players find the server
+    default: false
+  LANGUAGE_TAG:
+    label: Language
+    section: Server List
+    enum: [none, English, German, French, Italian, Japanese, Korean, Polish, Portuguese, Russian, Spanish, Thai, Turkish, Ukrainian, Chinese, Taiwanese]
+    enum_labels: {none: Not given}
+    default: none
+  FOCUS_TAG:
+    label: Focus
+    section: Server List
+    enum: [none, BaseBuilding, Exploration, Roleplay]
+    enum_labels: {none: Not given, BaseBuilding: Base building}
+    default: none
+  TEXT_CHAT:
+    type: boolean
+    section: Chat
+    default: false
+  VOICE_CHAT:
+    type: boolean
+    section: Chat
+    default: false
+  VOICE_CHAT_MODE:
+    label: Voice Chat Range
+    section: Chat
+    enum: [Proximity, Global]
+    enum_labels: {Proximity: Players close by, Global: Everyone}
+    default: Proximity
+  PLAYERS_EXTEND_BASES:
+    type: boolean
+    label: Players Can Place Flame Altars
+    section: Permissions
+    description: Also upgrade and remove them. If off, only admins can start or extend bases
+    default: true
+  PLAYERS_EDIT_BASES:
+    type: boolean
+    label: Players Can Build in Bases
+    section: Permissions
+    default: true
+  PLAYERS_OPEN_CHESTS:
+    type: boolean
+    label: Players Can Open Chests in Bases
+    section: Permissions
+    default: true
+  GUEST_PASSWORD:
+    type: password
+    label: Guest Password
+    section: Permissions
+    description: Players who join with it can't build in bases or open chests there. Needs a server password. Leave empty for no guests
+  VISITOR_PASSWORD:
+    type: password
+    label: Visitor Password
+    section: Permissions
+    description: Like guests, but they can't change the world outside bases either. Needs a server password. Leave empty for no visitors
+  ADMIN_RESERVED_SLOTS:
+    type: integer
+    label: Slots Reserved for Admins
+    section: Permissions
+    description: Other players can't take these. Only used with an admin password
+    default: 0
+    min: 0
+    max: 15
+  DIFFICULTY:
+    label: Difficulty
+    section: Difficulty
+    description: Relaxed, Hard and Survival have their own values and ignore the difficulty settings below
+    enum: [Default, Relaxed, Hard, Survival]
+    enum_labels: {Default: "Default, with the changes below"}
+    default: Default
+  PLAYER_HEALTH_FACTOR:
+    type: number
+    label: Player Health
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.25
+    max: 4
+  PLAYER_MANA_FACTOR:
+    type: number
+    label: Player Mana
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.25
+    max: 4
+  PLAYER_STAMINA_FACTOR:
+    type: number
+    label: Player Stamina
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.25
+    max: 4
+  PLAYER_BODY_HEAT_FACTOR:
+    type: number
+    label: Player Body Heat
+    section: 'Difficulty: Players'
+    description: Higher lets players stay in the cold for longer
+    default: 1.0
+    min: 0.5
+    max: 2
+  PLAYER_DIVING_TIME_FACTOR:
+    type: number
+    label: Diving Time
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.5
+    max: 2
+  SHROUD_TIME_FACTOR:
+    type: number
+    label: Time in the Shroud
+    section: 'Difficulty: Players'
+    description: Higher lets players stay in the Shroud for longer
+    default: 1.0
+    min: 0.5
+    max: 2
+  FOOD_BUFF_DURATION_FACTOR:
+    type: number
+    label: Food Buff Duration
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.5
+    max: 2
+  ENABLE_STARVING_DEBUFF:
+    type: boolean
+    label: Hunger and Starvation
+    section: 'Difficulty: Players'
+    description: Players who don't eat lose health until they die
+    default: false
+  FROM_HUNGER_TO_STARVING:
+    type: integer
+    label: Minutes from Hungry to Starving
+    section: 'Difficulty: Players'
+    description: Used when hunger and starvation is on
+    default: 10
+    min: 5
+    max: 20
+  ENABLE_DURABILITY:
+    type: boolean
+    label: Weapons Wear Out
+    section: 'Difficulty: Players'
+    default: true
+  TOMBSTONE_MODE:
+    label: Lost on Death
+    section: 'Difficulty: Players'
+    description: Lost items stay in a tombstone and can be picked up there
+    enum: [AddBackpackMaterials, Everything, NoTombstone]
+    enum_labels: {AddBackpackMaterials: Materials in the backpack, Everything: Everything in the backpack, NoTombstone: Nothing}
+    default: AddBackpackMaterials
+  ENABLE_GLIDER_TURBULENCES:
+    type: boolean
+    label: Turbulence While Gliding
+    section: 'Difficulty: Players'
+    default: true
+  EXPERIENCE_COMBAT_FACTOR:
+    type: number
+    label: XP from Combat
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.25
+    max: 2
+  EXPERIENCE_MINING_FACTOR:
+    type: number
+    label: XP from Mining
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0
+    max: 2
+  EXPERIENCE_EXPLORATION_QUESTS_FACTOR:
+    type: number
+    label: XP from Exploring and Quests
+    section: 'Difficulty: Players'
+    default: 1.0
+    min: 0.25
+    max: 2
+  DAY_TIME_DURATION:
+    type: integer
+    label: Day Length (minutes)
+    section: 'Difficulty: World'
+    default: 30
+    min: 2
+    max: 60
+  NIGHT_TIME_DURATION:
+    type: integer
+    label: Night Length (minutes)
+    section: 'Difficulty: World'
+    default: 12
+    min: 2
+    max: 60
+  WEATHER_FREQUENCY:
+    label: Weather Events
+    section: 'Difficulty: World'
+    enum: [Disabled, Rare, Normal, Often]
+    enum_labels: {Disabled: "Off", Rare: Rare, Normal: Normal, Often: Often}
+    default: Normal
+  MINING_DAMAGE_FACTOR:
+    type: number
+    label: Mining Damage
+    section: 'Difficulty: World'
+    description: Higher gives more resources per hit
+    default: 1.0
+    min: 0.5
+    max: 2
+  RESOURCE_DROP_STACK_AMOUNT_FACTOR:
+    type: number
+    label: Resources from Loot
+    section: 'Difficulty: World'
+    description: Amount of materials in chests and from enemies
+    default: 1.0
+    min: 0.25
+    max: 2
+  PLANT_GROWTH_SPEED_FACTOR:
+    type: number
+    label: Plant Growth Speed
+    section: 'Difficulty: World'
+    default: 1.0
+    min: 0.25
+    max: 2
+  FACTORY_PRODUCTION_SPEED_FACTOR:
+    type: number
+    label: Workshop Production Speed
+    section: 'Difficulty: World'
+    default: 1.0
+    min: 0.25
+    max: 2
+  PERK_COST_FACTOR:
+    type: number
+    label: Weapon Upgrade Cost
+    section: 'Difficulty: World'
+    description: Runes needed to upgrade weapons
+    default: 1.0
+    min: 0.25
+    max: 2
+  PERK_UPGRADE_RECYCLING_FACTOR:
+    type: number
+    label: Runes Returned from Weapons
+    section: 'Difficulty: World'
+    description: Share of the runes players get back when they salvage an upgraded weapon
+    default: 0.5
+    min: 0
+    max: 1
+  CURSE_MODIFIER:
+    label: Shroud Curse
+    section: 'Difficulty: World'
+    description: Chance that some enemies curse players
+    enum: [Easy, Normal, Hard]
+    enum_labels: {Easy: "Off", Normal: Normal, Hard: Double}
+    default: Normal
+  FLAME_LEVEL_FOG_REMOVAL:
+    type: integer
+    label: Flame Level for Altars in the Shroud
+    section: 'Difficulty: World'
+    description: Level the Flame needs before Flame Altars can be placed in the Shroud
+    default: 11
+    min: 0
+    max: 20
+  RANDOM_SPAWNER_AMOUNT:
+    label: Number of Enemies
+    section: 'Difficulty: Enemies'
+    enum: [Automatic, Few, Normal, Many, Extreme]
+    default: Automatic
+  AGGRO_POOL_AMOUNT:
+    label: Enemies Attacking at Once
+    section: 'Difficulty: Enemies'
+    enum: [Few, Normal, Many, Extreme]
+    default: Normal
+  ENEMY_DAMAGE_FACTOR:
+    type: number
+    label: Enemy Damage
+    section: 'Difficulty: Enemies'
+    description: Not for bosses
+    default: 1.0
+    min: 0.25
+    max: 5
+  ENEMY_HEALTH_FACTOR:
+    type: number
+    label: Enemy Health
+    section: 'Difficulty: Enemies'
+    description: Not for bosses
+    default: 1.0
+    min: 0.25
+    max: 4
+  ENEMY_STAMINA_FACTOR:
+    type: number
+    label: Enemy Stamina
+    section: 'Difficulty: Enemies'
+    description: Higher makes enemies harder to stun. Not for bosses
+    default: 1.0
+    min: 0.5
+    max: 2
+  ENEMY_PERCEPTION_RANGE_FACTOR:
+    type: number
+    label: Enemy Perception
+    section: 'Difficulty: Enemies'
+    description: How far enemies see and hear. Not for bosses
+    default: 1.0
+    min: 0.5
+    max: 2
+  THREAT_BONUS:
+    type: number
+    label: Enemy Attack Frequency
+    section: 'Difficulty: Enemies'
+    description: Not for bosses
+    default: 1.0
+    min: 0.25
+    max: 4
+  BOSS_DAMAGE_FACTOR:
+    type: number
+    label: Boss Damage
+    section: 'Difficulty: Enemies'
+    default: 1.0
+    min: 0.2
+    max: 5
+  BOSS_HEALTH_FACTOR:
+    type: number
+    label: Boss Health
+    section: 'Difficulty: Enemies'
+    default: 1.0
+    min: 0.2
+    max: 5
+  PACIFY_ALL_ENEMIES:
+    type: boolean
+    label: Peaceful Enemies
+    section: 'Difficulty: Enemies'
+    description: Enemies only fight back when attacked. Not for bosses
+    default: false
+  TAMING_STARTLE_REPERCUSSION:
+    label: Startled Animals
+    section: 'Difficulty: Enemies'
+    description: What happens when a player startles an animal while taming it
+    enum: [KeepProgress, LoseSomeProgress, LoseAllProgress]
+    enum_labels: {KeepProgress: Taming progress is kept, LoseSomeProgress: Some progress is lost, LoseAllProgress: All progress is lost}
+    default: LoseSomeProgress

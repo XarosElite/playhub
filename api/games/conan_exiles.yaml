@@ -1,0 +1,520 @@
+# The image installs the game's native Linux server, and gives it the name, ports,
+# player count and map. All else is in ServerSettings.ini, which the game also
+# writes itself, so PlayHub's settings are put back into it before every start.
+name: Conan Exiles Enhanced
+category: Survival & Sandbox
+image: indifferentbroccoli/conan-exiles-enhanced-server-docker
+internal_port: 7777
+protocol: udp
+port_env: PORT
+# The game always takes the port after the game port too. RAW_PORT is unused, but
+# makes that port the same number inside the container as outside.
+ports:
+  - {name: raw, port: 7778, protocol: udp, env: RAW_PORT}
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+data_path: /home/steam/server-files
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 20Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  game=/home/steam/server-files/ConanSandbox
+  ini=$game/Saved/Config/LinuxServer/ServerSettings.ini
+  # Without this, a byte order mark would hide the section.
+  [ ! -f "$ini" ] || sed -i '1s/^\xef\xbb\xbf//' "$ini"
+  # An empty setting is removed, which gives the game's default.
+  conan() {
+    value="$2"
+    case "$value" in
+      "") [ ! -f "$ini" ] || sed -i "/^$1[ \t]*=/d" "$ini"; return ;;
+      *[\"\\\;]*|" "*|*" ") value="\"$(ph_escape_quotes "$value")\"" ;;
+    esac
+    ph_ini "$ini" ServerSettings "$1" "$value"
+  }
+  # hours SWITCH DAY_SWITCH TIME VALUE: the same hours for every day of the week.
+  hours() {
+    range="$(printf %s "$4" | tr -d ' :')"
+    case "$range" in
+      [0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9]) on=True from="${range%-*}" to="${range#*-}" ;;
+      *) on=False from=0 to=0; [ -z "$range" ] || echo "PlayHub: \"$4\" is not a time such as 1800-2300, ignored" ;;
+    esac
+    conan "$1" "$on"
+    for day in Monday Tuesday Wednesday Thursday Friday Saturday Sunday; do
+      conan "$2$day" "$on"
+      conan "$3${day}Start" "$from"
+      conan "$3${day}End" "$to"
+    done
+  }
+  conan ServerPassword "$SERVER_PASSWORD"
+  conan AdminPassword "$ADMIN_PASSWORD"
+  unset ADMIN_PASSWORD  # the image would write it again, without the quotes some passwords need
+  conan ServerMessageOfTheDay "$MOTD"
+  conan serverRegion "$REGION"
+  conan MaxNudity "$NUDITY"
+  conan serverVoiceChat "$VOICE_CHAT"
+  conan IsBattlEyeEnabled "$BATTLEYE"
+  conan EnableWhitelist "$WHITELIST"
+  conan AllowFamilySharedAccount "$FAMILY_SHARING"
+  conan clanMaxSize "$MAX_CLAN_SIZE"
+  conan MaxAllowedPing "$MAX_PING"
+  conan PVPEnabled "$PVP"
+  conan CanDamagePlayerOwnedStructures "$DAMAGE_BUILDINGS"
+  conan BuildingDamageMultiplier "$BUILDING_DAMAGE"
+  conan ContainersIgnoreOwnership "$OPEN_CONTAINERS"
+  conan AllowBuildingAnywhere "$BUILD_ANYWHERE"
+  conan LandClaimRadiusMultiplier "$LAND_CLAIM_RADIUS"
+  conan StabilityLossMultiplier "$STABILITY_LOSS"
+  conan DisableBuildingAbandonment "$NO_BUILDING_DECAY"
+  conan BuildingDecayTimeMultiplier "$BUILDING_DECAY_TIME"
+  conan AvatarsDisabled "$AVATARS_DISABLED"
+  conan CreativeModeServer "$CREATIVE_MODE"
+  conan DropEquipmentOnDeath "$DROP_ON_DEATH"
+  conan EverybodyCanLootCorpse "$LOOT_CORPSES"
+  conan LogoutCharactersRemainInTheWorld "$OFFLINE_BODIES"
+  conan EnableSandStorm "$SANDSTORM"
+  conan DayCycleSpeedScale "$DAY_CYCLE_SPEED"
+  conan DayTimeSpeedScale "$DAY_SPEED"
+  conan NightTimeSpeedScale "$NIGHT_SPEED"
+  conan PlayerActiveHungerMultiplier "$HUNGER_RATE"
+  conan PlayerActiveThirstMultiplier "$THIRST_RATE"
+  conan StaminaCostMultiplier "$STAMINA_COST"
+  conan PlayerXPRateMultiplier "$XP_RATE"
+  conan PlayerXPKillMultiplier "$XP_KILL"
+  conan PlayerXPHarvestMultiplier "$XP_HARVEST"
+  conan PlayerXPCraftMultiplier "$XP_CRAFT"
+  conan PlayerXPTimeMultiplier "$XP_TIME"
+  conan HarvestAmountMultiplier "$HARVEST_AMOUNT"
+  conan ResourceRespawnSpeedMultiplier "$RESOURCE_RESPAWN"
+  conan ItemSpoilRateScale "$ITEM_SPOIL"
+  conan DurabilityMultiplier "$DURABILITY"
+  conan CraftingCostMultiplier "$CRAFTING_COST"
+  conan ItemConvertionMultiplier "$CRAFTING_TIME"
+  conan FuelBurnTimeMultiplier "$FUEL_BURN_TIME"
+  conan PlayerDamageMultiplier "$PLAYER_DAMAGE"
+  conan PlayerDamageTakenMultiplier "$PLAYER_DAMAGE_TAKEN"
+  conan NPCDamageMultiplier "$NPC_DAMAGE"
+  conan NPCDamageTakenMultiplier "$NPC_DAMAGE_TAKEN"
+  conan NPCRespawnMultiplier "$NPC_RESPAWN"
+  conan FriendlyFireDamageMultiplier "$FRIENDLY_FIRE"
+  conan ThrallConversionMultiplier "$THRALL_CONVERSION"
+  conan ThrallDamageToNPCsMultiplier "$THRALL_DAMAGE_NPCS"
+  conan ThrallDamageToPlayersMultiplier "$THRALL_DAMAGE_PLAYERS"
+  conan UseMinionPopulationLimit "$FOLLOWER_LIMIT"
+  conan MinionPopulationBaseValue "$FOLLOWER_BASE"
+  conan MinionPopulationPerPlayer "$FOLLOWER_PER_PLAYER"
+  hours RestrictPVPTime PVPEnabled PVPTime "$PVP_HOURS"
+  hours RestrictPVPBuildingDamageTime PVPBuildingDamageEnabled PVPBuildingDamageTime "$RAID_HOURS"
+
+  # Both lands are one map. Without Siptah the server needs less memory.
+  engine=${ini%/*}/Engine.ini
+  if [ "$SIPTAH" = true ]; then
+    [ ! -f "$engine" ] || sed -i '/^ExcludedRegions=IsleOfSiptah/d' "$engine"
+  else
+    ph_ini "$engine" Regions ExcludedRegions IsleOfSiptah
+  fi
+
+  # The name and password are also start options. A " would end them early, as would a comma without quotes.
+  option() {
+    text="$(printf %s "$1" | tr '"' "'")"
+    case "$text" in *" "*|"") ;; *[,\)]*) text="\"$text\"" ;; esac
+    printf %s "$text"
+  }
+  export SERVER_NAME="$(option "$SERVER_NAME")"
+  case "$SERVER_PASSWORD" in
+    *\"*) unset SERVER_PASSWORD ;;  # only works from the file
+    *) export SERVER_PASSWORD="$(option "$SERVER_PASSWORD")" ;;
+  esac
+
+  # The image leaves the old list in place when there are no more mods.
+  export MODS="$(printf %s "$MODS" | tr -cs 0-9 , | sed 's/^,//; s/,$//')"
+  [ ! -f "$game/Mods/modlist.txt" ] || : > "$game/Mods/modlist.txt"
+  # RCON is always on in this image. Its port isn't public, but shouldn't be open without a password either.
+  export RCON_PASSWORD="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Conan Exiles Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: Players who enter it in the game's server settings become admin
+  - field: MAX_PLAYERS
+    default: 40
+    max: 70
+fields:
+  MOTD:
+    label: "Welcome Message"
+  MAP:
+    label: "Map"
+    description: "For a mod's map, its path such as /Game/Mods/EpicExiles/DCYMap. Each map has its own world"
+    default: /Game/Maps/ConanSandbox/ConanSandbox
+  MODS:
+    label: "Workshop Mods"
+    description: "Steam Workshop IDs in load order, separated by commas. Only mods made for Conan Exiles Enhanced work, and players need the same ones"
+    placeholder: "3856165495,3861196988"
+  REGION:
+    type: integer
+    label: "Region"
+    description: "Where the server browser lists the server"
+    enum: [0, 1, 2, 3, 4, 5]
+    enum_labels: {0: Europe, 1: America, 2: Asia, 3: Oceania, 4: South America, 5: Japan}
+    default: 0
+  NUDITY:
+    type: integer
+    label: "Nudity"
+    description: "The most that players can turn on for themselves"
+    enum: [0, 1, 2]
+    enum_labels: {0: None, 1: Partial, 2: Full}
+    default: 0
+  VOICE_CHAT:
+    type: boolean
+    label: "Voice Chat"
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BATTLEYE:
+    type: boolean
+    label: "BattlEye Anti-Cheat"
+    true_value: "True"
+    false_value: "False"
+    default: false
+  WHITELIST:
+    type: boolean
+    label: "Only Allow Whitelisted Players"
+    description: "Admins add players to the whitelist in the game"
+    true_value: "True"
+    false_value: "False"
+    default: false
+  FAMILY_SHARING:
+    type: boolean
+    label: "Allow Steam Family Sharing Accounts"
+    true_value: "True"
+    false_value: "False"
+    default: true
+  MAX_CLAN_SIZE:
+    type: integer
+    label: "Max Clan Size"
+    default: 30
+    min: 1
+  SIPTAH:
+    type: boolean
+    label: "Isle of Siptah"
+    description: "Load this second land too. Players need its DLC to go there, and the server needs more memory"
+    true_value: "true"
+    false_value: "false"
+    default: false
+  MAX_PING:
+    type: integer
+    label: "Max Ping (ms)"
+    description: "0 for no limit"
+    default: 0
+    min: 0
+  PVP:
+    type: boolean
+    label: "PvP"
+    section: PvP & Building
+    true_value: "True"
+    false_value: "False"
+    default: false
+  PVP_HOURS:
+    label: "PvP Hours"
+    section: PvP & Building
+    description: "Only allow PvP at this time each day, for example 1800-2300. In UTC. Leave empty for any time"
+    placeholder: "1800-2300"
+  DAMAGE_BUILDINGS:
+    type: boolean
+    label: "Players Can Damage Others' Buildings"
+    section: PvP & Building
+    description: "Needs PvP"
+    true_value: "True"
+    false_value: "False"
+    default: false
+  RAID_HOURS:
+    label: "Raid Hours"
+    section: PvP & Building
+    description: "Only allow damaging others' buildings at this time each day, for example 1800-2300. In UTC. Leave empty for any time"
+    placeholder: "1800-2300"
+  BUILDING_DAMAGE:
+    type: number
+    label: "Building Damage Rate"
+    section: PvP & Building
+    default: 1.0
+    min: 0
+  OPEN_CONTAINERS:
+    type: boolean
+    label: "Anyone Can Open Containers"
+    section: PvP & Building
+    true_value: "True"
+    false_value: "False"
+    default: true
+  BUILD_ANYWHERE:
+    type: boolean
+    label: "Allow Building Anywhere"
+    section: PvP & Building
+    description: "Also at points of interest"
+    true_value: "True"
+    false_value: "False"
+    default: false
+  LAND_CLAIM_RADIUS:
+    type: number
+    label: "Land Claim Radius Rate"
+    section: PvP & Building
+    default: 1.0
+    min: 0.1
+  STABILITY_LOSS:
+    type: number
+    label: "Building Stability Loss Rate"
+    section: PvP & Building
+    description: "0 for buildings that need no support"
+    default: 1.0
+    min: 0
+  NO_BUILDING_DECAY:
+    type: boolean
+    label: "No Building Decay"
+    section: PvP & Building
+    description: "Abandoned buildings stay forever"
+    true_value: "True"
+    false_value: "False"
+    default: true
+  BUILDING_DECAY_TIME:
+    type: number
+    label: "Building Decay Time Rate"
+    section: PvP & Building
+    description: "Only used when buildings decay"
+    default: 1.0
+    min: 0.1
+  AVATARS_DISABLED:
+    type: boolean
+    label: "Disable God Avatars"
+    section: PvP & Building
+    true_value: "True"
+    false_value: "False"
+    default: false
+  CREATIVE_MODE:
+    type: integer
+    label: "Creative Mode"
+    section: World & Survival
+    enum: [0, 1, 2]
+    enum_labels: {0: Admins Only, 1: Allowed for Everyone, 2: Forced for Everyone}
+    default: 0
+  DROP_ON_DEATH:
+    type: integer
+    label: "Drop on Death"
+    section: World & Survival
+    enum: [0, 1, 2]
+    enum_labels: {0: Nothing, 1: Everything, 2: Backpack Only}
+    default: 1
+  LOOT_CORPSES:
+    type: boolean
+    label: "Anyone Can Loot Players' Corpses"
+    section: World & Survival
+    true_value: "True"
+    false_value: "False"
+    default: true
+  OFFLINE_BODIES:
+    type: boolean
+    label: "Offline Players Stay in the World"
+    section: World & Survival
+    description: "Their sleeping bodies can be attacked"
+    true_value: "True"
+    false_value: "False"
+    default: true
+  SANDSTORM:
+    type: boolean
+    label: "Sandstorms"
+    section: World & Survival
+    true_value: "True"
+    false_value: "False"
+    default: true
+  DAY_CYCLE_SPEED:
+    type: number
+    label: "Day and Night Speed"
+    section: World & Survival
+    description: "2 makes the whole day pass twice as fast"
+    default: 1.0
+    min: 0.1
+  DAY_SPEED:
+    type: number
+    label: "Daytime Speed"
+    section: World & Survival
+    default: 1.0
+    min: 0.1
+  NIGHT_SPEED:
+    type: number
+    label: "Night Speed"
+    section: World & Survival
+    default: 1.0
+    min: 0.1
+  HUNGER_RATE:
+    type: number
+    label: "Hunger Rate"
+    section: World & Survival
+    default: 1.0
+    min: 0
+  THIRST_RATE:
+    type: number
+    label: "Thirst Rate"
+    section: World & Survival
+    default: 1.0
+    min: 0
+  STAMINA_COST:
+    type: number
+    label: "Stamina Cost Rate"
+    section: World & Survival
+    default: 1.0
+    min: 0
+  XP_RATE:
+    type: number
+    label: "XP Rate"
+    section: Experience
+    description: "For all XP, on top of the rates below"
+    default: 1.0
+    min: 0
+  XP_KILL:
+    type: number
+    label: "Kill XP Rate"
+    section: Experience
+    default: 1.0
+    min: 0
+  XP_HARVEST:
+    type: number
+    label: "Harvest XP Rate"
+    section: Experience
+    default: 1.0
+    min: 0
+  XP_CRAFT:
+    type: number
+    label: "Crafting XP Rate"
+    section: Experience
+    default: 1.0
+    min: 0
+  XP_TIME:
+    type: number
+    label: "Passive XP Rate"
+    section: Experience
+    default: 1.0
+    min: 0
+  HARVEST_AMOUNT:
+    type: number
+    label: "Harvest Amount Rate"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0.1
+  RESOURCE_RESPAWN:
+    type: number
+    label: "Resource Respawn Speed"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0.1
+  ITEM_SPOIL:
+    type: number
+    label: "Food Spoil Rate"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0
+  DURABILITY:
+    type: number
+    label: "Durability Loss Rate"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0
+  CRAFTING_COST:
+    type: number
+    label: "Crafting Cost Rate"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0.1
+  CRAFTING_TIME:
+    type: number
+    label: "Crafting Time Rate"
+    section: Harvesting & Crafting
+    default: 1.0
+    min: 0.1
+  FUEL_BURN_TIME:
+    type: number
+    label: "Fuel Burn Time Rate"
+    section: Harvesting & Crafting
+    description: "Higher makes fuel last longer"
+    default: 1.0
+    min: 0.1
+  PLAYER_DAMAGE:
+    type: number
+    label: "Player Damage Rate"
+    section: Combat
+    default: 1.0
+    min: 0
+  PLAYER_DAMAGE_TAKEN:
+    type: number
+    label: "Damage to Players Rate"
+    section: Combat
+    default: 1.0
+    min: 0
+  NPC_DAMAGE:
+    type: number
+    label: "NPC Damage Rate"
+    section: Combat
+    default: 1.0
+    min: 0
+  NPC_DAMAGE_TAKEN:
+    type: number
+    label: "Damage to NPCs Rate"
+    section: Combat
+    default: 1.0
+    min: 0
+  NPC_RESPAWN:
+    type: number
+    label: "NPC Respawn Rate"
+    section: Combat
+    default: 1.0
+    min: 0.1
+  FRIENDLY_FIRE:
+    type: number
+    label: "Friendly Fire Damage Rate"
+    section: Combat
+    description: "0 for none"
+    default: 0.25
+    min: 0
+  THRALL_CONVERSION:
+    type: number
+    label: "Thrall Taming Time Rate"
+    section: Followers
+    default: 1.0
+    min: 0.1
+  THRALL_DAMAGE_NPCS:
+    type: number
+    label: "Follower Damage to NPCs Rate"
+    section: Followers
+    default: 0.5
+    min: 0
+  THRALL_DAMAGE_PLAYERS:
+    type: number
+    label: "Follower Damage to Players Rate"
+    section: Followers
+    default: 0.5
+    min: 0
+  FOLLOWER_LIMIT:
+    type: boolean
+    label: "Limit the Number of Followers"
+    section: Followers
+    true_value: "True"
+    false_value: "False"
+    default: false
+  FOLLOWER_BASE:
+    type: integer
+    label: "Followers per Clan"
+    section: Followers
+    description: "Only used with the limit"
+    default: 50
+    min: 0
+  FOLLOWER_PER_PLAYER:
+    type: integer
+    label: "More Followers per Clan Member"
+    section: Followers
+    description: "Only used with the limit"
+    default: 5
+    min: 0

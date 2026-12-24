@@ -5,12 +5,13 @@ import time
 
 import docker
 
-from tasks.runtime import RolledBack
+from tasks.runtime import RolledBack, protocols
 
 logger = logging.getLogger("rq.worker")
 
 # How long to wait for a game to save and shut down before Docker kills it.
-STOP_TIMEOUT_SECONDS = 30
+# Big worlds take a while to save. A game that is done sooner stops sooner.
+STOP_TIMEOUT_SECONDS = 120
 
 
 def volume_name(name):
@@ -25,9 +26,17 @@ def _volumes(name, data_path):
 
 
 def _run_kwargs(name, spec):
-    port = spec["port"]
-    return dict(image=spec["image"], name=name, environment=spec["env"], detach=True,
-                ports={f"{spec['internal_port']}/{spec['protocol']}": str(port) if port else None})
+    published = {}
+    for entry in [spec, *spec.get("ports", [])]:
+        for protocol in protocols(entry):
+            published[f"{entry['internal_port']}/{protocol}"] = str(entry["port"]) if entry["port"] else None
+    kwargs = dict(image=spec["image"], name=name, environment=spec["env"], detach=True, ports=published,
+                  # PlayHub doesn't use the images' health checks, and LinuxGSM's can start a second copy of a game
+                  # that is still starting. Kubernetes ignores them too.
+                  healthcheck={"test": ["NONE"]})
+    if spec.get("command"):
+        kwargs.update(entrypoint=spec["command"], command=[])
+    return kwargs
 
 
 class DockerBackend:

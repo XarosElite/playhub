@@ -17,6 +17,11 @@ class RolledBack(Exception):
         self.state = state
 
 
+def protocols(entry: dict) -> list[str]:
+    """The protocols of a spec's port."""
+    return ["tcp", "udp"] if entry["protocol"] == "both" else [entry["protocol"]]
+
+
 def game_runtime() -> str:
     value = os.environ.get("GAME_RUNTIME", "").strip() or "none"
     if value not in RUNTIMES:

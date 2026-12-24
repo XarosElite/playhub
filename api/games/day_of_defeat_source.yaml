@@ -1,0 +1,216 @@
+# LinuxGSM installs the game into /data. dod/cfg/dodsserver.cfg is run at every map start; it gets one line that
+# runs playhub.cfg, which is written again at every start. A setting left empty isn't in there, so the game decides.
+# The game has no way to write a " inside a value, so those are removed. The names of the settings are from the
+# game's own server library.
+name: "Day of Defeat: Source"
+category: Shooters
+note: The first start downloads about 1 GB
+image: ghcr.io/gameservermanagers/gameserver:dods
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^A-Za-z0-9_-]/}"
+    defaultmap="${ph_map:-dod_anzio}"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  game=/data/serverfiles/dod
+  dir=$game/cfg
+  ph_line "$dir/dodsserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  dod() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # Only if it was filled in.
+  own() { [ -z "$2" ] || dod "$1" "$2"; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_-')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in dodsserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      dod rcon_password ""
+      if [ -n "$maps" ]; then dod mapcyclefile mapcycle_playhub.txt; else dod mapcyclefile mapcycle.txt; fi
+      dod hostname "$SERVER_NAME"
+      dod sv_password "$SERVER_PASSWORD"
+      dod sv_contact "$CONTACT"
+      dod mp_friendlyfire "$FRIENDLY_FIRE"
+      dod mp_winlimit "$WIN_LIMIT"
+      own dod_bonusroundtime "$ROUND_PAUSE"
+      dod mp_limitteams "$BALANCE"
+      own mp_limit_allies_sniper "$LIMIT_SNIPERS_ALLIES"
+      own mp_limit_axis_sniper "$LIMIT_SNIPERS_AXIS"
+      own mp_limit_allies_mg "$LIMIT_MG_ALLIES"
+      own mp_limit_axis_mg "$LIMIT_MG_AXIS"
+      own mp_limit_allies_rocket "$LIMIT_ROCKETS_ALLIES"
+      own mp_limit_axis_rocket "$LIMIT_ROCKETS_AXIS"
+      dod mp_allowrandomclass "$RANDOM_CLASS"
+      dod mp_timelimit "$TIME_LIMIT"
+      dod sv_voiceenable "$VOICE_CHAT"
+      dod sv_alltalk "$ALL_TALK"
+      dod mp_forcecamera "$SPECTATE"
+      dod mp_fadetoblack "$FADE_TO_BLACK"
+      dod mp_autokick "$AUTO_KICK"
+      dod sv_cheats "$CHEATS"
+      dod sv_allowdownload "$ALLOW_DOWNLOAD"
+      dod sv_downloadurl "$DOWNLOAD_URL"
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Day of Defeat Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: For example dod_anzio, dod_avalanche, dod_donner, dod_flash or dod_kalt
+    placeholder: dod_anzio
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas. Leave empty for the game's own rotation
+  FRIENDLY_FIRE: &switch
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    description: Players can hurt their teammates
+    true_value: "1"
+    false_value: "0"
+    default: false
+  WIN_LIMIT:
+    type: integer
+    label: Rounds to Win
+    section: Game
+    description: The map changes when a team has won this many. 0 for no limit
+    default: 0
+    min: 0
+    max: 1000
+  ROUND_PAUSE:
+    type: integer
+    label: Pause After a Round (seconds)
+    section: Game
+    description: Leave empty for the game's own
+    min: 5
+    max: 15
+  BALANCE:
+    type: integer
+    label: Largest Team Difference
+    section: Game
+    description: How many more players one team may have. 0 for any
+    default: 2
+    min: 0
+    max: 30
+  LIMIT_SNIPERS_ALLIES:
+    type: integer
+    label: Most Allied Snipers
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  LIMIT_SNIPERS_AXIS:
+    type: integer
+    label: Most Axis Snipers
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  LIMIT_MG_ALLIES:
+    type: integer
+    label: Most Allied Machine Gunners
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  LIMIT_MG_AXIS:
+    type: integer
+    label: Most Axis Machine Gunners
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  LIMIT_ROCKETS_ALLIES:
+    type: integer
+    label: Most Allied Rocket Soldiers
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  LIMIT_ROCKETS_AXIS:
+    type: integer
+    label: Most Axis Rocket Soldiers
+    section: Classes
+    description: -1 for no limit. Leave empty for the game's own
+    min: -1
+    max: 32
+  RANDOM_CLASS:
+    <<: *switch
+    label: Random Class
+    section: Classes
+    description: Players can let the game choose
+    default: true
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 20
+    min: 0
+    max: 10000
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    description: Players can talk to each other
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear Everyone
+    section: Players
+    description: Otherwise only your own team
+    default: false
+  SPECTATE:
+    label: Dead Players Can Watch
+    section: Players
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": Everyone, "1": Only the own team, "2": Nobody}
+    default: "0"
+  FADE_TO_BLACK:
+    <<: *switch
+    label: Black Screen After Dying
+    section: Players
+    description: Dead players see nothing
+    default: false
+  AUTO_KICK:
+    <<: *switch
+    label: Kick Idle Players and Team Killers
+    section: Players
+    description: Makes room for others
+    default: false
+  CHEATS:
+    <<: *switch
+    label: Allow Cheats
+    section: Players
+    description: Lets everyone use cheat commands
+    default: false
+  ALLOW_DOWNLOAD:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the dod folder, for faster downloads of custom maps
+    placeholder: http://example.com/dod/

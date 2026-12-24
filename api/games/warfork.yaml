@@ -1,0 +1,213 @@
+# LinuxGSM installs the server into /data. Settings are in basewf/wfserver.cfg. Each game mode also has a file with its
+# own maps and limits, which the server reads after that, so ours for the mode are hooked in there.
+name: Warfork
+category: Shooters
+note: Free game, very fast, with jumps and dashes
+image: ghcr.io/gameservermanagers/gameserver:wf
+internal_port: 44400
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: downloads, port: 44444, protocol: tcp, env: HTTP_PORT}
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    httpport="${HTTP_PORT}"
+setup: |
+  dir=/data/serverfiles/basewf
+  ph_line "$dir/wfserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  # The game knows no way to write a " and leaves out a setting with a \ or a ;.
+  wf() { printf 'set %s "%s"\n' "$1" "$(printf %s "$2" | tr '\n' ' ' | tr -d '\r"\\;')"; }
+  own() { [ -z "$2" ] || wf "$1" "$2"; }
+  # cut counts letters or bytes depending on the system, the game has room for 63 bytes.
+  short() { printf %s "$1" | tr '\n' ' ' | tr -d '\r"\\;' | LC_ALL=C cut -b 1-60 | iconv -c -f UTF-8 -t UTF-8 | tr -d '\n'; }
+
+  maps=
+  for map in $(printf %s "$MAPS" | tr -c 'A-Za-z0-9_-' ' '); do maps="$maps${maps:+ }$map"; done
+  modes=$dir/configs/server/gametypes
+  first=${maps%% *}
+  if [ -z "$first" ]; then
+      case "$GAME_MODE" in
+          duel | tdm) maps="wfdm1 wfdm2 wfdm3 wfdm4 wfdm5 wfdm6 wfdm7 wfdm8 wfdm9 wfdm10 wfdm11 wfdm12 wfdm13 wfdm14 wfdm15 wfdm16 wfdm17 wfdm18 wfdm19 wfdm20" first=wfdm1 ;;
+          race) first=wfrace1 ;;
+          ca) first=return ;;
+          bomb) first=wfbomb1 ;;
+          ctf | ctftactics) first=wfctf1 ;;
+          da) first=wfda1 ;;
+          *) first=wfdm1 ;;
+      esac
+  fi
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in wfserver.cfg, below its exec line."
+      wf sv_port6 "$GAME_PORT"
+      wf sv_hostname "$(short "$SERVER_NAME")"
+      wf sv_public "$PUBLIC"
+      wf sv_maxclients "$MAX_PLAYERS"
+      wf password "$(short "$SERVER_PASSWORD")"
+      wf rcon_password ""
+      wf g_operator_password "$(short "$ADMIN_PASSWORD")"
+      wf sv_MOTD "$([ -n "$MOTD" ] && echo 1 || echo 0)"
+      wf sv_MOTDString "$MOTD"
+      wf g_gametype "$GAME_MODE"
+      wf sv_defaultmap "$first"
+      wf g_votable_gametypes "$([ "$VOTE_MODE" = 1 ] && echo "bomb ca ctf ctftactics da dm duel ffa headhunt race tdm" || echo "$GAME_MODE")"
+      wf g_vote_allowed "$ALLOW_VOTES"
+      wf g_numbots "$BOTS"
+      wf sv_skilllevel "$BOT_SKILL"
+      wf g_instagib "$INSTAGIB"
+      wf g_instajump "$INSTAGIB"
+      wf g_instashield "$INSTAGIB"
+      wf g_autorecord "$RECORD"
+      # Old recordings are deleted.
+      wf g_autorecord_maxdemos 50
+      own g_gravity "$GRAVITY"
+  } > "$dir/playhub.cfg"
+  {
+      echo "// Written by PlayHub at every start."
+      own g_maplist "$maps"
+      own g_maprotation "$MAP_ORDER"
+      own g_scorelimit "$SCORE_LIMIT"
+      own g_timelimit "$TIME_LIMIT"
+      own g_teams_maxplayers "$TEAM_SIZE"
+      wf g_allow_teamdamage "$TEAM_DAMAGE"
+  } > "$dir/playhub_mode.cfg"
+  for file in "$modes"/*.cfg; do [ ! -f "$file" ] || sed -i '/^exec playhub_mode.cfg/d' "$file"; done
+  ph_line "$modes/$GAME_MODE.cfg" "exec playhub_mode.cfg" "exec playhub_mode.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Warfork Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: In the game, type "operator" and this password in the console to become an operator. Leave empty for no operators
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+fields:
+  MOTD:
+    label: Welcome Message
+  PUBLIC:
+    type: boolean
+    label: Show in Server List
+    section: Access
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALLOW_VOTES:
+    type: boolean
+    label: Players Can Vote
+    section: Access
+    description: For the next map, bots, to kick someone and so on
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_MODE:
+    type: boolean
+    label: Vote for Another Game Mode
+    section: Access
+    true_value: "1"
+    false_value: "0"
+    default: true
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [ca, dm, duel, tdm, ctf, ctftactics, bomb, da, ffa, headhunt, race]
+    enum_labels:
+      ca: Clan Arena
+      dm: Deathmatch
+      duel: Duel
+      tdm: Team Deathmatch
+      ctf: Capture the Flag
+      ctftactics: CTF Tactics
+      bomb: Bomb and Defuse
+      da: Duel Arena
+      ffa: Free for All
+      headhunt: Headhunt
+      race: Race
+    default: ca
+  MAPS:
+    label: Maps
+    section: Game
+    description: Separated by spaces or commas, the first one is played first. Leave empty for the game's own list for this mode
+    placeholder: return, pressure, wfdm2
+  MAP_ORDER:
+    label: Map Order
+    section: Game
+    enum: ["0", "1", "2"]
+    enum_labels:
+      "0": Stay on the same map
+      "1": In order
+      "2": Random
+    default: "1"
+  SCORE_LIMIT:
+    type: integer
+    label: Score Limit
+    section: Game
+    description: 0 for none. Leave empty for what is usual in this mode
+    min: 0
+    max: 9999
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: 0 for none. Leave empty for what is usual in this mode
+    min: 0
+    max: 1440
+  TEAM_SIZE:
+    type: integer
+    label: Players per Team
+    section: Game
+    description: 0 for no limit. Leave empty for what is usual in this mode
+    min: 0
+    max: 32
+  TEAM_DAMAGE:
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    true_value: "1"
+    false_value: "0"
+    default: false
+  INSTAGIB:
+    type: boolean
+    label: Instagib
+    section: Game
+    description: One weapon, and every hit kills
+    true_value: "1"
+    false_value: "0"
+    default: false
+  GRAVITY:
+    type: integer
+    label: Gravity
+    section: Game
+    description: The game's own is 850. Less makes higher jumps
+    min: 50
+    max: 5000
+  BOTS:
+    type: integer
+    label: Bots
+    section: Bots
+    default: 0
+    min: 0
+    max: 32
+  BOT_SKILL:
+    label: Bot Skill
+    section: Bots
+    enum: ["0", "1", "2"]
+    enum_labels:
+      "0": Easy
+      "1": Normal
+      "2": Hard
+    default: "1"
+  RECORD:
+    type: boolean
+    label: Record Matches
+    section: Recordings
+    description: Players can download and watch them. The last 50 are kept
+    true_value: "1"
+    false_value: "0"
+    default: true

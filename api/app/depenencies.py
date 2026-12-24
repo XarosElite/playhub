@@ -8,7 +8,7 @@ from sqlalchemy import select
 from pydantic import BaseModel
 
 from app.database import get_db
-from app.models.servers import Server
+from app.models.servers import Server, ServerPort
 from app.internal.config import GAMES, EnvironmentValidationError, validate_environment
 from app.internal.runtime import port_range, runtime_name
 
@@ -114,26 +114,27 @@ def is_port_available_on_host(port: int) -> bool:
             return False
 
 
-def get_next_available_port(requested_port: Optional[int] = None, db = Depends(get_db)) -> int:
+def get_next_available_port(requested_port: Optional[int] = None, db = Depends(get_db), count: int = 1) -> int:
     """
     Dynamically finds the next available port using PostgreSQL database records and, with Docker, host
     socket checks (on Kubernetes the ports aren't on this machine). Defaults to automatically finding the
-    next free port in the configured range (GAME_PORT_MIN to GAME_PORT_MAX).
+    next free port in the configured range (GAME_PORT_MIN to GAME_PORT_MAX). With a count, it is the first
+    of that many free ports in a row.
     """
     lowest, highest = port_range()
     check_host = runtime_name() != "kubernetes"
 
-    def is_free(port: int) -> bool:
-        return port not in db_used_ports and (not check_host or is_port_available_on_host(port))
+    def is_free(first: int) -> bool:
+        return all(port not in db_used_ports and (not check_host or is_port_available_on_host(port))
+                   for port in range(first, first + count))
 
     # Deleted servers release their port (see release_name_and_port), so any port still on a row is taken.
-    stmt = select(Server.port).where(Server.port.is_not(None))
-    db_used_ports = set(db.scalars(stmt).all())
+    db_used_ports = {*db.scalars(select(Server.port).where(Server.port.is_not(None))), *db.scalars(select(ServerPort.port))}
 
     if requested_port and requested_port > 0 and is_free(requested_port):
         return requested_port
 
-    for port in range(lowest, highest + 1):
+    for port in range(lowest, highest + 2 - count):
         if is_free(port):
             return port
 

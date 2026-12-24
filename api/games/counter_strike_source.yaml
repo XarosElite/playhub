@@ -1,0 +1,403 @@
+# LinuxGSM installs the game into /data. The rules are in cstrike/cfg/cssserver.cfg, which the
+# game runs again at every map change. It has no way to write a " inside a value, so those
+# are removed. The welcome message and the map list get files of their own.
+name: "Counter-Strike: Source"
+category: Shooters
+note: The first start downloads about 1.1 GB
+image: ghcr.io/gameservermanagers/gameserver:css
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 250m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP}"
+    maxplayers="${MAX_PLAYERS}"
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+setup: |
+  dir=/data/serverfiles/cstrike/cfg
+  cs() { ph_line "$dir/cssserver.cfg" "$1" "$1 \"$(printf %s "$2" | tr -d '"\r\n')\""; }
+  cs hostname "$SERVER_NAME"
+  cs sv_password "$SERVER_PASSWORD"
+  # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+  cs rcon_password ""
+  cs sv_contact "$CONTACT"
+  cs sv_tags "$TAGS"
+  if [ -n "$MOTD" ]; then
+      printf '%s\n' "$MOTD" > "$dir/motd_playhub.txt"
+      cs motdfile motd_playhub.txt
+      cs motdfile_text motd_playhub.txt
+  else
+      cs motdfile motd.txt
+      cs motdfile_text motd_text.txt
+  fi
+  maps=$(printf %s "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
+  if [ -n "$maps" ]; then
+      printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+      cs mapcyclefile mapcycle_playhub.txt
+  else
+      cs mapcyclefile mapcycle.txt
+  fi
+  # LinuxGSM's file changes the map every 15 minutes while nobody plays.
+  cs mp_mapcycle_empty_timeout_seconds 0
+  cs mp_timelimit "$TIME_LIMIT"
+  cs mp_maxrounds "$MAX_ROUNDS"
+  cs mp_winlimit "$WIN_LIMIT"
+  cs mp_chattime "$CHAT_TIME"
+  cs mp_roundtime "$ROUND_TIME"
+  cs mp_freezetime "$FREEZE_TIME"
+  cs mp_round_restart_delay "$ROUND_RESTART_DELAY"
+  cs mp_buytime "$BUY_TIME"
+  cs mp_startmoney "$START_MONEY"
+  cs mp_c4timer "$C4_TIMER"
+  cs bot_quota "$BOTS"
+  cs bot_quota_mode fill
+  cs bot_difficulty "$BOT_DIFFICULTY"
+  cs bot_join_team "$BOT_TEAM"
+  cs bot_chatter "$BOT_CHATTER"
+  cs bot_defer_to_human "$BOT_DEFER"
+  for kind in pistols shotguns sub_machine_guns rifles machine_guns snipers grenades; do
+      allow=0
+      case "$BOT_WEAPONS" in all | "$kind") allow=1 ;; esac
+      cs "bot_allow_$kind" "$allow"
+  done
+  cs mp_humanteam "$HUMAN_TEAM"
+  cs mp_friendlyfire "$FRIENDLY_FIRE"
+  cs mp_tkpunish "$TK_PUNISH"
+  cs mp_spawnprotectiontime "$SPAWN_PROTECTION"
+  cs mp_autokick "$AUTO_KICK"
+  cs mp_hostagepenalty "$HOSTAGE_PENALTY"
+  cs mp_limitteams "$LIMIT_TEAMS"
+  cs mp_autoteambalance "$AUTO_BALANCE"
+  cs mp_flashlight "$FLASHLIGHT"
+  cs sv_footsteps "$FOOTSTEPS"
+  cs mp_forcecamera "$SPECTATE_MODE"
+  cs mp_fadetoblack "$FADE_TO_BLACK"
+  cs mp_playerid "$PLAYER_NAMES"
+  cs mp_allowspectators "$ALLOW_SPECTATORS"
+  cs sv_voiceenable "$VOICE_CHAT"
+  cs sv_alltalk "$ALL_TALK"
+  cs sv_gravity "$GRAVITY"
+  cs sv_airaccelerate "$AIR_ACCELERATE"
+  cs sv_enablebunnyhopping "$BUNNY_HOPPING"
+  cs sv_autobunnyhopping "$BUNNY_HOPPING"
+  cs sv_cheats "$CHEATS"
+  cs sv_allowdownload "$ALLOW_DOWNLOAD"
+  cs sv_downloadurl "$DOWNLOAD_URL"
+common_fields:
+  - field: SERVER_NAME
+    default: "PlayHub Counter-Strike: Source Server"
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Double quotes can't be used
+  - field: MAX_PLAYERS
+    description: Bots count too
+    default: 16
+    max: 64
+fields:
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional. Lets players keep the server in their favorites when its address changes. Free at steamcommunity.com/dev/managegameservers, for app 240. Use one per server
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, may contain HTML. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Public. For players who want to reach the server's owner
+  TAGS:
+    label: Server List Tags
+    description: Words players can search for, separated by commas
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    enum: [de_dust2, de_aztec, de_cbble, de_chateau, de_dust, de_inferno, de_nuke, de_piranesi, de_port, de_prodigy, de_tides, de_train, cs_assault, cs_compound, cs_havana, cs_italy, cs_militia, cs_office]
+    default: de_dust2
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, for example de_dust2, de_inferno, cs_office. Leave empty for all of the game's own maps
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit. Without any limit the map never changes by itself
+    default: 0
+    min: 0
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  WIN_LIMIT:
+    type: integer
+    label: Rounds a Team Needs to Win the Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  CHAT_TIME:
+    type: integer
+    label: Scoreboard Time at the End of a Map (seconds)
+    section: Maps
+    default: 10
+    min: 1
+    max: 120
+
+  ROUND_TIME:
+    type: number
+    label: Round Time (minutes)
+    section: Rounds
+    default: 2.5
+    min: 1
+    max: 9
+  FREEZE_TIME:
+    type: integer
+    label: Freeze Time (seconds)
+    section: Rounds
+    description: How long players stand still at the start of a round
+    default: 6
+    min: 0
+    max: 60
+  ROUND_RESTART_DELAY:
+    type: integer
+    label: Pause After a Round (seconds)
+    section: Rounds
+    default: 5
+    min: 0
+    max: 10
+  BUY_TIME:
+    type: number
+    label: Buy Time (minutes)
+    section: Rounds
+    default: 1.5
+    min: 0.25
+  START_MONEY:
+    type: integer
+    label: Starting Money
+    section: Rounds
+    default: 800
+    min: 800
+    max: 16000
+  C4_TIMER:
+    type: integer
+    label: Bomb Timer (seconds)
+    section: Rounds
+    default: 45
+    min: 10
+    max: 90
+
+  BOTS:
+    type: integer
+    label: Fill With Bots Up To
+    section: Bots
+    description: Bots come when the first player joins and leave as more do. 0 for no bots
+    default: 0
+    min: 0
+    max: 63
+  BOT_DIFFICULTY:
+    type: integer
+    label: Skill of Bots
+    section: Bots
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Easy, 1: Normal, 2: Hard, 3: Expert}
+    default: 1
+  BOT_TEAM:
+    label: Team for Bots
+    section: Bots
+    description: To play together against bots, put them on one team, choose the other one for players, and turn off both limits on team sizes
+    enum: [any, CT, T]
+    enum_labels: {any: Both, CT: Counter-Terrorists, T: Terrorists}
+    default: any
+  BOT_WEAPONS:
+    label: Weapons of Bots
+    section: Bots
+    enum: [all, pistols, shotguns, sub_machine_guns, rifles, machine_guns, snipers, knives]
+    enum_labels:
+      all: All
+      pistols: Only pistols
+      shotguns: Only shotguns
+      sub_machine_guns: Only submachine guns
+      rifles: Only rifles
+      machine_guns: Only machine guns
+      snipers: Only sniper rifles
+      knives: Only knives
+    default: all
+  BOT_CHATTER:
+    label: Bots Talk
+    section: Bots
+    enum: ["off", radio, minimal, normal]
+    enum_labels: {"off": Never, radio: Only radio messages, minimal: A little, normal: Normal}
+    default: normal
+  BOT_DEFER:
+    type: boolean
+    label: Bots Leave the Mission to Players
+    section: Bots
+    description: Bots don't plant or defuse the bomb or rescue hostages while a player is on their team
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  HUMAN_TEAM:
+    label: Team for Players
+    section: Teams
+    enum: [any, CT, T]
+    enum_labels: {any: Players choose, CT: Counter-Terrorists, T: Terrorists}
+    default: any
+  LIMIT_TEAMS:
+    type: integer
+    label: Largest Team Difference
+    section: Teams
+    description: How many more players one team may have. 0 for no limit
+    default: 2
+    min: 0
+    max: 30
+  AUTO_BALANCE:
+    type: boolean
+    label: Balance Teams Automatically
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TK_PUNISH:
+    type: boolean
+    label: Punish Team Killers
+    section: Teams
+    description: They sit out the next round
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SPAWN_PROTECTION:
+    type: integer
+    label: Kick for Early Team Kills (seconds)
+    section: Teams
+    description: Players who kill a teammate this soon after the start of a round are kicked. 0 to turn it off
+    default: 5
+    min: 0
+  HOSTAGE_PENALTY:
+    type: integer
+    label: Hostages a Player May Kill
+    section: Teams
+    description: After that the player is kicked. 0 for no limit
+    default: 13
+    min: 0
+  AUTO_KICK:
+    type: boolean
+    label: Kick Idle Players and Team Killers
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+
+  FLASHLIGHT:
+    type: boolean
+    label: Allow Flashlights
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  FOOTSTEPS:
+    type: boolean
+    label: Footstep Sounds
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  SPECTATE_MODE:
+    type: integer
+    label: Dead Players May Watch
+    section: Rules
+    enum: [0, 1]
+    enum_labels: {0: Everyone, 1: Only their own team}
+    default: 1
+  FADE_TO_BLACK:
+    type: boolean
+    label: Black Screen When Dead
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  PLAYER_NAMES:
+    type: integer
+    label: Show Names of Players Aimed At
+    section: Rules
+    enum: [0, 1, 2]
+    enum_labels: {0: Everyone, 1: Own team only, 2: "Off"}
+    default: 0
+  ALLOW_SPECTATORS:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOICE_CHAT:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALL_TALK:
+    type: boolean
+    label: Voice Chat Between Teams
+    section: Rules
+    description: Everyone hears everyone
+    true_value: "1"
+    false_value: "0"
+    default: false
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Rules
+    description: For practice. Every player can use cheat commands
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  GRAVITY:
+    type: integer
+    section: Physics
+    default: 800
+    min: 0
+  AIR_ACCELERATE:
+    type: integer
+    label: Air Acceleration
+    section: Physics
+    description: Control in the air. Surf maps usually need 100 or more
+    default: 10
+    min: 0
+  BUNNY_HOPPING:
+    type: boolean
+    label: Automatic Bunny Hopping
+    section: Physics
+    description: Hold the jump key to keep jumping and gain speed
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  ALLOW_DOWNLOAD:
+    type: boolean
+    label: Send Custom Files to Players
+    section: Custom Maps
+    description: Such as maps they don't have
+    true_value: "1"
+    false_value: "0"
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Custom Maps
+    description: Web address of a copy of the cstrike folder, for faster downloads of custom maps
+    placeholder: http://example.com/cstrike/

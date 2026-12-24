@@ -1,0 +1,277 @@
+# LinuxGSM starts the game with -LOAD, which skips the autosaves; `-file start` takes the newest save of a
+# station and has the start options. The other settings are in serverfiles/setting.xml, which the game rewrites.
+# Its AdminPassword, UpdatePort and UseSteamP2P do nothing on a dedicated server.
+name: Stationeers
+category: Survival & Sandbox
+note: Needs about 8 GB of memory. Downloads about 4.6 GB at the first start (5 GB installed)
+image: ghcr.io/gameservermanagers/gameserver:st
+internal_port: 27016
+protocol: udp
+port_env: GAME_PORT
+resources:
+  # The game's console thread keeps a core busy, also when nobody plays.
+  cpu_request: "1"
+  memory_request: 8Gi
+  memory_limit: 12Gi
+  storage: 12Gi
+linuxgsm:
+  config: |
+    preexecutable="/bin/bash /data/playhub-run.sh"
+    startparameters=""
+    workshopmods="${WORKSHOP_MODS}"
+setup: |
+  dir=/data/serverfiles
+  cfg=$dir/setting.xml
+
+  # LinuxGSM stops the game with Ctrl+C, which it doesn't save on. This types "save" and "quit" in its console instead.
+  cat > /data/playhub-run.sh <<'EOF'
+  #!/bin/bash
+  # Written by PlayHub at every start. Runs the game, and has it save when it is stopped.
+  cd /data/serverfiles || exit 1
+  # The game's console calls two functions that only Windows has, and without them it neither prints nor reads
+  # anything. Mono can map them to a harmless one. Here, as a game update puts the file back.
+  mono=rocketstation_DedicatedServer_Data/MonoBleedingEdge/etc/mono/config
+  for name in SetConsoleOutputCP SetConsoleCP; do
+      grep -q "\"$name\"" "$mono" ||
+          sed -i "s|<dllmap dll=\"i:kernel32.dll\">|&<dllentry dll=\"libc.so.6\" name=\"$name\" target=\"abs\"/>|" "$mono"
+  done
+  { read -r port; read -r difficulty; mapfile -t options; } < /data/playhub-start.txt
+  saves="saves/${options[2]}"
+  say() { tmux send-keys -t "$TMUX_PANE" -l "$1" && tmux send-keys -t "$TMUX_PANE" Enter; }
+  running() { kill -0 "$game" 2> /dev/null; }
+  hosting() { awk -v port="$(printf ':%04X' "$port")" 'substr($2, length($2) - 4) == port { found = 1 } END { exit !found }' /proc/net/udp /proc/net/udp6; }
+  # A save is a zip file, whose last part is only there once it is complete.
+  saved() {
+      local file
+      while IFS= read -r file; do
+          tail -c 100 "$file" | grep -qaF $'PK\005\006' && return 0
+      done < <(find "$saves" -name '*.save' -newer /data/.playhub-stopping 2> /dev/null)
+      return 1
+  }
+  stopping=
+  trap 'stopping=1' INT TERM
+  trap 'kill -KILL "$game" 2> /dev/null; exit 1' HUP
+  exec 3<&0
+  setsid "$@" "${options[@]}" <&3 3<&- &
+  game=$!
+  ready=
+  while running && [ -z "$stopping" ]; do
+      # A save keeps the difficulty it was made with, so it is set again once the world is up.
+      if [ -z "$ready" ] && hosting; then
+          ready=1
+          sleep 3
+          [ -n "$stopping" ] || say "difficulty $difficulty"
+      fi
+      sleep 1
+  done
+  # LinuxGSM ends all of this after 100 seconds.
+  if running && hosting; then
+      echo "PlayHub: saving the world and stopping"
+      touch /data/.playhub-stopping
+      sleep 1
+      say save
+      for _ in {1..80}; do
+          saved && break
+          running || break
+          sleep 1
+      done
+      saved || echo "PlayHub: the world was not saved in time, the last autosave is used"
+      say quit
+      for _ in {1..4}; do running && sleep 1; done
+  fi
+  kill -KILL "$game" 2> /dev/null
+  wait "$game" 2> /dev/null
+  EOF
+
+  # setting KEY VALUE: sets <KEY> in setting.xml.
+  setting() {
+      PH_KEY="$1" PH_LINE="  <$1>$(ph_escape_xml "$2" | tr '\r\n' '  ')</$1>" awk '
+          BEGIN { key = "<" ENVIRON["PH_KEY"]; n = length(key) }
+          {
+              line = $0; sub(/^[ \t]+/, "", line)
+              if (substr(line, 1, n) == key && substr(line, n + 1, 1) ~ /^[ \/>]$/) {
+                  if (!done) print ENVIRON["PH_LINE"]
+                  done = 1; next
+              }
+              if (!done && index(line, "</SettingData>") == 1) { print ENVIRON["PH_LINE"]; done = 1 }
+              print
+          }
+      ' "$cfg" > "$cfg.playhub" && cat "$cfg.playhub" > "$cfg"
+      rm -f "$cfg.playhub"
+  }
+  grep -q '</SettingData>' "$cfg" 2> /dev/null || printf '<?xml version="1.0" encoding="utf-8"?>\n<SettingData>\n</SettingData>\n' > "$cfg"
+  setting SavePath "$dir"
+  setting StartLocalHost true
+  setting UPNPEnabled false
+  setting LocalIpAddress 0.0.0.0
+  setting GamePort "$GAME_PORT"
+  setting ServerName "$SERVER_NAME"
+  # The game cuts spaces off the password that players type.
+  setting ServerPassword "$(printf %s "$SERVER_PASSWORD" | sed 's/^ *//; s/ *$//')"
+  setting ServerAuthSecret "$ADMIN_PASSWORD"
+  setting ServerMaxPlayers "$MAX_PLAYERS"
+  setting ServerVisible "$LISTED"
+  setting AutoPauseServer "$PAUSE_WHEN_EMPTY"
+  setting AutoSave "$AUTOSAVE"
+  setting SaveInterval "$((AUTOSAVE_MINUTES * 60))"
+  setting MaxAutoSaves "$AUTOSAVES_KEPT"
+
+  # The name is a folder's. An argument that starts with a - would be read as a command.
+  station=$(printf %s "$WORLD_NAME" | LC_ALL=C tr -cd 'A-Za-z0-9 _-' | sed 's/^[ -]*//; s/ *$//')
+  station=${station:-Station}
+  # Each world has its own names for the same start conditions.
+  case "$WORLD" in
+      Europa3) normal=EuropaDefault brutal=EuropaBrutal places=EuropaSpawn ;;
+      MimasHerschel) normal=MimasDefault brutal=MimasBrutal places=MimasSpawn ;;
+      Venus) normal=VenusDefault brutal=VulcanBrutal places=VenusSpawn ;;
+      Vulcan2) normal=VulcanDefault brutal=VulcanBrutal places=VulcanSpawn ;;
+      Mars2) normal=DefaultStart brutal=Brutal places=MarsSpawn ;;
+      *) normal=DefaultStart brutal=Brutal places=LunarSpawn ;;
+  esac
+  case "$START_CONDITION" in
+      brutal) start=$brutal ;;
+      community) start=${normal}Community ;;
+      brutal_community) start=${brutal}Community ;;
+      *) start=$normal ;;
+  esac
+  {
+      printf '%s\n' "$GAME_PORT" "$DIFFICULTY" -file start "$station" "$WORLD" "$DIFFICULTY" "$start"
+      # A place on another world would keep the game from starting. Without one, it picks one at random.
+      case "$START_LOCATION" in "$places"*) printf '%s\n' "$START_LOCATION" ;; esac
+      printf '%s\n' -batchmode -nographics -noclear
+  } > /data/playhub-start.txt
+
+  # The game doesn't start a new world in a station's folder that is there without a save, e.g. when it was
+  # stopped during its first one.
+  if [ -d "$dir/saves/$station" ] && [ -z "$(find "$dir/saves/$station" -name '*.save' -size +0 | head -n 1)" ]; then
+      mv "$dir/saves/$station" "$dir/saves/$station.empty-$(date +%Y%m%d%H%M%S)"
+  fi
+
+  # LinuxGSM installs and removes the mods. The game itself turns on what it finds in serverfiles/mods.
+  if [ -n "$WORKSHOP_MODS" ] || [ -f /data/data/stserver-workshop.txt ]; then
+      /bin/bash /app/entrypoint.sh workshop-update || echo "PlayHub: the Workshop mods could not be updated, see above"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Stationeers Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    label: Admin Secret
+    description: Players who set it in their own game's console (settings ServerAuthSecret ...) can run server commands with serverrun. Empty turns that off
+  - field: MAX_PLAYERS
+    description: Shown in the server list. The game doesn't turn away players above it
+    default: 10
+    max: 30
+fields:
+  LISTED:
+    type: boolean
+    label: Show in Server List
+    default: true
+  PAUSE_WHEN_EMPTY:
+    type: boolean
+    label: Pause When Empty
+    description: Saves and pauses the world when the last player leaves. After a start it is always paused until someone joins
+    default: true
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    description: Steam Workshop numbers of mods or collections, separated by commas. Mods that need StationeersLaunchPad or BepInEx don't work. Players need the same mods
+    placeholder: "1234567890"
+
+  WORLD_NAME:
+    label: World Name
+    section: World
+    description: Letters, numbers, spaces, - and _. Another name starts a new world, the old one is kept
+    default: Station
+  WORLD:
+    label: Planet
+    section: World
+    description: For a new world
+    enum: [Lunar, Mars2, Europa3, MimasHerschel, Venus, Vulcan2]
+    enum_labels: {Lunar: The Moon, Mars2: Mars, Europa3: Europa, MimasHerschel: Mimas, Venus: Venus, Vulcan2: Vulcan}
+    default: Lunar
+  START_CONDITION:
+    label: Starting Supplies
+    section: World
+    description: For a new world
+    enum: [standard, brutal, community, brutal_community]
+    enum_labels:
+      standard: One stocked lander
+      brutal: The bare minimum
+      community: A stocked lander for each player
+      brutal_community: The bare minimum for each player
+    default: standard
+  START_LOCATION:
+    label: Starting Place
+    section: World
+    description: For a new world. Must be on the chosen planet, otherwise a random place is used
+    enum: ["", LunarSpawnCraterVesper, LunarSpawnMontesUmbrarum, LunarSpawnCraterNox, LunarSpawnMonsArcanus,
+           MarsSpawnCanyonOverlook, MarsSpawnButchersFlat, MarsSpawnFindersCanyon, MarsSpawnHellasCrags, MarsSpawnDonutFlats,
+           EuropaSpawnIcyBasin, EuropaSpawnGlacialChannel, EuropaSpawnBalgatanPass, EuropaSpawnFrigidHighlands, EuropaSpawnTyreValley,
+           MimasSpawnCentralMesa, MimasSpawnHarrietCrater, MimasSpawnCraterField, MimasSpawnDustBowl,
+           VenusSpawnGaiaValley, VenusSpawnDaisyValley, VenusSpawnFaithValley, VenusSpawnDuskValley,
+           VulcanSpawnVestaValley, VulcanSpawnEtnasFury, VulcanSpawnIxionsDemise, VulcanSpawnTitusReach, VulcanSpawnSerpentPlateau,
+           VulcanSpawnTalonHeights, VulcanSpawnKalimarOutlook, VulcanSpawnDusterPlateauNorth, VulcanSpawnCinderPeak,
+           VulcanSpawnRedJunction, VulcanSpawnOrensTrack, VulcanSpawnDogsfoot]
+    enum_labels:
+      "": Random
+      LunarSpawnCraterVesper: "Moon: Crater Vesper"
+      LunarSpawnMontesUmbrarum: "Moon: Montes Umbrarum"
+      LunarSpawnCraterNox: "Moon: Crater Nox"
+      LunarSpawnMonsArcanus: "Moon: Mons Arcanus"
+      MarsSpawnCanyonOverlook: "Mars: Canyon Overlook"
+      MarsSpawnButchersFlat: "Mars: Butcher's Flat"
+      MarsSpawnFindersCanyon: "Mars: Finders Canyon West"
+      MarsSpawnHellasCrags: "Mars: Hellas Crags"
+      MarsSpawnDonutFlats: "Mars: Donut Flats"
+      EuropaSpawnIcyBasin: "Europa: Icy Basin"
+      EuropaSpawnGlacialChannel: "Europa: Glacial Channel"
+      EuropaSpawnBalgatanPass: "Europa: Balgatan Pass"
+      EuropaSpawnFrigidHighlands: "Europa: Frigid Highlands"
+      EuropaSpawnTyreValley: "Europa: Tyre Valley"
+      MimasSpawnCentralMesa: "Mimas: Central Mesa"
+      MimasSpawnHarrietCrater: "Mimas: Harriet Crater"
+      MimasSpawnCraterField: "Mimas: Crater Field"
+      MimasSpawnDustBowl: "Mimas: Dust Bowl"
+      VenusSpawnGaiaValley: "Venus: Gaia Valley"
+      VenusSpawnDaisyValley: "Venus: Daisy Valley"
+      VenusSpawnFaithValley: "Venus: Faith Valley"
+      VenusSpawnDuskValley: "Venus: Dusk Valley"
+      VulcanSpawnVestaValley: "Vulcan: Vesta Valley"
+      VulcanSpawnEtnasFury: "Vulcan: Etna's Fury"
+      VulcanSpawnIxionsDemise: "Vulcan: Ixion's Demise"
+      VulcanSpawnTitusReach: "Vulcan: Titus Reach"
+      VulcanSpawnSerpentPlateau: "Vulcan: Serpent Plateau"
+      VulcanSpawnTalonHeights: "Vulcan: Talon Heights"
+      VulcanSpawnKalimarOutlook: "Vulcan: Kalimar Outlook"
+      VulcanSpawnDusterPlateauNorth: "Vulcan: Duster Plateau North"
+      VulcanSpawnCinderPeak: "Vulcan: Cinder Peak"
+      VulcanSpawnRedJunction: "Vulcan: Red Junction"
+      VulcanSpawnOrensTrack: "Vulcan: Oren's Track"
+      VulcanSpawnDogsfoot: "Vulcan: Dogsfoot"
+    default: ""
+
+  DIFFICULTY:
+    section: World
+    description: Also changes an existing world, at every start
+    enum: [Creative, Easy, Normal, Stationeer]
+    default: Normal
+
+  AUTOSAVE:
+    type: boolean
+    label: Save Automatically
+    section: Saving
+    default: true
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Autosave Interval (minutes)
+    section: Saving
+    default: 5
+    min: 1
+    max: 60
+  AUTOSAVES_KEPT:
+    type: integer
+    label: Autosaves to Keep
+    section: Saving
+    default: 5
+    min: 1
+    max: 100

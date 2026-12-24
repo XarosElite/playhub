@@ -1,0 +1,282 @@
+# LinuxGSM installs the game into /data. Its settings are the files in
+# PostScriptum/ServerConfig (Squad 44 used to be called Post Scriptum). The keys
+# below are the ones the server program reads: MapVoting and AllowDevProfiling,
+# which are in the shipped Server.cfg, are not among them.
+name: Squad 44
+category: Shooters
+note: Needs about 35 GB of disk space (a 17 GB download) and a lot of memory. The first start can take an hour or more.
+image: ghcr.io/gameservermanagers/gameserver:squad44
+internal_port: 10027
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: Query, port: 10037, protocol: udp, env: QUERY_PORT}
+  - {name: Join queue, port: 15000, protocol: udp, env: BEACON_PORT}
+status_query: a2s
+status_port: Query
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 16Gi
+  storage: 60Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    startparameters="-MultiHome=${ip} -Port=${port} -QueryPort=${queryport} -BeaconPort=${BEACON_PORT} RANDOM=${MAP_ORDER} ${TICK_RATE:+FIXEDMAXTICKRATE=${TICK_RATE}} -log"
+    workshopmods="${WORKSHOP_MODS}"
+setup: |
+  dir=/data/serverfiles/PostScriptum/ServerConfig
+  mine=/data/playhub-squad44
+  mkdir -p "$dir" "$mine"
+
+  # The game removes one pair of quotes around a value and knows no escapes. KEY= counts as not set.
+  s44() { ph_line "$dir/$1" "$2" "$2=$(printf %s "$3" | tr -d '\r\n')"; }
+  text() { s44 Server.cfg "$1" "${2:+\"$2\"}"; }
+
+  text ServerName "$SERVER_NAME"
+  text ServerPassword "$SERVER_PASSWORD"
+  s44 Server.cfg MaxPlayers "$MAX_PLAYERS"
+  s44 Server.cfg NumReservedSlots "$RESERVED_SLOTS"
+  s44 Server.cfg ShouldAdvertise "$PUBLIC_LISTING"
+  s44 Server.cfg AllowDevAccess "$DEVELOPER_ACCESS"
+  s44 Server.cfg ServerMessageInterval "$MESSAGE_INTERVAL"
+  s44 Server.cfg AllowTeamChanges "$ALLOW_TEAM_CHANGES"
+  s44 Server.cfg EnforceTeamBalance "$TEAM_BALANCE"
+  s44 Server.cfg PreventTeamChangeIfUnbalanced "$PREVENT_UNBALANCED_CHANGE"
+  s44 Server.cfg NumPlayersDiffForTeamChanges "$MAX_TEAM_DIFFERENCE"
+  s44 Server.cfg RejoinSquadDelayAfterKick "$REJOIN_DELAY"
+  s44 Server.cfg TKAutoKickEnabled "$TEAMKILL_BAN"
+  s44 Server.cfg AutoTKBanTime "$TEAMKILL_BAN_TIME"
+  s44 Server.cfg VehicleClaimingDisabled "$NO_VEHICLE_CLAIMING"
+  s44 Server.cfg bVehicleKitRequirementDisabled "$NO_VEHICLE_KIT"
+  s44 Server.cfg bVehicleTeamRequirementDisabled "$ANY_TEAM_VEHICLES"
+  s44 Server.cfg RaasSeed "$RAAS_SEED"
+
+  # The number that keeps the countdown going has to be below the number that starts it.
+  keep="$SEED_MIN_PLAYERS"
+  [ "$keep" -lt "$SEED_PLAYERS" ] || keep=$((SEED_PLAYERS - 1))
+  s44 CustomOptions.cfg SeedPlayersThreshold "$SEED_PLAYERS"
+  s44 CustomOptions.cfg SeedMinimumPlayersToLive "$keep"
+  s44 CustomOptions.cfg SeedInitialTickets "$SEED_TICKETS"
+  s44 CustomOptions.cfg SeedLiveTickets "$SEED_LIVE_TICKETS"
+  s44 CustomOptions.cfg SeedSecondsBeforeLive "$SEED_COUNTDOWN"
+  s44 CustomOptions.cfg ZombieEnableSpawnAI "$ZOMBIES"
+  s44 CustomOptions.cfg ZombieMaxSpawnedAI "$MAX_ZOMBIES"
+
+  # own FILE TEXT: makes TEXT the whole file. Without TEXT, the file that was there before comes back.
+  # FILE.written is what PlayHub last wrote. It is empty while the game's own file is in use, and a
+  # file that differs from it was changed by hand or by a game update, so that one is the original now.
+  own() {
+      touch "$mine/$1.written" "$dir/$1"
+      cmp -s "$dir/$1" "$mine/$1.written" || : > "$mine/$1.written"
+      if [ -n "$2" ]; then
+          [ -s "$mine/$1.written" ] || cat "$dir/$1" > "$mine/$1.original"
+          printf '%s\n' "$2" > "$mine/$1.written"
+          cat "$mine/$1.written" > "$dir/$1"
+      elif [ -s "$mine/$1.written" ]; then
+          cat "$mine/$1.original" > "$dir/$1"
+          : > "$mine/$1.written"
+      fi
+  }
+  lines() { printf %s "$1" | tr "$2" '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d'; }
+
+  own MOTD.cfg "$(lines "$MOTD" '|')"
+  own ServerMessages.cfg "$(lines "$SERVER_MESSAGES" '|')"
+  own MapRotation.cfg ""
+  rotation="$(lines "$MAP_ROTATION" ',')"
+  if [ -z "$rotation" ] && [ "$MAP_MODE" != ALL ]; then
+      rotation="$(tr -d '\r' < "$dir/MapRotation.cfg" | grep -w -- "$MAP_MODE")"
+  fi
+  own MapRotation.cfg "$rotation"
+
+  # Admins are in a group of their own, so that others can still be added by hand.
+  admins="$dir/Admins.cfg"
+  touch "$admins"
+  {
+      awk '{ line = $0; sub(/\r$/, "", line) } line !~ /^(Group=PlayHub:|Admin=[0-9]+:PlayHub$)/' "$admins"
+      ids="$(printf %s "$ADMIN_STEAM_IDS" | tr -cs '0-9' '\n' | grep -E '^[0-9]{17}$')"
+      if [ -n "$ids" ]; then
+          echo 'Group=PlayHub:changemap,pause,cheat,private,balance,chat,kick,ban,config,cameraman,immune,reserve,debug,teamchange,forceteamchange,canseeadminchat'
+          printf 'Admin=%s:PlayHub\n' $ids
+      fi
+  } > "$mine/Admins.cfg"
+  cat "$mine/Admins.cfg" > "$admins"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Squad 44 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 40
+    max: 100
+fields:
+  ADMIN_STEAM_IDS:
+    label: Admins
+    description: SteamID64 numbers, separated by commas. They can use admin commands in the game's console and reserved slots
+    placeholder: "76561198000000000"
+  RESERVED_SLOTS:
+    type: integer
+    description: Slots kept free for admins
+    default: 0
+    min: 0
+    max: 100
+  PUBLIC_LISTING:
+    type: boolean
+    label: Show in Server Browser
+    default: true
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    description: Steam Workshop IDs of mods or collections, separated by commas. Installed when the server starts. Add their maps to the map rotation
+  TICK_RATE:
+    type: integer
+    label: Maximum Tick Rate
+    description: Updates per second. A lower one uses less CPU. Leave empty for the game's own
+    min: 10
+    max: 100
+  DEVELOPER_ACCESS:
+    type: boolean
+    label: Allow Developer Access
+    description: Lets the game's developers use admin commands on this server
+    default: false
+  MOTD:
+    label: Welcome Message
+    section: Messages
+    description: Separate lines with |. The game's tags work, such as <Title1>Welcome</>, <Heading1>, <Red1> and <Green1>
+  SERVER_MESSAGES:
+    label: Repeated Messages
+    section: Messages
+    description: Shown in turn while playing. Separate messages with |
+  MESSAGE_INTERVAL:
+    type: integer
+    label: Time Between Messages (seconds)
+    section: Messages
+    default: 300
+    min: 10
+  MAP_MODE:
+    label: Game Mode
+    section: Maps
+    description: Plays only the maps of the game's own rotation with this mode. Not used with a map rotation of your own
+    enum: [ALL, Offensive, RAAS, Frontline, Invasion, Conquest, Supremacy, Skirmish, Armoured, Seeding, Z]
+    enum_labels: {ALL: All of them, Z: Zombies}
+    default: ALL
+  MAP_ROTATION:
+    section: Maps
+    description: Map names, separated by commas. Leave empty for the game's own rotation
+    placeholder: Arnhem Offensive 01, Carentan RAAS US, Foy Frontline 01
+  MAP_ORDER:
+    section: Maps
+    enum: [NONE, FIRST, ALWAYS]
+    enum_labels: {NONE: As listed, FIRST: "Random first map, then as listed", ALWAYS: Always random}
+    default: NONE
+  RAAS_SEED:
+    type: integer
+    label: RAAS Seed
+    section: Maps
+    description: The same number gives the same objectives on RAAS maps. Leave empty for random ones
+    min: 0
+  ALLOW_TEAM_CHANGES:
+    type: boolean
+    section: Teams
+    default: true
+  TEAM_BALANCE:
+    type: boolean
+    label: Enforce Team Balance
+    section: Teams
+    default: true
+  PREVENT_UNBALANCED_CHANGE:
+    type: boolean
+    label: Prevent Unbalancing Team Changes
+    section: Teams
+    default: true
+  MAX_TEAM_DIFFERENCE:
+    type: integer
+    label: Allowed Team Difference
+    section: Teams
+    description: How many more players a team may have after a team change
+    default: 2
+    min: 1
+    max: 100
+  REJOIN_DELAY:
+    type: integer
+    label: Rejoin Delay After Section Kick (seconds)
+    section: Teams
+    default: 180
+    min: 0
+  TEAMKILL_BAN:
+    type: boolean
+    label: Ban Team Killers
+    section: Rules
+    description: Bans a player for a while after 7 team kills
+    default: true
+  TEAMKILL_BAN_TIME:
+    type: integer
+    label: Team Kill Ban (seconds)
+    section: Rules
+    default: 3600
+    min: 0
+  NO_VEHICLE_CLAIMING:
+    type: boolean
+    label: Vehicles Without Claiming
+    section: Rules
+    description: Sections don't have to claim a vehicle to use it
+    default: false
+  NO_VEHICLE_KIT:
+    type: boolean
+    label: Vehicles Without Crew Role
+    section: Rules
+    description: Any role can drive and man vehicles. Useful with few players
+    default: false
+  ANY_TEAM_VEHICLES:
+    type: boolean
+    label: Use Enemy Vehicles
+    section: Rules
+    default: false
+  SEED_PLAYERS:
+    type: integer
+    label: Players to Go Live
+    section: Seeding Maps
+    description: On Seeding maps, the real match starts at this many players
+    default: 45
+    min: 2
+    max: 100
+  SEED_MIN_PLAYERS:
+    type: integer
+    label: Players to Keep the Countdown
+    section: Seeding Maps
+    description: The countdown stops if there are fewer players than this
+    default: 40
+    min: 1
+    max: 99
+  SEED_COUNTDOWN:
+    type: integer
+    label: Countdown (seconds)
+    section: Seeding Maps
+    default: 60
+    min: 0
+  SEED_TICKETS:
+    type: integer
+    label: Tickets Before Going Live
+    section: Seeding Maps
+    default: 999
+    min: 1
+  SEED_LIVE_TICKETS:
+    type: integer
+    label: Tickets After Going Live
+    section: Seeding Maps
+    default: 100
+    min: 1
+  ZOMBIES:
+    type: boolean
+    label: Computer-Controlled Zombies
+    section: Zombie Maps
+    description: On maps whose name ends in Z
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_ZOMBIES:
+    type: integer
+    label: Most Zombies at Once
+    section: Zombie Maps
+    default: 40
+    min: 1
+    max: 200

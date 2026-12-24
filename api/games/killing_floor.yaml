@@ -1,0 +1,232 @@
+# Steam only gives the server (app 215360) to a real account. LinuxGSM installs it into /data and makes
+# System/kfserver.ini from its own copy of the game's Default.ini. Settings are written there at every start.
+# The game answers the Steam server list on a port it works out itself (28902 + game port - 7757), which can't be
+# moved, so there is no status and no entry in that list. Players join by address.
+name: Killing Floor
+category: Shooters
+note: Needs a Steam login with Steam Guard turned off, so better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins. The first start downloads about 1 GB. To join, open the game's console and type open followed by the address
+image: ghcr.io/gameservermanagers/gameserver:kf
+internal_port: 7707
+protocol: udp
+port_env: GAME_PORT
+# Always the port after the first one.
+ports:
+  - {name: query, port: 7708, protocol: udp, env: QUERY_PORT}
+status_query: none
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+env:
+  # No Steam login every hour. The game is updated at each start.
+  UPDATE_CHECK: "0"
+linuxgsm:
+  # The maps whose names begin with KFO- have a story and their own game type.
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^A-Za-z0-9_-]/}"
+    case "$ph_map" in KFO-*) ph_game=KFStoryGame.KFStoryGameInfo ;; *) ph_game=KFmod.KFGameType ;; esac
+    ph_mutators="${MUTATORS//[^A-Za-z0-9_.,-]/}"
+    startparameters="server ${ph_map}.rom?game=${ph_game}?VACSecured=${VAC}${ph_mutators:+?Mutator=$ph_mutators} -nohomedir ini=${servercfg} log=${gamelog}"
+setup: |
+  if [ ! -f /data/serverfiles/System/ucc-bin ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Is the Steam login right? Trying again in 15 minutes."
+      sleep 900
+      exit 1
+  fi
+  ini=/data/serverfiles/System/kfserver.ini
+  set_ini() { ph_ini "$ini" "$1" "$2" "$(printf %s "$3" | tr -d '"\r' | tr '\n' ' ')"; }
+  set_ini URL Port "$GAME_PORT"
+  set_ini UPNP Enabled False
+  # The web admin page would need a port of its own.
+  set_ini UWeb.WebServer bEnabled False
+  set_ini Engine.GameReplicationInfo ServerName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo ShortName "$SERVER_NAME"
+  set_ini Engine.GameReplicationInfo MessageOfTheDay "$MOTD"
+  set_ini Engine.GameReplicationInfo AdminName "$ADMIN_NAME"
+  set_ini Engine.AccessControl GamePassword "$SERVER_PASSWORD"
+  set_ini Engine.AccessControl AdminPassword "$ADMIN_PASSWORD"
+  set_ini Engine.GameInfo MaxPlayers "$MAX_PLAYERS"
+  set_ini Engine.GameInfo MaxSpectators "$MAX_SPECTATORS"
+  set_ini Engine.GameInfo GameDifficulty "$DIFFICULTY"
+  set_ini KFmod.KFGameType KFGameLength "$GAME_LENGTH"
+  set_ini KFmod.KFGameType FriendlyFireScale "$FRIENDLY_FIRE"
+  set_ini KFmod.KFGameType StartingCash "$STARTING_CASH"
+  set_ini KFmod.KFGameType MinRespawnCash "$RESPAWN_CASH"
+  set_ini KFmod.KFGameType TimeBetweenWaves "$WAVE_PAUSE"
+  set_ini KFmod.KFGameType LobbyTimeout "$LOBBY_TIME"
+  set_ini KFmod.KFGameType bNoLateJoiners "$NO_LATE_JOINERS"
+  set_ini KFmod.KFGameType bEnemyHealthBars "$HEALTH_BARS"
+  set_ini xVoting.xVotingHandler bMapVote "$MAP_VOTE"
+  set_ini xVoting.xVotingHandler bKickVote "$KICK_VOTE"
+  set_ini xVoting.xVotingHandler KickPercent "$KICK_PERCENT"
+  set_ini xVoting.xVotingHandler VoteTimeLimit "$VOTE_TIME"
+  set_ini xVoting.xVotingHandler RepeatLimit "$REPEAT_LIMIT"
+  # Map votes list the maps of these game types.
+  grep -q '^GameConfig=' "$ini" || ph_ini "$ini" xVoting.xVotingHandler GameConfig \
+      '(GameClass="KFmod.KFGameType",Prefix="KF",Acronym="KF",GameName="Killing Floor",Mutators="",Options="")'
+  set_ini IpDrv.HTTPDownload RedirectToURL "$DOWNLOAD_URL"
+  set_ini IpDrv.TcpNetDriver AllowDownloads "$ALLOW_DOWNLOADS"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Killing Floor Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 6
+    max: 32
+    description: The game is made for 6
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name, not the email address or profile name
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    description: For the adminlogin command in the game's console. Leave empty for no admins
+  ADMIN_NAME:
+    label: Admin Name
+    description: Shown with the server's details
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+  VAC:
+    type: boolean
+    label: Valve Anti-Cheat
+    description: Keeps out players banned for cheating
+    default: true
+
+  DIFFICULTY:
+    section: Game
+    enum: ["1.0", "2.0", "4.0", "5.0", "7.0"]
+    enum_labels: {"1.0": Beginner, "2.0": Normal, "4.0": Hard, "5.0": Suicidal, "7.0": Hell on Earth}
+    default: "2.0"
+  GAME_LENGTH:
+    label: Number of Waves
+    section: Game
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": 4 waves, "1": 7 waves, "2": 10 waves}
+    default: "1"
+  FRIENDLY_FIRE:
+    type: number
+    label: Friendly Fire
+    section: Game
+    description: Share of the damage that players do to each other, from 0 (none) to 1 (all)
+    default: 0
+    min: 0
+    max: 1
+  STARTING_CASH:
+    type: integer
+    label: Starting Money
+    section: Game
+    default: 300
+    min: 0
+    max: 100000
+  RESPAWN_CASH:
+    type: integer
+    label: Least Money After Dying
+    section: Game
+    default: 250
+    min: 0
+    max: 100000
+  WAVE_PAUSE:
+    type: integer
+    label: Pause Between Waves (seconds)
+    section: Game
+    default: 60
+    min: 10
+    max: 600
+  HEALTH_BARS: &switch
+    type: boolean
+    label: Show Enemy Health
+    section: Game
+    description: Health bars above the zeds
+    true_value: "True"
+    false_value: "False"
+    default: false
+  MUTATORS:
+    section: Game
+    description: Class names separated by commas. Upload their files to serverfiles/System first
+    placeholder: MyMutator.MyMutator
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: For example KF-BioticsLab, KF-Farm, KF-Manor, KF-Offices or KF-WestLondon. Maps that begin with KFO- are played as a story
+    default: KF-BioticsLab
+  MAP_VOTE:
+    <<: *switch
+    label: Vote for the Next Map
+    section: Maps
+    description: Players choose after each game
+    default: true
+  VOTE_TIME:
+    type: integer
+    label: Time to Vote (seconds)
+    section: Maps
+    default: 30
+    min: 10
+    max: 600
+  REPEAT_LIMIT:
+    type: integer
+    label: Games Before a Map Can Return
+    section: Maps
+    default: 1
+    min: 0
+    max: 100
+
+  MAX_SPECTATORS:
+    type: integer
+    label: Most Spectators
+    section: Players
+    default: 0
+    min: 0
+    max: 32
+  LOBBY_TIME:
+    type: integer
+    label: Wait After the First Player Is Ready (seconds)
+    section: Players
+    default: 20
+    min: 0
+    max: 600
+  NO_LATE_JOINERS:
+    <<: *switch
+    label: No Late Joiners
+    section: Players
+    description: Nobody can join a game that has begun
+  KICK_VOTE:
+    <<: *switch
+    label: Vote to Kick
+    section: Players
+    description: Players can vote someone out
+    default: true
+  KICK_PERCENT:
+    type: integer
+    label: Votes Needed to Kick (%)
+    section: Players
+    default: 50
+    min: 1
+    max: 100
+  ALLOW_DOWNLOADS:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the custom files, for faster downloads
+    placeholder: http://example.com/kf/
