@@ -41,7 +41,7 @@ setup: |
   world_name=$(printf %s "$WORLD_NAME" | tr -cd 'A-Za-z0-9_-')
   text SaveName "${world_name:-DedicatedSaveMP}"
   text SearchID "$SEARCH_ID"
-  host RCONEnabled true; text RCONPass probe-only
+  host RCONEnabled false
   host MaxPlayers "$MAX_PLAYERS"
   host ReserveSlots "$RESERVED_SLOTS"
   host NoDeathFeedback "$ANNOUNCE_DEATHS"

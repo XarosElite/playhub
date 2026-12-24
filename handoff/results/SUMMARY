@@ -100,3 +100,5 @@ left_4_dead b3f11a9d95a76481404f5d9a4a59d9e4e35b0386 OK runs=[0, 0] 23:46
 team_fortress_2 b0996e833732bdf39f753cc6d305a5f31b91e1d8 OK runs=[0, 0] 23:48
 left_4_dead_2 1d0e5f2c4d205640c7e8b9a24cbd12341ded713c FAILED runs=[-2] 23:49
 left_4_dead aafc9fdbfb2c05b558eb7721bf8170b959e35a97 FAILED runs=[-2] 23:49
+the_forest d139ea6c6f59399b36ab794e2ef4e48ca0232dfe OK runs=[0, 0] 00:02
+humanitz 73b76d0700e4abd230ba417c50f8b3db7d7ec71f FAILED runs=[1] 00:16

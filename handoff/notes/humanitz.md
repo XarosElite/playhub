@@ -11,3 +11,5 @@ Doubt, admins and reserved slots: AdminList.txt and F_ReservedSlots.txt follow t
 Doubt, passwords: " and \ are escaped in the usual Unreal way; whether the game reads that back correctly is untested. In the server name, " becomes ' and \ is dropped.
 Doubt, resources: 5Gi request and 10Gi limit rest on one host's figure of about 5 GB idle; the 24 player maximum also comes from hosting sites. The test prints memory use, so adjust after it.
 Doubt, stopping: the image sends SIGTERM and I don't know if the game saves on it. Up to one autosave interval (default 5 minutes) could be lost.
+
+12-24: the run "failed" only because the test waited for "Session created", which this version never logs. The server was up in 15 seconds with the game port open; the test now waits for "Creating EOS Session". Not known: whether Epic's session really gets listed. A leftover that turned RCON on is removed.
