@@ -13,3 +13,4 @@ Difficulty: Relaxed and Brutal use the game's preset numbers (hardcoded), multip
 Left out: mods (ENABLE_MODS only installs BepInEx; plugins would have to be added by hand). With "Show in Server List" off, the player count may not work (untested).
 
 12-23: the queue run had stopped with exit code 1 right after the game's PhysX line. Not reproduced: by hand, with our setup, the image's own scripts and the real server, it started, saved a new world, and loaded it again on a second start. The diagnosis code is removed from the yaml and it is back in the queue. If it stops early again, look there first.
+- 12-24: both real runs OK, "Final ServerGameSettings Values" in its log has the settings.

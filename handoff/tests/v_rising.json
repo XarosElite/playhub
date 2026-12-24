@@ -7,3 +7,4 @@
   "--exec", "echo what the game itself saved, must have the settings above:; find /data/server-files/data/Saves -name 'Server*Settings.json' | while read -r f; do echo \"$f\"; cat \"$f\"; done",
   "--exec", "grep -iE 'settings|difficulty|error|exception|admin' /data/server-files/logs/VRisingServer.log | head -n 60"]
 ]}
+
