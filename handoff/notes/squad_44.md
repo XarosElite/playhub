@@ -19,3 +19,5 @@ The developer's port list also has query port + 1; not opened, no use of it foun
 A game update that replaces a file in ServerConfig comes after setup, so PlayHub's values are back at the next start.
 
 12-24, first real start with default settings: up and answering Steam queries. The game uses Steam's relay (SteamNetDriver), so the game and join queue ports never show as open: the test must not wait for them.
+
+12-24, real run with changed settings and a restart: OK. Name, 7 places, first map Foy RAAS and the Workshop maps are taken over. 2.8 GB memory when empty.

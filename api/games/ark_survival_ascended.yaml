@@ -4,7 +4,7 @@
 name: "ARK: Survival Ascended"
 category: Survival & Sandbox
 image: mschnitzer/asa-linux-server:latest
-note: Downloads about 12 GB on the first start and needs 12 to 16 GB of memory. The first start can take half an hour.
+note: Downloads about 12 GB on the first start and needs about 6 GB of memory when empty, more with players. The first start can take half an hour.
 internal_port: 7777
 protocol: udp
 port_env: GAME_PORT
@@ -13,7 +13,7 @@ data_path: /home/gameserver
 status_query: none
 resources:
   cpu_request: "2"
-  memory_request: 10Gi
+  memory_request: 7Gi
   memory_limit: 18Gi
   storage: 40Gi
 env:

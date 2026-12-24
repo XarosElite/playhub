@@ -121,3 +121,6 @@ v_rising 1ec235f0d5b7755eb36b35aaac0f72f62272a59e OK runs=[0, 0] 01:45
 counter_strike_2 54cf35caa55f5a0dd3598ab09bf8a3f4c8a008ad OK runs=[0] 02:08
 counter_strike_2 a01233fc3de65eb19786df533f183003f75c74ef OK runs=[0] 02:32
 squad_44 9c25b207038f0bca254ac2de5472d7769c83c1e7 FAILED runs=[-2] 02:34
+squad_44 1de4a50a1b5549a4f5282ccea27f7581f84c07a7 FAILED runs=[-2] 02:36
+squad_44 93dde97f424bc3f8e88a6dce73f0c01b4533e973 OK runs=[0] 02:48
+ark_survival_ascended d90cd4357f85ee29ece048daec4c2406dbd0097e OK runs=[0, 0] 02:49
