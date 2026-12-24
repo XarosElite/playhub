@@ -16,7 +16,7 @@ status_query: a2s
 status_port: Query
 resources:
   cpu_request: "1"
-  memory_request: 6Gi
+  memory_request: 4Gi
   memory_limit: 16Gi
   storage: 60Gi
 linuxgsm:

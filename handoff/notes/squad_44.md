@@ -17,3 +17,5 @@ Doubts: memory (6Gi/16Gi is a guess; the developer recommends a 32 GB machine), 
 (names from the program, effect not seen), letters outside ASCII in names, whether the join queue port shows as listening before it is used.
 The developer's port list also has query port + 1; not opened, no use of it found.
 A game update that replaces a file in ServerConfig comes after setup, so PlayHub's values are back at the next start.
+
+12-24, first real start with default settings: up and answering Steam queries. The game uses Steam's relay (SteamNetDriver), so the game and join queue ports never show as open: the test must not wait for them.

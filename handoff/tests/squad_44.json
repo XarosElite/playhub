@@ -3,12 +3,10 @@
  "runs": [
   [
    "--restart",
-   "--timeout",
-   "14400",
-   "--exec",
-   "P=$(pgrep -f Linux/PostScriptumServer | tail -1); tr '\\0' ' ' < /proc/$P/cmdline; grep -E 'VmRSS|VmHWM' /proc/$P/status; awk '{print $2}' /proc/net/udp /proc/net/tcp; du -sh /data"
-  ],
-  [
+   "--unchecked",
+   "game",
+   "--unchecked",
+   "Join queue",
    "--timeout",
    "14400",
    "--set",
