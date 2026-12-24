@@ -12,7 +12,7 @@
 - Workshop items (app 736220) give their manifest to an anonymous login.
 
 ## Final report
-STATUS: CAN'T BE TESTED HERE (16.5 GB download). yaml, setup test and dry run done; the game never ran.
+STATUS: in the test queue since 12-24. yaml, setup test and dry run done; the game never ran.
 Doubts: memory (6Gi/16Gi is a guess; the developer recommends a 32 GB machine), the three vehicle settings, RaasSeed, AllowDevAccess
 (names from the program, effect not seen), letters outside ASCII in names, whether the join queue port shows as listening before it is used.
 The developer's port list also has query port + 1; not opened, no use of it found.

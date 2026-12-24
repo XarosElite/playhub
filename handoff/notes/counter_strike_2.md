@@ -1,6 +1,6 @@
 # counter_strike_2: the agent's final report
 
-STATUS: CAN'T BE TESTED HERE (too large). The real game was never started. Yaml and test plan (no runs) are finished.
+STATUS: in the test queue since 12-24 (60 GB download).
 Image: joedwards32/cs2:latest (updated 2026-12-20, 3.5 GB on disk, kept). User 1000, data in /home/steam/cs2-dedicated. Its entry.sh equals steamrt4/etc/entry.sh in github.com/joedwards32/CS2.
 Port: game UDP only, the game listens on the public number. RCON uses the same number over TCP, is not published and gets a random password at every start.
 Settings: 48. Download about 58-60 GB, installed about 72 GB (depot manifests of 2026-12-17).
