@@ -1,6 +1,6 @@
 # Adding a game
 
-Each `<game type>.yaml` here is one game. PlayHub picks it up when the API starts; the form, the ports, Docker and Kubernetes all follow from the file. Every key is explained in [`config.py`](../app/internal/config.py). [`quake3.yaml`](quake3.yaml) is an example of a game configured through files, `../games.yaml` has two configured through env vars.
+Each `<game type>.yaml` here is one game. PlayHub picks it up when the API starts; the form, the ports, Docker and Kubernetes all follow from the file. Every key is explained in [`config.py`](../app/internal/config.py). The [main README](../../README.md#how-a-game-file-is-used) has a chart of how a file is used. [`quake3.yaml`](quake3.yaml) is an example of a game configured through files, `../games.yaml` has two configured through env vars.
 
 1. **Read the image, not just its README.** `docker inspect` shows the entrypoint, user and volumes; its scripts show which env vars really do something and in what form (`true`, `True` or `1`).
 2. **Settings.** Offer what players want to change: name, passwords, player count, world, difficulty, rates, rules, mods. Group them with `section`. Give each a `label`, and `description`, `min`/`max` or `enum` where that helps. Use the shared `common_fields` where they fit. Leave out what PlayHub decides (ports, paths, user ids, update schedules) and anything that opens an admin port. Defaults are the game's own.
