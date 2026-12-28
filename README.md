@@ -567,7 +567,7 @@ is drawn as if someone had written this, with the form's state connected to it:
 
 `label`, `description`, `placeholder` and `required` are passed on, and `section` becomes a heading. `environment.ts` next to it fills in the defaults and shows mistakes before anything is sent. The window for a new server and a server's Settings tab use the same component.
 
-Only two things about the form are written in the frontend itself: the server name field, and the icons of Minecraft and Palworld (`Shared/Util.tsx`; other games get a general one). A new *kind* of input, such as a slider, would need a new `type` in `config.py` and in `EnvironmentFields.tsx`.
+Only two things about the form are written in the frontend itself: the server name field, and the icons in `frontend/src/assets/games`, each named after its game type. A game without one gets a general icon. A new *kind* of input, such as a slider, would need a new `type` in `config.py` and in `EnvironmentFields.tsx`.
 
 To add a game, see [`api/games/README.md`](api/games/README.md).
 
