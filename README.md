@@ -8,24 +8,24 @@ Playhub 2.0 is a self-hosted game server manager. It runs game servers as Docker
 - **Server Lifecycle Controls**: Start, stop, restart, and delete servers directly from the Web UI.
 - **Your Choice of Runtime**: Docker on one machine, or Kubernetes with one pod per game server, chosen by an environment variable.
 - **Sign-In With Any OpenID Connect Provider**: Google, Authentik, Keycloak and others, several at once if you like.
-- **In-Browser Interactive Terminal**: Attach directly to running game servers with an interactive terminal session over WebSockets.
-- **Real-Time System Monitoring**: Live CPU and RAM usage charts, IP detection, and server status updates.
+- **In-Browser Logs and Terminal**: Follow a server's log and open a shell in its container, over WebSockets.
+- **Live Monitoring**: Server status, player counts for games that report them, and memory use. CPU use per server is only available with Docker.
 - **Task Queue Architecture**: Uses Redis Queue (RQ) to run server operations asynchronously in the background.
 - **Port Auto-Assignment**: Every server gets a free port from a range you choose.
 
 ## System Architecture
 
-Playhub consists of these services, managed via Docker Compose:
+PlayHub consists of these services. Docker Compose runs them on one machine; in a cluster you deploy them yourself, see [Kubernetes](#kubernetes).
 
 - **Frontend**: React, TypeScript, Vite, Mantine UI, and xterm.js terminal.
 - **API**: FastAPI backend handling sign-in, server configuration, job enqueuing, system stats, and WebSocket terminal streaming.
-- **Redis**: Queue and state storage for asynchronous background jobs.
-- **Database**: PostgreSQL storing users, server metadata and settings.
+- **Redis**: Queue for background jobs.
+- **Database**: PostgreSQL storing users, servers, their settings, shares and activity. The worlds are not in it, see [Backups](#backups).
+- **Worker** (`docker-executer`): Python RQ worker that creates and controls the game servers, in Docker or Kubernetes. With Compose it only runs when `GAME_RUNTIME=docker`.
 
-Only when game servers run in Docker (`GAME_RUNTIME=docker`):
+- **Docker Proxy**: `tecnativa/docker-socket-proxy` providing restricted access to the Docker daemon. Only with `GAME_RUNTIME=docker`.
 
-- **Docker Executer**: Python RQ worker that creates and controls the game servers. The same image is the worker for Kubernetes.
-- **Docker Proxy**: `tecnativa/docker-socket-proxy` providing restricted access to the Docker daemon.
+[Charts of both versions](#backend-design-architecture) are further down.
 
 ## Prerequisites
 
@@ -44,13 +44,13 @@ Key environment variables in `.env`:
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `BUILD_TARGET` | Deployment target (`development` or `production`) | `development` |
+| `BUILD_TARGET` | `development` or `production` | `development` in `default.env`, `production` if unset |
 | `FRONTEND_PORT` | Port exposed for the Web UI | `4201` (dev) / `80` (prod) |
 | `API_PORT` | Port exposed for the FastAPI backend | `8000` in `default.env`, `8001` if unset |
 | `POSTGRES_DB` | PostgreSQL database name | `playhub` |
 | `POSTGRES_USER` | PostgreSQL user | `playhuber` |
-| `POSTGRES_PASSWORD` | PostgreSQL password | `Blayhub` |
-| `POSTGRES_PORT` | Internal PostgreSQL port | `5432` |
+| `POSTGRES_PASSWORD` | PostgreSQL password. Choose your own before the first start: it is set when the database is created | `Blayhub` |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | Where the API and the worker reach PostgreSQL | `db`, `5432` |
 | `REDIS_URL` | Redis used by the API and the worker | `redis://redis:6379/0` |
 | `GAME_RUNTIME` | Where game servers run: `docker`, `kubernetes` or `none` | `docker` in `default.env`, `none` if unset |
 | `COMPOSE_PROFILES` | Starts the services the runtime needs. Keep it at `${GAME_RUNTIME}` | `${GAME_RUNTIME}` |
@@ -61,24 +61,180 @@ Key environment variables in `.env`:
 | `OIDC_PROVIDERS` | Sign-in providers, see [Signing in](#signing-in) | none, required to sign in |
 | `AUTH_ALLOWED_EMAILS` | Only let these email addresses in (comma-separated) | everyone who can sign in |
 
+Compose also publishes Redis (6379, without a password) and PostgreSQL (5433) on the machine. Don't forward those ports, and block them in the firewall if others can reach the machine.
+
 ---
 
 ## Upgrading
 
-If you already run PlayHub, your `.env` predates some of these variables. Two of them need your attention.
+Game servers aren't part of PlayHub's own services, so they keep running and players stay connected while you upgrade. Only the website is away for a moment.
 
-**Game servers.** Without `GAME_RUNTIME`, PlayHub no longer controls game servers: the worker isn't started and creating or controlling servers answers "No game runtime is configured". Add both lines to `.env` to keep using Docker:
+### With Docker Compose
+
+1. [Back up](#backups) the database and `.env`.
+2. Wait until no server is starting, stopping or updating. A job that is cut off can leave its server stuck in that state, see [below](#a-server-is-stuck).
+3. Get the new version and compare your `.env` with `default.env`, in case there are new variables:
+   ```bash
+   git pull
+   git diff ORIG_HEAD HEAD -- default.env
+   ```
+4. Rebuild and restart:
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f api
+   ```
+
+The API adds missing tables and columns by itself when it starts. People stay signed in as long as `SESSION_SECRET` stays the same.
+
+**Don't run `docker compose down`** for this. The database has no named volume, so the next `up` would start with an empty one: your servers would keep running, but PlayHub would no longer know them. Use `docker compose stop` to stop PlayHub. Don't use `up -V` either, for the same reason. If it already happened, don't run `docker volume prune`: the old database is still in an unnamed volume.
+
+The database image is `postgres:latest`. `up --build` keeps the version you have. If you pull a new major version, it can't read the old data: dump the database first and restore the dump into the new one.
+
+### On Kubernetes
+
+1. Back up the database.
+2. Build the three images from the same commit, and give them a tag of their own, such as the commit's SHA.
+3. Roll out the API, worker and frontend together. New versions of the API and the worker belong together.
+4. If new games were added, check that your network policy and quota allow their ports, memory and storage.
+
+A worker finishes its job before it stops, if its pod has the `terminationGracePeriodSeconds` described [below](#kubernetes).
+
+In this project's own deployment, every merge to `main` goes live by itself: `.github/workflows/mirror-to-asgard.yml` hands the commit to the private deployment repository, which builds the images and rolls them out.
+
+### What changes for servers you already have
+
+Nothing, until someone changes one of the server's settings and saves. PlayHub then replaces the container or pod, keeps the world, and uses the current game file. Start, stop and restart reuse the old setup. So after an upgrade:
+
+- **New settings and fixes in a game file** reach a server the next time its settings are changed.
+- **New settings start at their default.** On Minecraft 1.21.9 and newer, for example, command blocks are turned off unless you tick them, and the form's values replace what you edited by hand in `server.properties`.
+- **More storage** in a game file only counts for new servers on Kubernetes; an existing volume keeps its size.
+- **The game's image**: Docker keeps using the one it has. Run `docker pull <image>`, then change a setting. Kubernetes checks for a newer image at each start if the tag is `latest`.
+
+If a server can't start with its new settings, PlayHub goes back to the old ones.
+
+### A server is stuck
+
+If a job was cut off, its server can stay on starting, stopping, restarting or updating, and PlayHub refuses everything but deleting it. **Don't delete it, that removes the world.** Mark it as stopped instead; PlayHub corrects that within seconds if it is running:
+
+```bash
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' <<'EOF'
+UPDATE servers SET state = 'exited' WHERE name = 'my-server';
+EOF
+```
+
+### From a version without `GAME_RUNTIME`
+
+**Game servers.** Without `GAME_RUNTIME`, the worker isn't started, and creating or controlling servers answers "No game runtime is configured". Add both lines to `.env` to keep using Docker:
 
 ```bash
 GAME_RUNTIME=docker
 COMPOSE_PROFILES=${GAME_RUNTIME}
 ```
 
-Then let running server jobs finish and rebuild everything with `docker compose up -d --build`. Your game servers and their worlds are kept.
+Then upgrade as above. Your game servers and their worlds are kept.
 
 The Docker proxy no longer publishes port 2375, because anyone who could reach it controlled Docker on the machine. If you used that port yourself, use the Docker socket instead.
 
 **Sign-in.** Firebase is replaced by OpenID Connect, see [Moving from Firebase](#moving-from-firebase).
+
+---
+
+## Backups
+
+PlayHub makes no backups. **Deleting a server in PlayHub deletes its world.**
+
+| What | Docker | Kubernetes |
+| --- | --- | --- |
+| Worlds, mods and the game's own files, one volume per server | Docker volume `playhub-<server name>-data` | PersistentVolumeClaim `gs-<server id>` in `KUBE_NAMESPACE` |
+| Users, servers, settings, shares, activity | PostgreSQL, in an unnamed Docker volume | the PostgreSQL you deployed |
+| Configuration and secrets | `.env` | your manifests and Secrets |
+| Redis | only jobs, no backup needed | only jobs, no backup needed |
+
+The volume is mounted in the container at the game's `data_path`, e.g. `/data` for Minecraft. For most games it also holds the downloaded game, so it can be tens of gigabytes. Docker normally keeps volumes in `/var/lib/docker/volumes`. Keep a copy of your backups on another machine: they contain passwords.
+
+### Worlds on Docker
+
+Stop the server in PlayHub first, so the world is saved and doesn't change during the copy. For a server named `my-server`:
+
+```bash
+docker run --rm -v playhub-my-server-data:/data:ro -v "$PWD":/backup alpine \
+  tar czf /backup/my-server.tar.gz -C /data .
+gzip -t my-server.tar.gz && echo "the archive is complete"
+```
+
+Check the name with `docker volume ls` first: Docker makes an empty volume if you mistype it. Very old servers have an unnamed volume instead; `docker inspect -f '{{range .Mounts}}{{.Name}} {{.Destination}}{{end}}' my-server` shows it.
+
+To restore, stop the server (or create one of the same game and stop it), then replace everything in its volume:
+
+```bash
+docker run --rm -v playhub-my-server-data:/data -v "$PWD":/backup:ro alpine \
+  sh -c 'gzip -t /backup/my-server.tar.gz && find /data -mindepth 1 -delete && tar xzpf /backup/my-server.tar.gz -C /data'
+```
+
+### Worlds on Kubernetes
+
+Find the server's claim:
+
+```bash
+kubectl -n playhub-games get pvc \
+  -o custom-columns='CLAIM:.metadata.name,SERVER:.metadata.annotations.playhub/server-name'
+```
+
+Stop the server in PlayHub, then start a pod that mounts the claim, here `gs-12`:
+
+```bash
+kubectl -n playhub-games apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: playhub-backup
+spec:
+  containers:
+    - name: backup
+      image: alpine
+      command: [sleep, "86400"]
+      resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+      volumeMounts: [{ name: data, mountPath: /data }]
+  volumes:
+    - name: data
+      persistentVolumeClaim: { claimName: gs-12 }
+EOF
+kubectl -n playhub-games wait --for=condition=Ready pod/playhub-backup --timeout=120s
+
+# Back up
+kubectl -n playhub-games exec playhub-backup -- tar czf - -C /data . > my-server.tar.gz
+gzip -t my-server.tar.gz && echo "the archive is complete"
+
+# Or restore: replaces everything in the volume
+gzip -t my-server.tar.gz && kubectl -n playhub-games exec -i playhub-backup -- \
+  sh -c 'find /data -mindepth 1 -delete && tar xzpf - -C /data' < my-server.tar.gz
+
+kubectl -n playhub-games delete pod playhub-backup
+```
+
+Delete the pod before you start the server again. If your storage can make snapshots, snapshots of stopped servers' volumes are quicker for regular backups.
+
+When a server is deleted, its claim goes too. With the reclaim policy `Retain` the data stays on the storage until you remove it there; with `Delete` it is gone.
+
+### Database
+
+With Docker Compose:
+
+```bash
+docker compose exec -T db sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"' > playhub.sql
+```
+
+To restore it, which replaces what is in the database now:
+
+```bash
+docker compose stop api docker-executer
+docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" "$POSTGRES_DB"' < playhub.sql
+docker compose start api docker-executer
+```
+
+On Kubernetes, run the same `pg_dump` in your PostgreSQL pod.
+
+**If the database is lost but the volumes are still there**: on Docker, create a server with the same game and exactly the same name, and it uses the old volume with the world in it. The settings have to be entered again. On Kubernetes, back up the old claim and restore it into a new server.
 
 ---
 
@@ -124,7 +280,7 @@ Docker Compose doesn't deploy PlayHub to a cluster, and this repository contains
   - `ClusterIP`: only reachable inside the cluster.
 
   Set `GAME_PUBLIC_HOST` to the address players should use.
-- **metrics-server** for CPU and memory charts.
+- **metrics-server** for memory use. CPU use per server isn't available on Kubernetes.
 - **Room for the games.** Each game's `resources` in its file take precedence over `KUBE_CPU_REQUEST`, `KUBE_MEMORY_REQUEST`, `KUBE_MEMORY_LIMIT` and `KUBE_CPU_LIMIT`. Palworld, for one, asks for 8 GB of memory and may use 16 GB; a quota or limit on the namespace must allow that.
 
 Each server is a StatefulSet, Service, Secret (its settings) and PersistentVolumeClaim (its world), all named `gs-<server id>`. A stopped server is scaled to 0 and uses no CPU or memory. Deleting a server deletes its claim; whether the data on the volume goes too depends on the storage class's reclaim policy.
@@ -231,7 +387,7 @@ People keep their servers and shares if the new provider gives the same email ad
 
 ### Running in Development
 
-In development mode, Vite provides hot module replacement (HMR) for the frontend, and FastAPI runs with live code reloading.
+In development mode, Vite provides hot module replacement (HMR) for the frontend, and FastAPI reloads when its code changes. The code is copied into the images, so your edits only reach the containers while `docker compose watch` runs.
 
 1. Ensure `BUILD_TARGET=development` in your `.env` file:
    ```bash
@@ -243,7 +399,13 @@ In development mode, Vite provides hot module replacement (HMR) for the frontend
    docker compose up -d --build
    ```
 
-3. Access the services:
+3. Copy your edits into the running containers as you save them:
+   ```bash
+   docker compose watch
+   ```
+   The API restarts when a game file changes. The worker doesn't reload by itself: run `docker compose restart docker-executer`.
+
+4. Access the services:
    - **Frontend UI**: [http://localhost:4201](http://localhost:4201)
    - **API Docs (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs)
 
@@ -317,8 +479,8 @@ docker compose logs -f
 docker compose logs -f api
 docker compose logs -f docker-executer   # with GAME_RUNTIME=docker
 
-# Stop all running services
-docker compose down
+# Stop PlayHub, but not the game servers. Don't use "down": it loses the database, see Upgrading
+docker compose stop
 
 # Restart a single service
 docker compose restart api
@@ -326,9 +488,10 @@ docker compose restart api
 
 ## Server Management
 
-- **Create Server**: Via the Web UI, select game type and configuration. A free port between `GAME_PORT_MIN` and `GAME_PORT_MAX` is assigned automatically.
-- **Server Configuration**: Server parameters and environment settings are stored in the `config` JSON field in the database.
-- **Unique Ports**: Each server is assigned a unique port to prevent conflicts.
+- **Create Server**: Via the Web UI, select a game and its settings. A free port between `GAME_PORT_MIN` and `GAME_PORT_MAX` is assigned automatically; games that need several get them in a row.
+- **Change Settings**: Saving changed settings replaces the server's container or pod and keeps its world. Settings are stored in the `config` JSON field in the database.
+- **Delete Server**: Deletes the world too. See [Backups](#backups).
+- **Let Players In**: Forward `GAME_PORT_MIN`-`GAME_PORT_MAX`, TCP and UDP, on your router to the machine running Docker, or to the address of your cluster's load balancer. No other ports are needed for games, even if a game normally uses another one.
 
 ## Backend Design Architecture
 
@@ -348,13 +511,38 @@ With `GAME_RUNTIME=kubernetes`, each game server is a pod, and the worker asks t
 
 <img width="954" height="960" alt="PlayHub on Kubernetes: the UI calls the API, which queues jobs in Redis. The worker runs them through the Kubernetes API, and players connect to the game server pod through its Service" src="docs/design-kubernetes.svg" />
 
+### How a game file is used
+
+Each game is one YAML file. No code is generated from it: the API reads it, and the form, the checks and the server all work from that data.
+
+<img width="954" height="1040" alt="The API reads the game files when it starts and keeps the checked result in memory. The UI builds its form from it, the API checks what people enter against it, and the worker gets a description of the server to run" src="docs/design-game-files.svg" />
+
+1. **Load.** When the API starts, `load_games()` reads `api/games.yaml` and every `api/games/<game type>.yaml`, fills in the shared `common_fields` and checks each key. With a mistake in any file the API doesn't start, and its log says which file and key.
+2. **Form.** `GET /servers/games` sends the games to the browser without the parts only the backend needs. `EnvironmentFields.tsx` picks an input for each field by its `type` and `enum`, so a new game needs no frontend code.
+3. **Check.** `validate_environment()` checks the values again in the API, fills in defaults and returns two things: the settings, saved in Postgres, and the env vars for the container.
+4. **Run.** `server_spec()` combines the env vars with the game's image, ports, setup script and resources. The worker gets this as a job and turns it into a container, or into a Secret, StatefulSet, Service and volume. It never reads the YAML itself.
+5. **Start.** In the container, the `setup` script writes the game's config files from the env vars, then starts the game. This happens at every start.
+
+Saving changed settings goes through steps 3 to 5 again.
+
+| In the game file | Used by | For |
+| --- | --- | --- |
+| `name`, `category`, `note` | UI | the list of games and the hint above the form |
+| `fields`, `common_fields`: `type`, `label`, `enum`, `min`, `max`, `default`... | UI and API | the form, and checking what was entered |
+| a field's `env`, `true_value`, `false_value` | API | the env var a setting becomes |
+| `image`, `env`, `setup`, `entrypoint`, `linuxgsm` | worker | what the container runs |
+| `internal_port`, `protocol`, `ports`, `port_env` | API and worker | reserving public ports and leading them to the game |
+| `data_path` | worker | where the volume with the world is mounted |
+| `resources` | worker, only on Kubernetes | CPU, memory and the volume's size |
+| `status_query`, `status_port` | API | player counts |
+
+To add a game, see [`api/games/README.md`](api/games/README.md).
+
 ### Component Overview
 
 - **Frontend** (React + Vite + Mantine UI): Provides the web interface for server management, monitoring, and terminal access. Uses xterm.js for WebSocket-based interactive terminals.
-- **API** (FastAPI): Signs people in with OpenID Connect. Handles HTTP requests for server lifecycle (create/start/stop/delete), job enqueuing, system stats, and WebSocket terminal streaming. Connects to PostgreSQL for persistent data and Redis for job queue management.
-- **Docker Executer** (Python RQ worker): Background worker that processes server lifecycle jobs from the Redis queue (`tasks/gamejobs.py`), with a backend for each runtime. The Docker backend talks to the Docker daemon via `docker-socket-proxy`; the Kubernetes backend talks to the cluster's API.
-- **Redis**: Message queue and state storage. Holds pending jobs, server status, and facilitates communication between API and workers.
-- **PostgreSQL**: Persistent storage for server metadata including name, game type, state, port assignment, configuration (JSON), and creation timestamps.
+- **API** (FastAPI): Signs people in with OpenID Connect. Handles HTTP requests for server lifecycle (create/start/stop/delete), job enqueuing, system stats, and WebSocket streams for the live list, logs and terminal. Checks every few seconds how the servers are doing. Connects to PostgreSQL for persistent data and Redis for the job queue.
+- **Docker Executer** (Python RQ worker): Background worker that processes server lifecycle jobs from the Redis queue (`tasks/gamejobs.py`) and writes the outcome to PostgreSQL, with a backend for each runtime. The Docker backend talks to the Docker daemon via `docker-socket-proxy`; the Kubernetes backend talks to the cluster's API.
+- **Redis**: Message queue. Holds the jobs the API leaves for the worker, and how they went.
+- **PostgreSQL**: Persistent storage for users and their sign-ins, servers (name, game type, state, ports, settings as JSON), who they are shared with, and their activity.
 - **Docker Proxy** (`tecnativa/docker-socket-proxy`): Provides restricted access to the Docker daemon for the API and worker services. Only runs with `GAME_RUNTIME=docker`.
-
-Testing Mirror here
