@@ -536,6 +536,39 @@ Saving changed settings goes through steps 3 to 5 again.
 | `resources` | worker, only on Kubernetes | CPU, memory and the volume's size |
 | `status_query`, `status_port` | API | player counts |
 
+#### From YAML to the Mantine form
+
+There is no form component per game and no generated `.tsx` file. One hand-written React component, `EnvironmentFields.tsx`, draws the form for every game in the browser. It loops over the fields it got from `GET /servers/games` and returns a Mantine component for each:
+
+| Field in the YAML | Mantine component |
+| --- | --- |
+| `type: boolean` | `Checkbox` |
+| any other type with an `enum` | `Select`, showing the `enum_labels` |
+| `type: integer` or `number` | `NumberInput`, with `min` and `max` |
+| `type: password` | `PasswordInput` |
+| `type: string`, or no type | `TextInput` |
+
+For example, this field:
+
+```yaml
+MAX_PLAYERS:
+  type: integer
+  label: Max Players
+  default: 20
+  min: 1
+  max: 100
+```
+
+is drawn as if someone had written this, with the form's state connected to it:
+
+```tsx
+<NumberInput label="Max Players" placeholder="Default: 20" min={1} max={100} allowDecimal={false} />
+```
+
+`label`, `description`, `placeholder` and `required` are passed on, and `section` becomes a heading. `environment.ts` next to it fills in the defaults and shows mistakes before anything is sent. The window for a new server and a server's Settings tab use the same component.
+
+Only two things about the form are written in the frontend itself: the server name field, and the icons of Minecraft and Palworld (`Shared/Util.tsx`; other games get a general one). A new *kind* of input, such as a slider, would need a new `type` in `config.py` and in `EnvironmentFields.tsx`.
+
 To add a game, see [`api/games/README.md`](api/games/README.md).
 
 ### Component Overview
