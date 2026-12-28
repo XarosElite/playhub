@@ -332,7 +332,21 @@ docker compose restart api
 
 ## Backend Design Architecture
 
+### Non vibe coded
+
 <img width="954" height="868" alt="Playhub Backend Design" src="https://github.com/user-attachments/assets/39439f77-8070-4948-a696-72690cbdc65d" />
+
+### Docker version
+
+With `GAME_RUNTIME=docker`, everything runs on one machine and each game server is a container.
+
+<img width="954" height="960" alt="PlayHub on Docker: the UI calls the API, which queues jobs in Redis. The Docker Executor runs them through the Docker Proxy, and players connect to the game server container" src="docs/design-docker.svg" />
+
+### Kubernetes version
+
+With `GAME_RUNTIME=kubernetes`, each game server is a pod, and the worker asks the Kubernetes API for it instead of Docker.
+
+<img width="954" height="960" alt="PlayHub on Kubernetes: the UI calls the API, which queues jobs in Redis. The worker runs them through the Kubernetes API, and players connect to the game server pod through its Service" src="docs/design-kubernetes.svg" />
 
 ### Component Overview
 
