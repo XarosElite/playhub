@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -22,6 +23,9 @@ from sqlalchemy.orm import Session
 ADDED_COLUMNS = [
     ("servers", "status_message", "TEXT"),
 ]
+
+# Set when the image is built for a release.
+VERSION = os.environ.get("PLAYHUB_VERSION") or "dev"
 
 DB_INIT_ATTEMPTS = 15
 DB_INIT_RETRY_SECONDS = 2
@@ -74,6 +78,7 @@ def release_deleted_servers():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logger()
+    logging.info(f"PlayHub API {VERSION}")
     validate_runtime_config()
     log_auth_config()
     init_database()
@@ -82,7 +87,7 @@ async def lifespan(app: FastAPI):
     stop_monitor()
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Playhub Api", root_path="/api", lifespan=lifespan)
+    app = FastAPI(title="Playhub Api", version=VERSION, root_path="/api", lifespan=lifespan)
 
     app.add_middleware(OriginCheckMiddleware)
 

@@ -7,6 +7,16 @@ const noHorizontalScroll = async (page: import('@playwright/test').Page) => {
 };
 
 test.describe('layout', () => {
+  test('the version opens the release notes', async ({ signedInPage: page }) => {
+    await noHorizontalScroll(page);
+    await page.getByRole('button', { name: /^Version \d+\.\d+\.\d+, show release notes$/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Release notes' });
+    await expect(dialog.getByRole('heading', { name: '2.0.0' })).toBeVisible();
+    await noHorizontalScroll(page);
+    await dialog.getByRole('button', { name: 'Close release notes' }).click();
+    await expect(dialog).toBeHidden();
+  });
+
   test.use({
     seed: { servers: [
       server('a-server-with-a-really-long-name-36', { Ports: { primary_port: 10000 }, SharedWith: [] }),

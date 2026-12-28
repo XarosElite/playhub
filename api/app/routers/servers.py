@@ -370,13 +370,14 @@ def update_settings(server_id: str, body: SettingsUpdateRequest, user: RuntimeUs
         for k in set(settings) | set(server.config or {})
         if (server.config or {}).get(k) != settings.get(k)
     )
-    if not changed:
+    # A message means something went wrong, maybe while applying these very settings: let people try again.
+    if not changed and not server.status_message:
         return {"msg": {"job_id": None, "changed": []}}
 
     server.config = settings
     server.state = "updating"
     server.status_message = None
-    record_event(db, server, user.uid, "settings_updated", ", ".join(changed))
+    record_event(db, server, user.uid, "settings_updated", ", ".join(changed) or None)
     db.commit()
 
     job = enqueue_for(redis_queue, user, "tasks.gamejobs.recreate_server", server.id, server.name,

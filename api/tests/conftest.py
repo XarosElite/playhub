@@ -152,6 +152,9 @@ def _reset_module_state(monkeypatch):
         live._live.clear()
         live._history.clear()
     live._pending_since.clear()
+    live._jobless_since.clear()
+    # Every server's job exists, unless a test says otherwise (see test_live.py).
+    monkeypatch.setattr(live, "servers_with_jobs", lambda: range(1, 1000))
     monkeypatch.setattr(runtime, "_runtime", None)
     monkeypatch.setattr(auth, "settings", auth.load_settings(AUTH_ENV))
     monkeypatch.setattr(auth, "ALLOWED_EMAILS", set())

@@ -24,7 +24,7 @@ def main():
         sys.exit(f"The worker can't start: {e}")
 
     connection = redis.Redis.from_url(os.environ.get("REDIS_URL") or "redis://redis:6379/0")
-    logger.info(f"Running game servers with {game_runtime()}")
+    logger.info(f"PlayHub worker {os.environ.get('PLAYHUB_VERSION') or 'dev'}, running game servers with {game_runtime()}")
     # Job descriptions contain the arguments, and with them the games' passwords.
     worker = Worker([Queue("default", connection=connection)], connection=connection, log_job_description=False)
     worker.work()

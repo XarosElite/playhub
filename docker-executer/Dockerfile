@@ -34,4 +34,8 @@ WORKDIR /app
 COPY --from=base /install /usr/local
 COPY . .
 
+# The release this image is built for, see version.sh.
+ARG VERSION=dev
+ENV PLAYHUB_VERSION=$VERSION
+
 ENTRYPOINT ["python", "worker.py"]

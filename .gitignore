@@ -9,3 +9,6 @@ frontend/coverage/
 frontend/playwright-report/
 frontend/test-results/
 frontend/dist-e2e/
+
+# Database backups
+playhub-db-*.sql

@@ -1,5 +1,7 @@
 # Playhub 2.0
 
+[Release notes](frontend/CHANGELOG.md) · [Upgrading](#upgrading) · [Backups](#backups) · [Releases](#releases)
+
 Playhub 2.0 is a self-hosted game server manager. It runs game servers as Docker containers on one machine, or as pods in a Kubernetes cluster. It provides a web interface to deploy, monitor, and manage dedicated game servers such as Minecraft and Palworld.
 
 ## Features
@@ -51,6 +53,7 @@ Key environment variables in `.env`:
 | `POSTGRES_USER` | PostgreSQL user | `playhuber` |
 | `POSTGRES_PASSWORD` | PostgreSQL password. Choose your own before the first start: it is set when the database is created | `Blayhub` |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Where the API and the worker reach PostgreSQL | `db`, `5432` |
+| `POSTGRES_DATA` | Docker volume the database is kept in. Required with Docker Compose | `db_data` in `default.env` |
 | `REDIS_URL` | Redis used by the API and the worker | `redis://redis:6379/0` |
 | `GAME_RUNTIME` | Where game servers run: `docker`, `kubernetes` or `none` | `docker` in `default.env`, `none` if unset |
 | `COMPOSE_PROFILES` | Starts the services the runtime needs. Keep it at `${GAME_RUNTIME}` | `${GAME_RUNTIME}` |
@@ -72,12 +75,12 @@ Game servers aren't part of PlayHub's own services, so they keep running and pla
 ### With Docker Compose
 
 1. [Back up](#backups) the database and `.env`.
-2. Wait until no server is starting, stopping or updating. A job that is cut off can leave its server stuck in that state, see [below](#a-server-is-stuck).
-3. Get the new version and compare your `.env` with `default.env`, in case there are new variables:
+2. Get the new version and compare your `.env` with `default.env`, in case there are new variables. The [release notes](frontend/CHANGELOG.md) say what else to do:
    ```bash
    git pull
    git diff ORIG_HEAD HEAD -- default.env
    ```
+3. **From before 2.0.0 only:** move the database, see [below](#from-before-200-with-docker-compose).
 4. Rebuild and restart:
    ```bash
    docker compose up -d --build
@@ -86,20 +89,22 @@ Game servers aren't part of PlayHub's own services, so they keep running and pla
 
 The API adds missing tables and columns by itself when it starts. People stay signed in as long as `SESSION_SECRET` stays the same.
 
-**Don't run `docker compose down`** for this. The database has no named volume, so the next `up` would start with an empty one: your servers would keep running, but PlayHub would no longer know them. Use `docker compose stop` to stop PlayHub. Don't use `up -V` either, for the same reason. If it already happened, don't run `docker volume prune`: the old database is still in an unnamed volume.
+If the worker is busy, `up` waits until it has finished its job, which can take a few minutes.
 
-The database image is `postgres:latest`. `up --build` keeps the version you have. If you pull a new major version, it can't read the old data: dump the database first and restore the dump into the new one.
+The database is in the volume `db_data`, so `docker compose down` keeps it. `docker compose down --volumes` deletes it.
+
+PlayHub uses PostgreSQL 18. Another major version can't read its data, so don't change the version of the `db` service without dumping the database first and restoring it into the new one.
 
 ### On Kubernetes
 
 1. Back up the database.
-2. Build the three images from the same commit, and give them a tag of their own, such as the commit's SHA.
+2. Build the three images from the same release, e.g. the tag `v2.0.0`, with `--build-arg VERSION=$(./version.sh)`, and tag them with that version.
 3. Roll out the API, worker and frontend together. New versions of the API and the worker belong together.
 4. If new games were added, check that your network policy and quota allow their ports, memory and storage.
 
 A worker finishes its job before it stops, if its pod has the `terminationGracePeriodSeconds` described [below](#kubernetes).
 
-In this project's own deployment, every merge to `main` goes live by itself: `.github/workflows/mirror-to-asgard.yml` hands the commit to the private deployment repository, which builds the images and rolls them out.
+This project's own deployment does this by itself for every release, see [Releases](#releases).
 
 ### What changes for servers you already have
 
@@ -112,15 +117,15 @@ Nothing, until someone changes one of the server's settings and saves. PlayHub t
 
 If a server can't start with its new settings, PlayHub goes back to the old ones.
 
-### A server is stuck
+### From before 2.0.0, with Docker Compose
 
-If a job was cut off, its server can stay on starting, stopping, restarting or updating, and PlayHub refuses everything but deleting it. **Don't delete it, that removes the world.** Mark it as stopped instead; PlayHub corrects that within seconds if it is running:
+The database used to be in an unnamed volume, which `docker compose down` followed by `up` left behind. Move it into its own volume once, after `git pull` and before starting the new version:
 
 ```bash
-docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' <<'EOF'
-UPDATE servers SET state = 'exited' WHERE name = 'my-server';
-EOF
+./move-database.sh
 ```
+
+It stops PlayHub (not the game servers), saves the database to a file, starts it in the new volume, checks that every row is there, and adds `POSTGRES_DATA=db_data` to `.env`. Until then, Compose refuses to start with a message that `POSTGRES_DATA` is missing. Don't just add the line yourself: PlayHub would start with an empty database. The old volume isn't deleted.
 
 ### From a version without `GAME_RUNTIME`
 
@@ -146,7 +151,7 @@ PlayHub makes no backups. **Deleting a server in PlayHub deletes its world.**
 | What | Docker | Kubernetes |
 | --- | --- | --- |
 | Worlds, mods and the game's own files, one volume per server | Docker volume `playhub-<server name>-data` | PersistentVolumeClaim `gs-<server id>` in `KUBE_NAMESPACE` |
-| Users, servers, settings, shares, activity | PostgreSQL, in an unnamed Docker volume | the PostgreSQL you deployed |
+| Users, servers, settings, shares, activity | PostgreSQL, in the volume `db_data` | the PostgreSQL you deployed |
 | Configuration and secrets | `.env` | your manifests and Secrets |
 | Redis | only jobs, no backup needed | only jobs, no backup needed |
 
@@ -433,6 +438,49 @@ In production mode, the frontend is compiled and served through a light Nginx im
 
 ---
 
+## Releases
+
+PlayHub has version numbers such as `2.1.0`. The current one is at the top of the page; click it to read what changed in each version. Each version is also a [GitHub release](https://github.com/XarosElite/playhub/releases).
+
+<img width="954" height="720" alt="Branches are merged into a release branch. Merging the release branch into main tags the version, publishes its notes on GitHub, builds the images with that version and deploys them" src="docs/design-releases.svg" />
+
+### Version numbers
+
+| Change | Example | When |
+| --- | --- | --- |
+| Last number | `2.0.0` to `2.0.1` | only fixes |
+| Middle number | `2.0.1` to `2.1.0` | new features or games |
+| First number | `2.1.0` to `3.0.0` | people who host PlayHub have to do something when upgrading |
+
+The version is written in one place: the first `## ` heading of [`frontend/CHANGELOG.md`](frontend/CHANGELOG.md), above that version's release notes. `./version.sh` reads it, and so does everything else.
+
+### Making a release
+
+`main` only holds releases, because everything merged there goes live. Work happens in release branches.
+
+1. **Start.** Make the branch `release/2.1.0` from `main`, and add the new version at the top of the release notes:
+   ```markdown
+   ## 2.1.0 (unreleased)
+
+   ### New
+
+   - What people will notice, one line each
+   ```
+2. **Work.** Make a branch for each feature or fix, with a pull request into `release/2.1.0`. Add a line to the release notes if people will notice the change.
+3. **Release.** Replace `unreleased` with the date, e.g. `2027-01-31`, and open a pull request from `release/2.1.0` into `main`. The check "Version and release notes" fails if the branch and version don't match, the date or notes are missing, or that version is already out.
+4. **Merge.** The rest happens by itself:
+   - `.github/workflows/release.yml` makes the tag `v2.1.0` and the GitHub release with the notes, then hands the commit to the private deployment repository.
+   - That builds the `api`, `frontend` and `docker-executer` images with the tag `2.1.0`, and points the cluster at them.
+   - PlayHub shows `v2.1.0` at the top. The API's docs and the logs of the API and the worker name it too.
+
+**An urgent fix** is a release as well, just a small one: `release/2.0.1` from `main`. Merge `main` into any other open release branch afterwards, so the fix is in there too.
+
+**Going back** to an older version is done in the deployment repository, by pointing it at that version's images again. A version number is never used twice.
+
+With Docker Compose, `git checkout v2.1.0` gets a version, and [Upgrading](#upgrading) explains the rest. `main` is always the latest release.
+
+---
+
 ## Testing
 
 Every part of PlayHub has automated tests. Run them all in Docker (nothing touches your running stack or game servers):
@@ -479,7 +527,7 @@ docker compose logs -f
 docker compose logs -f api
 docker compose logs -f docker-executer   # with GAME_RUNTIME=docker
 
-# Stop PlayHub, but not the game servers. Don't use "down": it loses the database, see Upgrading
+# Stop PlayHub, but not the game servers
 docker compose stop
 
 # Restart a single service
