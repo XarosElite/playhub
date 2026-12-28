@@ -9,5 +9,6 @@ Each `<game type>.yaml` here is one game. PlayHub picks it up when the API start
 5. **Files.** If the image has no env vars for a setting, `setup` writes it to the game's config before each start. It must work on the first start and every later one, for any value (quotes, spaces, `$`, `&`, `/`), and when a setting is emptied again.
 6. **Resources.** What the game really uses, with some room; both `memory_request` and `memory_limit`. `storage` if the installed game and its worlds need more than about 5 GB.
 7. **Try it for real:** `./try-game.sh <game type> --restart`, then again with `--set` for a few settings, and look with `--exec` or the log whether the game took them over.
+8. **Icon (optional).** A square PNG of about 96 pixels, or an SVG, at `frontend/src/assets/games/<game type>.png`. Use the game's own, from Steam or its website. Icons belong to the games' owners.
 
 Games that can't be downloaded without an account that owns them get fields for the Steam login and a `note` that says so.
