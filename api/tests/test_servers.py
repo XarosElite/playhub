@@ -608,6 +608,14 @@ class TestSettings:
         assert row.config["MAX_PLAYERS"] == 40
         assert events(db)[-1] == ("settings_updated", alice.uid, "Game Mode, Max Players")
 
+    def test_unchanged_settings_can_be_saved_again_after_a_failure(self, client, alice, running_server, queue, set_state,
+                                                                   get_server_row):
+        set_state("mc1", "running", status_message="Failed to apply settings: boom")
+        environment = client.get("/servers/mc1/settings", headers=alice.headers).json()["msg"]["environment"]
+        response = client.put("/servers/mc1/settings", headers=alice.headers, json={"environment": environment})
+        assert response.json() == {"msg": {"job_id": queue.last.id, "changed": []}}
+        assert (get_server_row("mc1").state, get_server_row("mc1").status_message) == ("updating", None)
+
     def test_unchanged_settings_do_nothing(self, client, alice, running_server, queue, get_server_row):
         jobs_before = len(queue.jobs)
         response = client.put("/servers/mc1/settings", headers=alice.headers,

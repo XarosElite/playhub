@@ -21,6 +21,7 @@ import { AuthContext } from "../Store/AuthStore";
 import { ServerStoreContext } from "../Store/ServerStore";
 import { page } from "../Shared/motion";
 import { celebrateAt } from "../Shared/celebrate";
+import ReleaseNotes from "../Shared/Components/ReleaseNotes";
   
 const navLinks = [
   { id: 'dashboard', icon: IconHome2, label: 'Dashboard', link: '/' },
@@ -105,6 +106,7 @@ const Main = observer(() => {
               <Burger opened={mobileOpened} onClick={toggleMobile} hiddenFrom="md" size="md" />
               <Burger opened={desktopOpened} onClick={toggleDesktop} visibleFrom="md" size="md" />
               <Image src={darkMode ? bannerDark : bannerLight} className={classes.logo}/>
+              <ReleaseNotes />
             </Group>
             <Menu position="bottom-end" shadow="md" width={240}>
               <Menu.Target>

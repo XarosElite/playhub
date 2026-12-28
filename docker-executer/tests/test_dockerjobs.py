@@ -22,14 +22,14 @@ def api_error(explanation):
 
 class TestRunKwargs:
     def test_further_ports_and_command(self):
-        kwargs = _run_kwargs("s", {**spec(), "protocol": "both", "command": ["sh", "-c", "x"], "ports": [
+        kwargs = _run_kwargs(SID, "s", {**spec(), "protocol": "both", "command": ["sh", "-c", "x"], "ports": [
             {"name": "query", "port": 10001, "internal_port": 27015, "protocol": "udp"}]})
         assert kwargs["ports"] == {"25565/tcp": "10000", "25565/udp": "10000", "27015/udp": "10001"}
         # The image's own command would otherwise be added to the entrypoint.
         assert (kwargs["entrypoint"], kwargs["command"]) == (["sh", "-c", "x"], [])
 
     def test_jobs_queued_before_games_could_have_several_ports(self):
-        assert _run_kwargs("s", spec())["ports"] == {"25565/tcp": "10000"}
+        assert _run_kwargs(SID, "s", spec())["ports"] == {"25565/tcp": "10000"}
 
 
 class TestErrorMessage:
@@ -52,6 +52,42 @@ def test_volume_names():
     assert docker_backend._volumes("mc1", None) is None
 
 
+class TestInterruptedUpdate:
+    """A worker was killed after renaming the old container and before making the new one."""
+
+    @pytest.fixture
+    def left_behind(self, add_server, docker_fake):
+        add_server(state="exited")
+        mounts = [{"Name": "playhub-mc1-data", "Destination": "/data"}]
+        labels = {"playhub.server-id": "1"}
+        docker_fake.containers.add("mc1-replaced-1700000000", status="exited", labels=labels)
+        return docker_fake.containers.add("mc1-replaced-1800000000", status="exited", mounts=mounts, labels=labels)
+
+    @pytest.mark.parametrize("job", [jobs.start_server, jobs.restart_server])
+    def test_start_brings_the_latest_container_back(self, left_behind, server_row, docker_fake, job):
+        assert job(SID, "mc1") == "Finished"
+        assert docker_fake.containers.by_name["mc1"] is left_behind
+        assert left_behind.status == "running"
+        assert (server_row()["state"], server_row()["container_id"]) == ("running", left_behind.id)
+
+    def test_new_settings_keep_the_world(self, left_behind, server_row, docker_fake):
+        assert jobs.recreate_server(SID, "mc1", spec()) == "Finished"
+        assert docker_fake.containers.runs[0]["volumes"] == {"playhub-mc1-data": {"bind": "/data", "mode": "rw"}}
+        assert server_row()["container_id"] == docker_fake.containers.by_name["mc1"].id
+
+    @pytest.mark.parametrize("name, labels", [
+        ("mc1-replaced-1800000000", {}),                             # not known to be this server's
+        ("mc1-replaced-1800000000", {"playhub.server-id": "2"}),
+        ("other-replaced-1800000000", {"playhub.server-id": "1"}),
+    ])
+    def test_other_containers_are_left_alone(self, add_server, server_row, docker_fake, name, labels):
+        add_server(state="exited")
+        docker_fake.containers.add(name, status="exited", labels=labels)
+        with pytest.raises(docker.errors.NotFound):
+            jobs.start_server(SID, "mc1")
+        assert list(docker_fake.containers.by_name) == [name]
+
+
 # ---------------------------------------------------------------------------
 # create_server
 # ---------------------------------------------------------------------------
@@ -62,7 +98,7 @@ class TestCreate:
         [run] = docker_fake.containers.runs
         assert run == {
             "image": IMAGE, "name": "mc1", "ports": PORTS, "environment": ENV,
-            "volumes": {"playhub-mc1-data": {"bind": "/data", "mode": "rw"}}, "detach": True,
+            "volumes": {"playhub-mc1-data": {"bind": "/data", "mode": "rw"}}, "detach": True, "labels": {"playhub.server-id": "1"},
             "healthcheck": {"test": ["NONE"]},
         }
         row = server_row()

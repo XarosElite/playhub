@@ -1,0 +1,69 @@
+# Runs when a release branch is merged into main: tags the version, publishes its
+# release notes on GitHub, and hands the commit to the private AsgardHomelabOps/playhub
+# repo, which builds the images with that version and deploys them on its own runners.
+# Runs on GitHub-hosted runners only, and never for pull requests.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Tag and release notes
+    if: github.repository == 'XarosElite/playhub'   # never in forks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0              # with tags
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(./version.sh --check)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if released=$(git rev-parse -q --verify "refs/tags/v$version^{commit}"); then
+            [ "$released" = "$GITHUB_SHA" ] && { echo "v$version is already tagged"; exit 0; }
+            echo "::error::$version was already released from $released, so this commit isn't deployed. Use a release branch with a new version"
+            exit 1
+          fi
+          ./version.sh --notes > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "PlayHub $version" --notes-file "$RUNNER_TEMP/notes.md"
+
+  deploy:
+    name: Mirror to Asgard
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.ASGARD_MIRROR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0              # full history: a shallow clone can't be pushed
+          persist-credentials: false
+
+      - name: Push main to the mirror's upstream branch
+        run: |
+          git push --force \
+            "https://x-access-token:${TOKEN}@github.com/AsgardHomelabOps/playhub.git" \
+            "${GITHUB_SHA}:refs/heads/upstream"
+
+      - name: Start the build
+        env:
+          GH_TOKEN: ${{ secrets.ASGARD_MIRROR_TOKEN }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          gh api repos/AsgardHomelabOps/playhub/dispatches \
+            -f event_type=upstream-main -f "client_payload[sha]=${GITHUB_SHA}" -f "client_payload[version]=${VERSION}"

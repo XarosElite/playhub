@@ -48,7 +48,9 @@ services:
       - .env
     environment:
       DOCKER_HOST: tcp://docker-proxy:2375
-    depends_on: [redis, docker-proxy]
+    depends_on: [db, redis, docker-proxy]
+    # Lets the worker finish its job when it is stopped or replaced. It stops at once if it has none.
+    stop_grace_period: 930s
   redis:
     image: redis:7
     container_name: redis_queue
@@ -58,7 +60,8 @@ services:
     volumes:
       - redis_data:/data
   db:
-    image: postgres:latest
+    # A new major version can't read the old one's data: see "Upgrading" in the README.
+    image: postgres:18
     restart: always
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -68,8 +71,8 @@ services:
       timeout: 5s
     env_file:
       - .env
-    # volumes:
-    #   - pgdata:/var/lib/postgresql/data 
+    volumes:
+      - ${POSTGRES_DATA:?Upgrading from before 2.0.0? Run ./move-database.sh first. New installation? Copy default.env}:/var/lib/postgresql
     ports:
       - "5433:5432"
   # Limited access to the Docker daemon for the API and the worker. Never publish
@@ -92,4 +95,5 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
 volumes:
+  db_data:
   redis_data:

@@ -1,6 +1,7 @@
 """Runs each game server as a container, named after the server, on one Docker host."""
 import logging
 import os
+import re
 import time
 
 import docker
@@ -12,6 +13,7 @@ logger = logging.getLogger("rq.worker")
 # How long to wait for a game to save and shut down before Docker kills it.
 # Big worlds take a while to save. A game that is done sooner stops sooner.
 STOP_TIMEOUT_SECONDS = 120
+SERVER_LABEL = "playhub.server-id"
 
 
 def volume_name(name):
@@ -25,12 +27,12 @@ def _volumes(name, data_path):
     return {volume_name(name): {"bind": data_path, "mode": "rw"}}
 
 
-def _run_kwargs(name, spec):
+def _run_kwargs(server_id, name, spec):
     published = {}
     for entry in [spec, *spec.get("ports", [])]:
         for protocol in protocols(entry):
             published[f"{entry['internal_port']}/{protocol}"] = str(entry["port"]) if entry["port"] else None
-    kwargs = dict(image=spec["image"], name=name, environment=spec["env"], detach=True, ports=published,
+    kwargs = dict(image=spec["image"], name=name, labels={SERVER_LABEL: str(server_id)}, environment=spec["env"], detach=True, ports=published,
                   # PlayHub doesn't use the images' health checks, and LinuxGSM's can start a second copy of a game
                   # that is still starting. Kubernetes ignores them too.
                   healthcheck={"test": ["NONE"]})
@@ -57,12 +59,29 @@ class DockerBackend:
             return str(e.explanation)
         return str(e) or type(e).__name__
 
+    def _get(self, server_id, name):
+        """
+        The server's container. If a worker was killed in the middle of recreate(),
+        the old container may still have its temporary name: gives it its own back.
+        """
+        try:
+            return self.client.containers.get(name)
+        except docker.errors.NotFound:
+            replaced = [c for c in self.client.containers.list(all=True, filters={"label": f"{SERVER_LABEL}={server_id}"})
+                        if re.fullmatch(re.escape(name) + r"-replaced-[0-9]+", c.name)]
+            if not replaced:
+                raise
+            container = max(replaced, key=lambda c: int(c.name.rsplit("-", 1)[1]))
+            logger.warning(f"Restoring {container.name}, left by an interrupted job")
+            container.rename(name)
+            return container
+
     def create(self, server_id, name, spec) -> str:
         try:
             self.client.containers.get(name).remove(force=True)
         except docker.errors.NotFound:
             pass
-        container = self.client.containers.run(volumes=_volumes(name, spec["data_path"]), **_run_kwargs(name, spec))
+        container = self.client.containers.run(volumes=_volumes(name, spec["data_path"]), **_run_kwargs(server_id, name, spec))
         return container.id
 
     def recreate(self, server_id, name, spec) -> str:
@@ -74,7 +93,7 @@ class DockerBackend:
         """
         client = self.client
         try:
-            old = client.containers.get(name)
+            old = self._get(server_id, name)
         except docker.errors.NotFound:
             return self.create(server_id, name, spec)
 
@@ -82,7 +101,7 @@ class DockerBackend:
         data_path = spec["data_path"]
         mounts = old.attrs.get("Mounts") or []
         has_named_volume = any(m.get("Name") == volume_name(name) for m in mounts)
-        run_kwargs = _run_kwargs(name, spec)
+        run_kwargs = _run_kwargs(server_id, name, spec)
         if data_path and (has_named_volume or not mounts):
             run_kwargs["volumes"] = _volumes(name, data_path)
         elif mounts:
@@ -122,14 +141,19 @@ class DockerBackend:
             logger.warning(f"Could not remove replaced container {backup_name}: {e}")
         return new.id
 
-    def start(self, server_id, name):
-        self.client.containers.get(name).start()
+    # start() and restart() return the container's id, in case an interrupted job didn't get to save it.
+    def start(self, server_id, name) -> str:
+        container = self._get(server_id, name)
+        container.start()
+        return container.id
 
     def stop(self, server_id, name):
         self.client.containers.get(name).stop(timeout=STOP_TIMEOUT_SECONDS)
 
-    def restart(self, server_id, name):
-        self.client.containers.get(name).restart(timeout=STOP_TIMEOUT_SECONDS)
+    def restart(self, server_id, name) -> str:
+        container = self._get(server_id, name)
+        container.restart(timeout=STOP_TIMEOUT_SECONDS)
+        return container.id
 
     def delete(self, server_id, name):
         try:

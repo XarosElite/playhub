@@ -14,6 +14,7 @@ class FakeContainer:
         self.status = status
         self.attrs = {"Mounts": mounts if mounts is not None else []}
         self.run_kwargs = run_kwargs
+        self.labels = run_kwargs.get("labels") or {}
         self.fail = {}  # operation -> exception
 
     def _maybe_fail(self, operation):
@@ -77,6 +78,10 @@ class FakeContainers:
             return self.by_name[name]
         raise docker.errors.NotFound(f"No such container: {name}")
 
+    def list(self, all=False, filters=None):
+        key, value = filters["label"].split("=")
+        return [c for c in self.by_name.values() if c.labels.get(key) == value and (all or c.status == "running")]
+
     def run(self, **kwargs):
         self.runs.append(kwargs)
         self.on_run()
@@ -89,6 +94,7 @@ class FakeContainers:
         mounts = [{"Name": vol, "Destination": spec["bind"]} for vol, spec in (kwargs.get("volumes") or {}).items()]
         container = FakeContainer(self._docker, name, mounts=mounts)
         container.run_kwargs = kwargs
+        container.labels = kwargs.get("labels") or {}
         self.by_name[name] = container
         if self.start_error:
             container.status = "created"

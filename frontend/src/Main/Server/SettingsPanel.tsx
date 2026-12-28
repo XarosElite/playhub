@@ -52,14 +52,14 @@ const SettingsPanel: React.FC<{ server: TopLevelServerType; onSaved: () => void 
         setSaving(true);
         GameServerApi.updateSettings(server.Name, values.environment)
             .then(result => {
-                if (result.changed.length === 0) {
+                if (result.job_id === null) {
                     notifications.show({ title: server.Name, message: 'No changes to apply.', color: 'gray' });
                     return;
                 }
                 form.resetDirty(values);
                 notifications.show({
                     title: server.Name,
-                    message: `Applying ${result.changed.join(', ')}. The server restarts with the new settings.`,
+                    message: `Applying ${result.changed.join(', ') || 'the settings'}. The server restarts with the new settings.`,
                     color: 'green',
                 });
                 onSaved();
@@ -106,7 +106,8 @@ const SettingsPanel: React.FC<{ server: TopLevelServerType; onSaved: () => void 
                     <Button variant="subtle" disabled={!form.isDirty() || saving} onClick={() => form.reset()}>
                         Discard changes
                     </Button>
-                    <Button type="submit" loading={saving} disabled={!form.isDirty() || busy}>
+                    {/* After a problem the same settings can be saved again, as they may not have been applied. */}
+                    <Button type="submit" loading={saving} disabled={!(form.isDirty() || server.StatusMessage) || busy}>
                         Save settings
                     </Button>
                 </Group>

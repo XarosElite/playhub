@@ -146,6 +146,81 @@ class TestReconcile:
         assert system_events() == []
 
 
+class TestInterruptedJobs:
+    """Servers whose job is gone, e.g. because the worker was killed."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        class Clock:
+            now = 1000.0
+        monkeypatch.setattr(live.time, "monotonic", lambda: Clock.now)
+        return Clock
+
+    @pytest.fixture
+    def settle(self, clock, monkeypatch):
+        """Polls until the server has been without a job for long enough."""
+        monkeypatch.setattr(live, "servers_with_jobs", set)
+
+        def settle():
+            live.poll_once()
+            clock.now += live.INTERRUPTED_GRACE_SECONDS
+            live.poll_once()
+        return settle
+
+    @pytest.mark.parametrize("doing, container, state, advice", [
+        ("starting", "running", "running", None),
+        ("starting", "exited", "exited", "Start it to try again"),
+        ("starting", None, "failed", "Save its settings to try again"),
+        ("restarting", "exited", "exited", "Start it to try again"),
+        ("stopping", "exited", "exited", None),
+        ("stopping", "running", "running", None),
+        ("updating", "running", "running", "Save its settings to try again"),
+        ("updating", "exited", "exited", "Save its settings to try again"),
+        ("updating", None, "failed", "Save its settings to try again"),
+    ])
+    def test_gets_the_state_it_is_in(self, add_server, docker_fake, row, system_events, settle,
+                                     doing, container, state, advice):
+        add_server(state=doing)
+        if container:
+            docker_fake.add_container("mc1", id="cid-mc1", status=container)
+        settle()
+        interrupted = f"PlayHub was interrupted while {doing} this server"
+        assert (row().state, row().status_message) == (state, advice and f"{interrupted}. {advice}")
+        assert system_events() == [("failed", None, interrupted)]
+        live.poll_once()
+        assert row().state == state
+        assert len(system_events()) == 1
+
+    def test_a_job_that_appears_in_time_is_waited_for(self, add_server, row, clock, monkeypatch):
+        server_id = add_server(state="starting")
+        jobs = set()
+        monkeypatch.setattr(live, "servers_with_jobs", lambda: jobs)
+        live.poll_once()
+        clock.now += live.INTERRUPTED_GRACE_SECONDS - 1
+        jobs.add(server_id)
+        live.poll_once()
+        jobs.clear()
+        clock.now += 5
+        live.poll_once()  # the time without a job starts again
+        assert row().state == "starting"
+
+    def test_nothing_is_decided_while_redis_is_down(self, add_server, row, clock, monkeypatch):
+        def down():
+            raise ConnectionError("redis is down")
+        add_server(state="starting")
+        monkeypatch.setattr(live, "servers_with_jobs", down)
+        for _ in range(3):
+            live.poll_once()
+            clock.now += 100
+        assert row().state == "starting"
+
+    def test_redis_is_only_asked_when_a_server_waits(self, add_server, docker_fake, monkeypatch):
+        add_server()
+        docker_fake.add_container("mc1", id="cid-mc1", status="running")
+        monkeypatch.setattr(live, "servers_with_jobs", lambda: pytest.fail("asked"))
+        live.poll_once()
+
+
 class TestStats:
     def test_cpu_memory_and_uptime(self, add_server, docker_fake):
         server_id = add_server()

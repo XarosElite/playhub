@@ -2,10 +2,28 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
 
 jobs:
+  version:
+    name: Version and release notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # with tags
+      - run: ./version.sh
+      # Only releases go to main, because everything merged there goes live.
+      - name: Ready to be released
+        if: github.base_ref == 'main'
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          version=$(./version.sh --check)
+          [ "$BRANCH" = "release/$version" ] || { echo "::error::Merge into a release branch. Only release/$version can go to main, not $BRANCH"; exit 1; }
+          ! git rev-parse -q --verify "refs/tags/v$version" || { echo "::error::$version is already released. Start a new version in frontend/CHANGELOG.md"; exit 1; }
+
   api:
     name: API (pytest, Postgres)
     runs-on: ubuntu-latest

@@ -3,12 +3,17 @@ The API with a real RQ queue (on fakeredis): jobs are enqueued the way the
 worker expects to receive them, and status polling reads real
 RQ job state.
 """
+import time
+
 import fakeredis
 import pytest
 from rq import Queue, SimpleWorker
+from rq.executions import Execution
 from rq.job import Job, JobStatus
+from rq.registry import StartedJobRegistry
 
 import app.depenencies as deps
+from app.internal.jobs import servers_with_jobs
 
 
 @pytest.fixture
@@ -125,6 +130,34 @@ def test_a_failing_job_is_reported_failed(rq_client, alice, rq_queue, redis, mon
     job_id = create(rq_client, alice)
     SimpleWorker([rq_queue], connection=redis).work(burst=True)
     assert rq_client.get(f"/job/{job_id}", headers=alice.headers).json() == {"msg": {"status": 4}}
+
+
+class TestServersWithJobs:
+    @pytest.fixture(autouse=True)
+    def _queue(self, rq_queue, monkeypatch):
+        monkeypatch.setattr(deps, "redis_queue", rq_queue)
+
+    def claim(self, redis, rq_queue, job, ttl):
+        """What a worker does when it takes a job, and again every so often while it runs."""
+        rq_queue.remove(job)
+        with redis.pipeline() as pipeline:
+            Execution.create(job, ttl, pipeline)
+            pipeline.execute()
+        redis.zadd(StartedJobRegistry(queue=rq_queue).key,
+                   {key: time.time() + ttl for key in redis.zrange(StartedJobRegistry(queue=rq_queue).key, 0, -1)})
+
+    def test_waiting(self, rq_queue):
+        rq_queue.enqueue("tasks.gamejobs.stop_server", 7, "mc7")
+        rq_queue.enqueue("tasks.jobs.goob")  # some other tool's
+        assert servers_with_jobs() == {7}
+
+    @pytest.mark.parametrize("ttl, busy", [(90, {7}), (-5, set())])
+    def test_being_worked_on(self, redis, rq_queue, ttl, busy):
+        self.claim(redis, rq_queue, rq_queue.enqueue("tasks.gamejobs.stop_server", 7, "mc7"), ttl)
+        assert servers_with_jobs() == busy
+
+    def test_nothing(self):
+        assert servers_with_jobs() == set()
 
 
 def test_default_queue_connection():
