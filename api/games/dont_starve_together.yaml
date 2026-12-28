@@ -1,0 +1,703 @@
+# LinuxGSM installs the game into /data and starts one process, which is the
+# world above ground. Caves are a second process (a "shard") with a port of its
+# own, started and stopped along with the first by the script written in `setup`.
+# Settings are in cluster.ini, server.ini and, as Lua, worldgenoverride.lua,
+# which the game reads at every start and writes itself whenever it saves.
+name: Don't Starve Together
+category: Survival & Sandbox
+note: >-
+  Needs a free server token from the Klei account of someone who owns the game: open
+  https://accounts.klei.com/account/game/servers?game=DontStarveTogether, enter any name,
+  click Add New Server and copy the token. The first start downloads about 3 GB
+image: ghcr.io/gameservermanagers/gameserver:dst
+internal_port: 10999
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: caves, port: 10998, protocol: udp, env: CAVES_PORT}
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 4Gi
+  storage: 12Gi
+linuxgsm:
+  # Nothing from the env here: LinuxGSM's hourly update check doesn't have it.
+  config: |
+    [ ! -f /data/serverfiles/bin/playhub-start.sh ] || executable="./playhub-start.sh"
+setup: |
+  cluster=/data/.klei/DoNotStarveTogether/Cluster_$SAVE_SLOT
+  mkdir -p "$cluster/Master" "$cluster/Caves"
+  touch "$cluster/cluster_token.txt" && chmod 600 "$cluster/cluster_token.txt"
+  printf %s "$CLUSTER_TOKEN" | tr -d '[:space:]' > "$cluster/cluster_token.txt"
+
+  ini() { ph_ini "$cluster/cluster.ini" "$@"; }
+  ini GAMEPLAY game_mode survival
+  ini GAMEPLAY max_players "$MAX_PLAYERS"
+  ini GAMEPLAY pvp "$PVP"
+  ini GAMEPLAY pause_when_empty "$PAUSE_WHEN_EMPTY"
+  ini GAMEPLAY vote_enabled "$VOTE_ENABLED"
+  ini MISC max_snapshots "$MAX_SNAPSHOTS"
+  ini NETWORK cluster_name "$SERVER_NAME"
+  ini NETWORK cluster_description "$SERVER_DESCRIPTION"
+  ini NETWORK cluster_password "$SERVER_PASSWORD"
+  ini NETWORK tick_rate "$TICK_RATE"
+  ini STEAM steam_group_id "${STEAM_GROUP_ID:-0}"
+  ini STEAM steam_group_only "$STEAM_GROUP_ONLY"
+  ini STEAM steam_group_admins "$STEAM_GROUP_ADMINS"
+  # The two worlds only talk to each other inside the container.
+  ini SHARD shard_enabled "$CAVES"
+  ini SHARD bind_ip 127.0.0.1
+  ini SHARD master_ip 127.0.0.1
+  ini SHARD master_port 10888
+  ini SHARD cluster_key "$(tr -dc A-Za-z0-9 < /dev/urandom | head -c 24)"
+
+  ph_ini "$cluster/Master/server.ini" NETWORK server_port "$GAME_PORT"
+  ph_ini "$cluster/Master/server.ini" SHARD is_master true
+  ph_ini "$cluster/Master/server.ini" STEAM authentication_port 8766
+  ph_ini "$cluster/Master/server.ini" STEAM master_server_port 27016
+  ph_ini "$cluster/Caves/server.ini" NETWORK server_port "$CAVES_PORT"
+  ph_ini "$cluster/Caves/server.ini" SHARD is_master false
+  ph_ini "$cluster/Caves/server.ini" SHARD name Caves
+  ph_ini "$cluster/Caves/server.ini" STEAM authentication_port 8767
+  ph_ini "$cluster/Caves/server.ini" STEAM master_server_port 27017
+
+  printf '%s\n' "$ADMIN_IDS" | tr -cs 'A-Za-z0-9_\n' '\n' | sed '/^$/d' > "$cluster/adminlist.txt"
+
+  # The world. The game keeps the last value of a setting that is missing here,
+  # so all of them are always written, also those of the play style.
+  spawnmode=fixed ghostenabled=always portalresurection=none ghostsanitydrain=always resettime=default
+  basicresource_regrowth=none temperaturedamage=default hunger=default darkness=default
+  lessdamagetaken=none healthpenalty=always
+  day=default hounds=default wildfires=default shadowcreatures=default brightmarecreatures=default
+  case "$PLAYSTYLE" in
+      relaxed)
+          ghostsanitydrain=none portalresurection=always temperaturedamage=nonlethal hunger=nonlethal
+          darkness=nonlethal lessdamagetaken=always healthpenalty=none wildfires=never hounds=rare
+          resettime=none shadowcreatures=rare brightmarecreatures=rare ;;
+      endless) portalresurection=always basicresource_regrowth=always resettime=none ghostsanitydrain=none ;;
+      wilderness)
+          spawnmode=scatter basicresource_regrowth=always ghostenabled=none ghostsanitydrain=none
+          resettime=none ;;
+      lightsout) day=onlynight ;;
+  esac
+  [ "$DAY_LENGTH" = default ] || day=$DAY_LENGTH
+  [ "$HOUNDS" = default ] || hounds=$HOUNDS
+  [ "$WILDFIRES" = default ] || wildfires=$WILDFIRES
+  [ "$SHADOW_CREATURES" = default ] || shadowcreatures=$SHADOW_CREATURES
+  specialevent=none
+  [ "$EVENT" != default ] || specialevent=default
+
+  set_lua() { printf '    ["%s"] = "%s",\n' "$1" "$2"; }
+  # Only counts when the world is made. Left out, it is up to the type of world.
+  set_new() { [ "$2" = default ] || set_lua "$1" "$2"; }
+  both_worlds() {
+      set_lua world_size "$WORLD_SIZE"
+      set_lua branching "$WORLD_BRANCHES"
+      set_lua loop "$WORLD_LOOPS"
+      set_new touchstone "$TOUCH_STONES"
+      set_new boons "$FAILED_SURVIVORS"
+      set_new berrybush "$BERRY_BUSHES"
+      set_lua weather "$RAIN"
+      set_lua regrowth "$REGROWTH"
+      set_lua spiders_setting "$SPIDERS"
+      set_lua season_start "$SEASON_START"
+      set_lua autumn "$AUTUMN"
+      set_lua winter "$WINTER"
+      set_lua spring "$SPRING"
+      set_lua summer "$SUMMER"
+      set_lua beefaloheat "$BEEFALO_MATING"
+      set_lua krampus "$KRAMPUS"
+      set_lua extrastartingitems "$EXTRA_STARTING_ITEMS"
+      set_lua spawnprotection "$SPAWN_PROTECTION"
+      set_lua dropeverythingondespawn "$DROP_ON_LEAVE"
+      for name in spawnmode ghostenabled portalresurection ghostsanitydrain resettime basicresource_regrowth \
+          temperaturedamage hunger darkness lessdamagetaken healthpenalty day shadowcreatures \
+          brightmarecreatures specialevent; do
+          eval "set_lua $name \"\$$name\""
+      done
+      for name in crow_carnival hallowed_nights winters_feast year_of_the_gobbler year_of_the_varg \
+          year_of_the_pig year_of_the_carrat year_of_the_beefalo year_of_the_catcoon year_of_the_bunnyman \
+          year_of_the_dragonfly year_of_the_snake year_of_the_knight; do
+          set_lua $name "$([ "$EVENT" = $name ] && echo enabled || echo default)"
+      done
+  }
+  world() {  # world FOLDER WORLDGEN_PRESET SETTINGS_PRESET, with its own settings on stdin
+      {
+          printf 'return {\n  override_enabled = true,\n  worldgen_preset = "%s",\n  settings_preset = "%s",\n' "$2" "$3"
+          printf '  overrides = {\n'
+          both_worlds
+          cat
+          printf '  },\n}\n'
+      } > "$cluster/$1/worldgenoverride.lua"
+  }
+  forest=SURVIVAL_TOGETHER cave=DST_CAVE
+  [ "$WORLD_TYPE" != plus ] || forest=SURVIVAL_DEFAULT_PLUS cave=DST_CAVE_PLUS
+  {
+      set_lua hounds "$hounds"
+      set_lua wildfires "$wildfires"
+      set_lua lightning "$LIGHTNING"
+      set_lua frograin "$FROG_RAIN"
+      set_lua meteorshowers "$METEORS"
+      set_lua hunt "$HUNTS"
+      set_lua rifts_enabled "$RIFTS"
+      set_lua deerclops "$DEERCLOPS"
+      set_lua bearger "$BEARGER"
+      set_lua goosemoose "$GOOSEMOOSE"
+      set_lua antliontribute "$ANTLION"
+      set_new beefalo "$BEEFALO"
+  } | world Master $forest SURVIVAL_TOGETHER
+  {
+      set_lua wormattacks "$WORM_ATTACKS"
+      set_lua earthquakes "$EARTHQUAKES"
+      set_lua rifts_enabled_cave "$RIFTS"
+  } | world Caves $cave DST_CAVE
+
+  mods=$(printf %s "$MODS" | tr -cs 0-9 ' ')
+  for id in $mods; do echo "ServerModSetup(\"$id\")"; done > /data/serverfiles/mods/dedicated_server_mods_setup.lua
+  {
+      echo 'return {'
+      for id in $mods; do echo "  [\"workshop-$id\"] = { enabled = true },"; done
+      echo '}'
+  } > "$cluster/Master/modoverrides.lua"
+  cat "$cluster/Master/modoverrides.lua" > "$cluster/Caves/modoverrides.lua"
+
+  # LinuxGSM starts this in place of the game, with the game's folder as the current one.
+  {
+      printf '#!/bin/bash\n# Written by PlayHub at every start.\ncluster=Cluster_%s\ncaves=%s\n' "$SAVE_SLOT" "$CAVES"
+      cat <<'EOF'
+  shard() {
+      ./dontstarve_dedicated_server_nullrenderer -persistent_storage_root /data/.klei \
+          -conf_dir DoNotStarveTogether -cluster "$cluster" -shard "$1"
+  }
+  if [ "$caves" = true ]; then
+      set -m  # a process group of its own, as LinuxGSM's Ctrl+C would not reach it
+      (
+          trap 'stop=1' INT
+          while [ -z "$stop" ]; do
+              shard Caves
+              [ -n "$stop" ] || sleep 10
+          done
+      ) < /dev/null > /data/log/console/caves-console.log 2>&1 &
+      caves_group=$!
+      set +m
+  fi
+  trap : INT
+  shard Master
+  if [ -n "$caves_group" ]; then
+      kill -INT -- "-$caves_group" 2> /dev/null
+      wait "$caves_group"
+  fi
+  EOF
+  } > /data/serverfiles/bin/playhub-start.sh
+  chmod 755 /data/serverfiles/bin/playhub-start.sh
+  mkdir -p /data/log/console
+  : > /data/log/console/caves-console.log
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Don't Starve Together Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 6
+    max: 64
+fields:
+  CLUSTER_TOKEN:
+    type: password
+    label: Klei Server Token
+    description: "Free, from accounts.klei.com under Games, Don't Starve Together Servers, Add New Server. Use each token for one server only"
+    required: true
+  ADMIN_IDS:
+    label: Admins
+    description: Klei user IDs like KU_AbCd1234, separated by commas. Leave empty for only the owner of the token, otherwise include the owner too
+  CAVES:
+    type: boolean
+    description: A second world below ground, which players enter through sinkholes. Needs about as much memory again
+    default: true
+  SAVE_SLOT:
+    type: integer
+    label: World
+    description: Another number starts a new world with the settings below. The other worlds are kept
+    default: 1
+    min: 1
+    max: 20
+  MODS:
+    label: Workshop Mods
+    description: Steam Workshop IDs, separated by commas. Mods run with their default options
+    placeholder: 378160973, 375859599
+  PLAYSTYLE:
+    label: Play Style
+    section: Gameplay
+    description: "Relaxed: nobody dies of hunger, cold or the dark. Endless: the dead revive at the portal, the world never resets. Wilderness: random start, the dead pick a new survivor. Lights Out: always night"
+    enum: [survival, relaxed, endless, wilderness, lightsout]
+    enum_labels:
+      survival: Survival
+      relaxed: Relaxed
+      endless: Endless
+      wilderness: Wilderness
+      lightsout: Lights Out
+    default: survival
+  PVP:
+    type: boolean
+    label: PvP
+    section: Gameplay
+    default: false
+  PAUSE_WHEN_EMPTY:
+    type: boolean
+    section: Gameplay
+    description: Stop time while nobody is playing
+    default: true
+  VOTE_ENABLED:
+    type: boolean
+    label: Player Votes
+    section: Gameplay
+    description: Players can vote to kick someone, or to roll back or reset the world
+    default: true
+  EXTRA_STARTING_ITEMS:
+    label: Extra Starting Items
+    section: Gameplay
+    description: Help for players who join later
+    enum: ["0", "5", default, "15", "20", none]
+    enum_labels:
+      "0": Always
+      "5": After day 5
+      default: After day 10
+      "15": After day 15
+      "20": After day 20
+      none: Never
+    default: default
+  SPAWN_PROTECTION:
+    section: Gameplay
+    description: Protects new players from traps and monsters at the portal
+    enum: [never, default, always]
+    enum_labels:
+      never: Never
+      default: When needed
+      always: Always
+    default: default
+  DROP_ON_LEAVE:
+    label: Items Dropped on Leaving
+    section: Gameplay
+    enum: [default, always]
+    enum_labels:
+      default: Default
+      always: Everything
+    default: default
+  EVENT:
+    section: Gameplay
+    description: Seasonal event
+    enum: [default, none, hallowed_nights, winters_feast, crow_carnival, year_of_the_gobbler, year_of_the_varg, year_of_the_pig, year_of_the_carrat, year_of_the_beefalo, year_of_the_catcoon, year_of_the_bunnyman, year_of_the_dragonfly, year_of_the_snake, year_of_the_knight]
+    enum_labels:
+      default: The current one
+      none: None
+      hallowed_nights: Hallowed Nights
+      winters_feast: "Winter's Feast"
+      crow_carnival: Midsummer Cawnival
+      year_of_the_gobbler: Year of the Gobbler
+      year_of_the_varg: Year of the Varg
+      year_of_the_pig: Year of the Pig King
+      year_of_the_carrat: Year of the Carrat
+      year_of_the_beefalo: Year of the Beefalo
+      year_of_the_catcoon: Year of the Catcoon
+      year_of_the_bunnyman: Year of the Bunnyman
+      year_of_the_dragonfly: Year of the Dragonfly
+      year_of_the_snake: Year of the Depths Worm
+      year_of_the_knight: Year of the Clockwork Knight
+    default: default
+  WORLD_TYPE:
+    section: New World
+    description: "The settings in this section only count when a world is created, see World above. Plus: a quicker start in a harsher world"
+    enum: [default, plus]
+    enum_labels:
+      default: Standard
+      plus: Plus
+    default: default
+  WORLD_SIZE:
+    section: New World
+    enum: [small, medium, default, huge]
+    enum_labels:
+      small: Small
+      medium: Medium
+      default: Large
+      huge: Huge
+    default: default
+  WORLD_BRANCHES:
+    section: New World
+    description: How many side paths lead off to dead ends
+    enum: [never, least, default, most, random]
+    enum_labels:
+      never: Never
+      least: Least
+      default: Default
+      most: Most
+      random: Random
+    default: default
+  WORLD_LOOPS:
+    section: New World
+    description: Whether paths lead back to where they started
+    enum: [never, default, always]
+    enum_labels:
+      never: Never
+      default: Default
+      always: Always
+    default: default
+  SEASON_START:
+    label: First Season
+    section: New World
+    enum: [default, winter, spring, summer, "autumn|spring", "winter|summer", "autumn|winter|spring|summer"]
+    enum_labels:
+      default: Autumn
+      winter: Winter
+      spring: Spring
+      summer: Summer
+      "autumn|spring": Autumn or spring
+      "winter|summer": Winter or summer
+      "autumn|winter|spring|summer": Random
+    default: default
+  TOUCH_STONES:
+    section: New World
+    description: Places where the dead can revive
+    enum: [never, rare, uncommon, default, often, mostly, always, insane]
+    enum_labels:
+      never: None
+      rare: Few
+      uncommon: Fewer
+      default: Default
+      often: More
+      mostly: Many
+      always: Very many
+      insane: Insane
+    default: default
+  FAILED_SURVIVORS:
+    section: New World
+    description: Skeletons with useful items
+    enum: [never, rare, uncommon, default, often, mostly, always, insane]
+    enum_labels:
+      never: None
+      rare: Few
+      uncommon: Fewer
+      default: Default
+      often: More
+      mostly: Many
+      always: Very many
+      insane: Insane
+    default: default
+  BERRY_BUSHES:
+    section: New World
+    enum: [never, rare, uncommon, default, often, mostly, always, insane]
+    enum_labels:
+      never: None
+      rare: Few
+      uncommon: Fewer
+      default: Default
+      often: More
+      mostly: Many
+      always: Very many
+      insane: Insane
+    default: default
+  BEEFALO:
+    section: New World
+    enum: [never, rare, uncommon, default, often, mostly, always, insane]
+    enum_labels:
+      never: None
+      rare: Few
+      uncommon: Fewer
+      default: Default
+      often: More
+      mostly: Many
+      always: Very many
+      insane: Insane
+    default: default
+  AUTUMN:
+    section: Seasons & Weather
+    enum: [noseason, veryshortseason, shortseason, default, longseason, verylongseason, random]
+    enum_labels:
+      noseason: None
+      veryshortseason: Very short
+      shortseason: Short
+      default: Default
+      longseason: Long
+      verylongseason: Very long
+      random: Random
+    default: default
+  WINTER:
+    section: Seasons & Weather
+    enum: [noseason, veryshortseason, shortseason, default, longseason, verylongseason, random]
+    enum_labels:
+      noseason: None
+      veryshortseason: Very short
+      shortseason: Short
+      default: Default
+      longseason: Long
+      verylongseason: Very long
+      random: Random
+    default: default
+  SPRING:
+    section: Seasons & Weather
+    enum: [noseason, veryshortseason, shortseason, default, longseason, verylongseason, random]
+    enum_labels:
+      noseason: None
+      veryshortseason: Very short
+      shortseason: Short
+      default: Default
+      longseason: Long
+      verylongseason: Very long
+      random: Random
+    default: default
+  SUMMER:
+    section: Seasons & Weather
+    enum: [noseason, veryshortseason, shortseason, default, longseason, verylongseason, random]
+    enum_labels:
+      noseason: None
+      veryshortseason: Very short
+      shortseason: Short
+      default: Default
+      longseason: Long
+      verylongseason: Very long
+      random: Random
+    default: default
+  DAY_LENGTH:
+    label: Day and Night
+    section: Seasons & Weather
+    description: Default follows the play style
+    enum: [default, longday, longdusk, longnight, noday, nodusk, nonight, onlyday, onlydusk, onlynight]
+    enum_labels:
+      default: Default
+      longday: Long days
+      longdusk: Long dusks
+      longnight: Long nights
+      noday: No day
+      nodusk: No dusk
+      nonight: No night
+      onlyday: Always day
+      onlydusk: Always dusk
+      onlynight: Always night
+    default: default
+  RAIN:
+    section: Seasons & Weather
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  LIGHTNING:
+    section: Seasons & Weather
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  FROG_RAIN:
+    section: Seasons & Weather
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  WILDFIRES:
+    section: Seasons & Weather
+    description: Things catch fire by themselves in summer. Default follows the play style
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  METEORS:
+    section: Seasons & Weather
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  EARTHQUAKES:
+    section: Seasons & Weather
+    description: In the caves
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  HOUNDS:
+    label: Hound Attacks
+    section: Creatures
+    description: Default follows the play style
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  WORM_ATTACKS:
+    label: Cave Worm Attacks
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  SHADOW_CREATURES:
+    section: Creatures
+    description: What players see when they lose their mind. Default follows the play style
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  SPIDERS:
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  DEERCLOPS:
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  BEARGER:
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  GOOSEMOOSE:
+    label: Moose/Goose
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  ANTLION:
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  KRAMPUS:
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  HUNTS:
+    section: Creatures
+    description: Animal tracks to follow
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  BEEFALO_MATING:
+    label: Beefalo Mating Season
+    section: Creatures
+    enum: [never, rare, default, often, always]
+    enum_labels:
+      never: Never
+      rare: Rare
+      default: Default
+      often: Often
+      always: Always
+    default: default
+  RIFTS:
+    label: Wild Rifts
+    section: Creatures
+    description: Late game rifts and their monsters
+    enum: [never, default, always]
+    enum_labels:
+      never: Never
+      default: After the story bosses
+      always: Always
+    default: default
+  REGROWTH:
+    label: Regrowth of Plants
+    section: Creatures
+    enum: [never, veryslow, slow, default, fast, veryfast]
+    enum_labels:
+      never: Never
+      veryslow: Very slow
+      slow: Slow
+      default: Default
+      fast: Fast
+      veryfast: Very fast
+    default: default
+  STEAM_GROUP_ID:
+    label: Steam Group ID
+    section: Advanced
+    description: "The group's number, to link the server to it"
+  STEAM_GROUP_ONLY:
+    type: boolean
+    label: Only Steam Group Members
+    section: Advanced
+    default: false
+  STEAM_GROUP_ADMINS:
+    type: boolean
+    label: Steam Group Officers Are Admins
+    section: Advanced
+    default: false
+  MAX_SNAPSHOTS:
+    type: integer
+    label: Rollback Saves
+    section: Advanced
+    description: How many earlier saves are kept to go back to
+    default: 6
+    min: 1
+    max: 50
+  TICK_RATE:
+    type: integer
+    section: Advanced
+    description: Updates per second. More is smoother and uses more CPU and bandwidth
+    enum: [15, 20, 30, 60]
+    default: 15

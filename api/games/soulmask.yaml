@@ -1,0 +1,510 @@
+# The image takes its launch options from env vars. All rates are in the game's own
+# GameXishu.json, which the game's admin menu writes to as well. Its "1" section is
+# for dedicated servers. Keys, limits and defaults: WS/Config/GameplaySettings.
+name: Soulmask
+category: Survival & Sandbox
+image: indifferentbroccoli/soulmask-server-docker:latest
+note: Downloads about 2 GB on the first start. It needs a lot of memory, about 9 GB even when empty.
+internal_port: 8777
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+data_path: /home/steam/server-files
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 9Gi
+  memory_limit: 16Gi
+  storage: 10Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  UPDATE_ON_START: "false"  # setup does it, as it needs the game's files
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  dir=/home/steam/server-files
+  if ! /depotdownloader/DepotDownloader -app 3017300 -dir "$dir" -validate; then
+    if [ ! -f "$dir/.playhub-installed" ]; then
+      echo "PlayHub: the game could not be installed, see above. Trying again in a minute."
+      sleep 60
+      exit 1
+    fi
+    echo "PlayHub: could not check for updates, starting the installed version."
+  fi
+  touch "$dir/.playhub-installed"
+
+  # The image puts these inside double quotes for eval, and all of that inside single
+  # quotes for su. The game can't read double quotes, and adds its own around text with
+  # spaces. Without them it could stop at a comma.
+  sm_text() {
+    text="$(printf %s "$1" | tr -d '\r\n' | tr '"' "'")"
+    case "$text" in ""|*" "*) ;; *) text="\"$text\"" ;; esac
+    printf %s "$text" | sed 's/[\\"$`]/\\&/g' | sed "s/'/'\\\\''/g"
+  }
+  export SERVER_NAME="$(sm_text "$SERVER_NAME")"
+  export SERVER_PASSWORD="$(sm_text "$SERVER_PASSWORD")"
+  export ADMIN_PASSWORD="$(sm_text "$ADMIN_PASSWORD")"
+  export MOD_IDS="$(printf %s "$MOD_IDS" | tr -cs 0-9 , | sed 's/^,//; s/,$//')"
+
+  # The game has separate hours for three regions. They are all set to the same.
+  for region in Asia America Europe; do
+    for days in Work NoWork; do
+      export "XISHU_PVPTime${region}${days}StartTime=$PVP_START_HOUR" "XISHU_PVPTime${region}${days}EndTime=$PVP_END_HOUR"
+    done
+  done
+
+  # Every XISHU_<key> goes into all sections of GameXishu.json. An emptied one gets the
+  # game's default back, and keys never set here are left alone.
+  mkdir -p "$dir/WS/Saved/GameplaySettings"
+  PH_DIR="$dir/WS" perl -e '
+    use strict;
+    my $dir = $ENV{PH_DIR};
+    my $file = "$dir/Saved/GameplaySettings/GameXishu.json";
+    my $state = "$dir/Saved/GameplaySettings/.playhub";
+    my $mode = ($ENV{GAME_MODE} || "") eq "pvp" ? "pvp" : "pve";
+    my $slurp = sub { open(my $h, "<", $_[0]) or return ""; local $/; my $t = <$h>; defined $t ? $t : "" };
+    my $write = sub { open(my $h, ">", $_[0]) or die "$_[0]: $!"; print $h $_[1]; close($h) or die "$_[0]: $!" };
+    my $template = $slurp->("$dir/Config/GameplaySettings/GameXishu_Template" . ($mode eq "pvp" ? "_PVP" : "") . ".json");
+    my ($defaults) = $template =~ /"1"\s*:\s*\{([^}]*)\}/ or die "no template";
+    my ($old_mode, @old) = split " ", $slurp->($state);
+    my $text = $slurp->($file);
+    # PvE and PvP have different defaults, and the game would keep the old ones.
+    $text = $template if $text !~ /"1"\s*:\s*\{/ or ($old_mode || $mode) ne $mode;
+    my %set;
+    for (keys %ENV) { $set{$1} = $ENV{$_} if $ENV{$_} =~ /^-?[0-9.]+$/ and /^XISHU_(\w+)$/ }
+    my %put = %set;
+    for my $key (@old) {
+      $put{$key} = $1 if !exists $put{$key} and $defaults =~ /"\Q$key\E"\s*:\s*([-+.\deE]+)/;
+    }
+    for my $key (sort keys %put) {
+      next if $text =~ s/("\Q$key\E"\s*:\s*)[-+.\deE]+/$1$put{$key}/g;
+      $text =~ s/("1"\s*:\s*\{)(\s*)(\}?)/"$1\n\t\t\"$key\": $put{$key}" . ($3 ? "\n\t}" : ",$2")/e;
+    }
+    $write->($file, $text);
+    $write->($state, join("\n", $mode, sort keys %set) . "\n");
+  ' || echo "PlayHub: could not write the game settings"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Soulmask Server
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Can't contain double quotes
+  - field: ADMIN_PASSWORD
+    description: To become admin, enter "gm key" and this password in the game's console. Can't contain double quotes
+  - field: MAX_PLAYERS
+    default: 20
+    max: 70
+fields:
+  GAME_MODE:
+    label: Game Mode
+    description: Changing it puts all rates back to the game's defaults, except those set here
+    enum: [pve, pvp]
+    enum_labels: {pve: PvE, pvp: PvP}
+    default: pve
+  GAME_WORLD:
+    label: Map
+    description: Shifting Sands needs the DLC. Each map has its own world
+    enum: [Level01_Main, DLC_Level01_Main]
+    enum_labels: {Level01_Main: Cloud Mist Forest, DLC_Level01_Main: Shifting Sands}
+    default: Level01_Main
+  MOD_IDS:
+    label: Workshop Mods
+    description: Steam Workshop IDs, separated by commas
+    placeholder: "3324057706,3330908154"
+  SAVING_INTERVAL:
+    type: integer
+    label: Save Interval (seconds)
+    description: How often the world goes into the database
+    default: 600
+    min: 60
+    max: 86400
+  BACKUP_INTERVAL:
+    type: integer
+    label: Write Interval (seconds)
+    description: How often the database is written to disk. A crash loses what came after
+    default: 900
+    min: 60
+    max: 86400
+  TIME_SPEED:
+    type: number
+    label: Time Speed
+    section: World
+    description: "Higher makes days shorter. Game default 24"
+    min: 1
+    max: 288
+    env: XISHU_GameWorldTimePower
+  DAYTIME_SHARE:
+    type: number
+    label: Share of Daytime
+    section: World
+    description: "0.8 means 80% day and 20% night. Game default 0.8"
+    min: 0
+    max: 1
+    env: XISHU_GameWorldDayTimePortion
+  PLANT_RESPAWN:
+    type: number
+    label: Plant Respawn Speed
+    section: World
+    description: "Game default 1"
+    min: 0.1
+    max: 10
+    env: XISHU_ZhiBeiChongShengRatio
+  ENEMY_AI_LEVEL:
+    type: integer
+    label: Enemy AI Level
+    section: World
+    description: "Higher is harder. Game default 1"
+    min: 1
+    max: 3
+    env: XISHU_AIDengJi
+  DAMAGE_TO_WILD:
+    type: number
+    label: Damage to Wild Creatures
+    section: World
+    description: "Game default 1"
+    min: 0
+    max: 10
+    env: XISHU_DamageYeShengRatio
+  DAMAGE_FROM_WILD:
+    type: number
+    label: Damage from Wild Creatures
+    section: World
+    description: "Game default 1"
+    min: 0
+    max: 10
+    env: XISHU_BeDamageByYeShengRatio
+  INVASIONS:
+    type: integer
+    label: Barbarian Invasions
+    section: World
+    description: "Game default On, or Off with PvP"
+    enum: [1, 0]
+    enum_labels: {1: "On", 0: "Off"}
+    env: XISHU_RuQinKaiGuan
+  INVASION_SIZE:
+    type: number
+    label: Invasion Size
+    section: World
+    description: "Game default 1"
+    min: 0
+    max: 10
+    env: XISHU_RuQinGuiMoXiShu
+  INVASION_STRENGTH:
+    type: number
+    label: Invasion Strength
+    section: World
+    description: "Game default 1"
+    min: 0
+    max: 10
+    env: XISHU_RuQinQiangDuXiShu
+  XP_AWARENESS:
+    type: number
+    label: Awareness XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0.1
+    max: 100
+    env: XISHU_ExpRatio
+  XP_CHARACTER:
+    type: number
+    label: Character XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0.1
+    max: 100
+    env: XISHU_ChengZhangExpRatio
+  XP_MASK:
+    type: number
+    label: Mask XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0.1
+    max: 100
+    env: XISHU_MJExpRatio
+  XP_PROFICIENCY:
+    type: number
+    label: Proficiency XP Rate
+    section: Experience
+    description: "Game default 1, or 1.5 with PvP"
+    min: 0.1
+    max: 100
+    env: XISHU_ShuLianDuExpRatio
+  XP_GATHERING:
+    type: number
+    label: Gathering XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0
+    max: 100
+    env: XISHU_CaiJiExpRatio
+  XP_CRAFTING:
+    type: number
+    label: Crafting XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0
+    max: 100
+    env: XISHU_ZhiZuoExpRatio
+  XP_KILL:
+    type: number
+    label: Kill XP Rate
+    section: Experience
+    description: "Game default 1"
+    min: 0
+    max: 100
+    env: XISHU_ShaGuaiExpRatio
+  GATHERING_YIELD:
+    type: number
+    label: Gathering Yield
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_CaiJiDiaoLuoRatio
+  LOGGING_YIELD:
+    type: number
+    label: Logging Yield
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_FaMuDiaoLuoRatio
+  MINING_YIELD:
+    type: number
+    label: Mining Yield
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_CaiKuangDiaoLuoRatio
+  ANIMAL_YIELD:
+    type: number
+    label: Animal Carcass Yield
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_DongWuShiTiDiaoLuoRatio
+  CROP_YIELD:
+    type: number
+    label: Crop Yield
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 0.5
+    max: 10
+    env: XISHU_ZuoWuDropRatio
+  CROP_GROWTH:
+    type: number
+    label: Crop Growth Speed
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 0.1
+    max: 1000
+    env: XISHU_ZuoWuShengZhangRatio
+  CRAFTING_SPEED:
+    type: number
+    label: Crafting Speed
+    section: Harvesting & Crafting
+    description: "Game default 1, or 5 with PvP"
+    min: 0.1
+    max: 100
+    env: XISHU_ZhiZuoTimeRatio
+  CHEST_LOOT:
+    type: number
+    label: Chest Loot
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_BaoXiangDropRatio
+  BARBARIAN_LOOT:
+    type: number
+    label: Barbarian Loot
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_PuTongRenDiaoLuoRatio
+  BOSS_LOOT:
+    type: number
+    label: Boss Loot
+    section: Harvesting & Crafting
+    description: "Game default 1, or 1.5 with PvP"
+    min: 1
+    max: 10
+    env: XISHU_BossRenDiaoLuoRatio
+  FOOD_USE:
+    type: number
+    label: Food Consumption
+    section: Survival
+    description: "Game default 1"
+    min: 0
+    max: 2
+    env: XISHU_ShiWuXiaoHaoRatio
+  WATER_USE:
+    type: number
+    label: Water Consumption
+    section: Survival
+    description: "Game default 1"
+    min: 0
+    max: 2
+    env: XISHU_ShuiXiaoHaoRatio
+  DURABILITY_LOSS:
+    type: number
+    label: Durability Loss
+    section: Survival
+    description: "Game default 1"
+    min: 0
+    max: 2
+    env: XISHU_NaiJiuXiShu
+  SPOIL_TIME:
+    type: number
+    label: Spoil Time
+    section: Survival
+    description: "Higher keeps items fresh for longer. Game default 1"
+    min: 0
+    max: 100
+    env: XISHU_WuPinFuHuaiRatio
+  BAG_SIZE:
+    type: integer
+    label: Backpack Slots
+    section: Survival
+    description: "Game default 60"
+    min: 30
+    max: 256
+    env: XISHU_RoleBagCapacity
+  CARRY_WEIGHT:
+    type: number
+    label: Carry Weight
+    section: Survival
+    description: "Game default 1"
+    min: 1
+    max: 100
+    env: XISHU_MaxFuZhongRatio
+  TRIBE_PLAYERS:
+    type: integer
+    label: Max Players per Tribe
+    section: Tribe & Animals
+    description: "Game default 20, or 10 with PvP"
+    min: 1
+    max: 100
+    env: XISHU_GongHuiMaxMember
+  TRIBE_TRIBESMEN:
+    type: integer
+    label: Max Tribesmen per Tribe
+    section: Tribe & Animals
+    description: "Game default 40"
+    min: 1
+    max: 1000
+    env: XISHU_GongHuiMaxZhaoMuCount
+  TRIBESMEN_FOLLOWING:
+    type: integer
+    label: Tribesmen in Combat
+    section: Tribe & Animals
+    description: "How many can follow one player. Game default 1"
+    min: 1
+    max: 100
+    env: XISHU_ManRenChuZhanCount
+  TAMING_SPEED:
+    type: number
+    label: Tribesman Recruiting Speed
+    section: Tribe & Animals
+    description: "Game default 1, or 5 with PvP"
+    min: 0.1
+    max: 1000
+    env: XISHU_AddRenKeDuRatio
+  MOOD_LOSS:
+    type: number
+    label: Mood Loss
+    section: Tribe & Animals
+    description: "Game default 1"
+    min: 0
+    max: 10
+    env: XISHU_XinQingJianShao
+  ANIMAL_GROWTH:
+    type: number
+    label: Animal Growth Speed
+    section: Tribe & Animals
+    description: "Game default 1"
+    min: 0
+    max: 1000
+    env: XISHU_DongWuShengZhangRatio
+  ANIMAL_BREEDING:
+    type: number
+    label: Animal Breeding Speed
+    section: Tribe & Animals
+    description: "Game default 1"
+    min: 0
+    max: 100
+    env: XISHU_FanZhiJianGeRatio
+  EGG_HATCHING:
+    type: number
+    label: Egg Hatching Speed
+    section: Tribe & Animals
+    description: "Game default 1"
+    min: 0
+    max: 1000
+    env: XISHU_FuHuaSpeed
+  BUILDING_DECAY:
+    type: integer
+    label: Building Decay
+    section: Building
+    description: "Game default On"
+    enum: [1, 0]
+    enum_labels: {1: "On", 0: "Off"}
+    env: XISHU_JianZhuFuLanKaiGuan
+  BUILDING_LIMIT:
+    type: integer
+    label: Limit Buildings per Area
+    section: Building
+    description: "Game default On"
+    enum: [1, 0]
+    enum_labels: {1: "On", 0: "Off"}
+    env: XISHU_JianZhuAroundNumLimit
+  PORTAL_ITEMS:
+    type: integer
+    label: Carry Resources Through Portals
+    section: Building
+    description: "For portals built by players. Game default Off"
+    enum: [1, 0]
+    enum_labels: {1: "On", 0: "Off"}
+    env: XISHU_JianZhuChuanSongMenPlusKaiGuan
+  TRIBE_BONFIRES:
+    type: integer
+    label: Max Bonfires per Tribe
+    section: Building
+    description: "Game default 6"
+    min: 1
+    max: 100
+    env: XISHU_MaxGongHuiYingHuoNumber
+  PVP_MELEE_DAMAGE:
+    type: number
+    label: PvP Melee Damage
+    section: PvP
+    description: "Game default 0.4"
+    min: 0
+    max: 1
+    env: XISHU_PVP_ShangHaiRatio_JinZhan
+  PVP_RANGED_DAMAGE:
+    type: number
+    label: PvP Ranged Damage
+    section: PvP
+    description: "Game default 0.4"
+    min: 0
+    max: 1
+    env: XISHU_PVP_ShangHaiRatio_YuanCheng
+  PVP_START_HOUR:
+    type: integer
+    label: "PvP Starts at (hour, UTC)"
+    section: PvP
+    description: Game default depends on the region
+    min: 0
+    max: 24
+  PVP_END_HOUR:
+    type: integer
+    label: "PvP Ends at (hour, UTC)"
+    section: PvP
+    description: Start at 0 and end at 24 for PvP all day
+    min: 0
+    max: 24

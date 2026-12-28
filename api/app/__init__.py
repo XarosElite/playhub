@@ -10,7 +10,7 @@ from app.internal import setup_logger
 from app.internal.auth import OriginCheckMiddleware, log_auth_config
 from app.internal.live import start_monitor, stop_monitor
 from app.internal.runtime import validate_runtime_config
-from app.models.servers import Server, ServerShare, ServerEvent, release_name_and_port  # noqa: F401 – registers tables
+from app.models.servers import Server, ServerPort, ServerShare, ServerEvent, release_name_and_port  # noqa: F401 – registers tables
 from app.models.users import User, UserIdentity  # noqa: F401 – registers tables
 from app.database import Base, engine
 from sqlalchemy import inspect, select, text

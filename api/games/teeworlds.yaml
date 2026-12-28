@@ -1,0 +1,211 @@
+# The makers' own release from GitHub. LinuxGSM would need a Steam account for it, so only
+# its image is used, because it has the needed programs. The last release is from 2020.
+name: Teeworlds
+category: Shooters
+note: Free game, version 0.7. Players can also use the client of DDNet
+image: ghcr.io/gameservermanagers/gameserver:tw
+internal_port: 8303
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+data_path: /data
+env:
+  HOME: /data
+resources:
+  cpu_request: 100m
+  memory_request: 64Mi
+  memory_limit: 256Mi
+  storage: 1Gi
+entrypoint: [/bin/sh, -c, cd /data/teeworlds && exec ./teeworlds_srv -f playhub.cfg]
+setup: |
+  dir=/data/teeworlds
+  if [ ! -x "$dir/teeworlds_srv" ]; then
+      new=$(mktemp -d)
+      url=https://github.com/teeworlds/teeworlds/releases/download/0.7.5/teeworlds-0.7.5-linux_x86_64.tar.gz
+      if curl -fsSL --max-time 600 -o "$new/file" "$url" &&
+          echo "20ff9664cb6de612278e697cfac6a9426ec4065a4f0a3fefaa5185df03e58b4c  $new/file" | sha256sum -c > /dev/null; then
+          mkdir -p "$dir" && tar -xzf "$new/file" --strip-components=1 -C "$dir" && chmod +x "$dir/teeworlds_srv"
+      fi
+      rm -rf "${new:?}"
+  fi
+  [ -x "$dir/teeworlds_srv" ] || { echo "PlayHub: Teeworlds can't be downloaded. Trying again in a minute."; sleep 60; exit 1; }
+  cd "$dir" || exit 1
+
+  text() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '\r\n' | sed 's/[\\"]/\\&/g')"; }
+  maps=$(printf '%s\n' "$MAPS" | tr -s ',; \t\r\n' '\n' | tr -cd 'A-Za-z0-9_\n-' | sed '/^$/d')
+  known=
+  for map in $maps; do
+      if [ -f "data/maps/$map.map" ] || [ -f "/data/.local/share/teeworlds/maps/$map.map" ]; then known="${known:+$known }$map"; else echo "PlayHub: There is no map $map. It is left out."; fi
+  done
+  if [ -z "$known" ]; then
+      # The game's own maps start with the game mode they were made for.
+      case "$GAME_MODE" in tdm) kind=dm ;; lts) kind=lms ;; *) kind=$GAME_MODE ;; esac
+      known=$(cd data/maps && printf '%s\n' "$kind"[0-9]*.map | sed 's/\.map$//' | paste -sd' ')
+  fi
+  {
+      text sv_name "$SERVER_NAME"
+      text sv_motd "$WELCOME_MESSAGE"
+      text password "$SERVER_PASSWORD"
+      # No remote console.
+      text sv_rcon_password "$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 30)"
+      echo "sv_port $GAME_PORT"
+      echo "sv_register $([ "$PUBLIC" = true ] && echo 1 || echo 0)"
+      echo "sv_player_slots $MAX_PLAYERS"
+      echo "sv_max_clients $((MAX_PLAYERS + SPECTATOR_SLOTS))"
+      echo "sv_max_clients_per_ip $((MAX_PLAYERS + SPECTATOR_SLOTS))"
+      echo "sv_gametype $GAME_MODE"
+      echo "sv_map ${known%% *}"
+      text sv_maprotation "$known"
+      echo "sv_matches_per_map $MATCHES_PER_MAP"
+      if [ "$GAME_MODE" = ctf ]; then score=400; else score=20; fi
+      echo "sv_scorelimit ${SCORE_LIMIT:-$score}"
+      echo "sv_timelimit $TIME_LIMIT"
+      echo "sv_warmup $WARMUP"
+      echo "sv_powerups $([ "$POWERUPS" = true ] && echo 1 || echo 0)"
+      echo "sv_teamdamage $([ "$FRIENDLY_FIRE" = true ] && echo 1 || echo 0)"
+      echo "sv_teambalance_time $TEAM_BALANCE"
+      echo "sv_respawn_delay_tdm $TDM_RESPAWN"
+      echo "sv_player_ready_mode $([ "$READY_MODE" = true ] && echo 1 || echo 0)"
+      echo "sv_tournament_mode $([ "$TOURNAMENT" = true ] && echo 1 || echo 0)"
+      echo "sv_skill_level $SKILL_LEVEL"
+      echo "sv_vote_kick $([ "$VOTE_KICK" = true ] && echo 1 || echo 0)"
+      echo "sv_vote_spectate $([ "$VOTE_KICK" = true ] && echo 1 || echo 0)"
+      echo "sv_inactivekick_time $AFK_MINUTES"
+      if [ "$VOTE_MAP" = true ]; then
+          for map in $known; do echo "add_vote \"Map: $map\" \"change_map $map\""; done
+      fi
+  } > playhub.cfg
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Teeworlds Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    min: 2
+    max: 16
+fields:
+  WELCOME_MESSAGE:
+    description: Shown when a player joins
+  PUBLIC:
+    type: boolean
+    label: Show in Server List
+    section: Access
+    default: true
+  SPECTATOR_SLOTS:
+    type: integer
+    label: Extra Places for Spectators
+    section: Access
+    default: 4
+    min: 0
+    max: 48
+  VOTE_KICK:
+    type: boolean
+    label: Vote to Kick Players
+    section: Access
+    default: true
+  AFK_MINUTES:
+    type: integer
+    label: Take Out Inactive Players After (minutes)
+    section: Access
+    description: They become spectators, or are kicked if there is no place for that. 0 for never
+    default: 3
+    min: 0
+    max: 1000
+  SKILL_LEVEL:
+    label: Player Level
+    section: Access
+    description: Only tells players what to expect
+    enum: ["0", "1", "2"]
+    enum_labels:
+      "0": Casual
+      "1": Normal
+      "2": Competitive
+    default: "1"
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [dm, tdm, ctf, lms, lts]
+    enum_labels:
+      dm: Deathmatch
+      tdm: Team Deathmatch
+      ctf: Capture the Flag
+      lms: Last Man Standing
+      lts: Last Team Standing
+    default: ctf
+  MAPS:
+    label: Maps
+    section: Game
+    description: Played in this order, separated by commas. Leave empty for all of the game's own maps for this mode
+    placeholder: ctf5, ctf2, ctf3
+  MATCHES_PER_MAP:
+    type: integer
+    label: Matches on Each Map
+    section: Game
+    default: 1
+    min: 1
+    max: 100
+  VOTE_MAP:
+    type: boolean
+    label: Vote for the Next Map
+    section: Game
+    default: true
+  SCORE_LIMIT:
+    type: integer
+    label: Score Limit
+    section: Game
+    description: Leave empty for 400 in Capture the Flag, where a flag counts 100, and 20 in the other modes. 0 for none
+    min: 0
+    max: 1000
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: 0 for none
+    default: 0
+    min: 0
+    max: 1000
+  WARMUP:
+    type: integer
+    label: Warmup (seconds)
+    section: Game
+    default: 0
+    min: 0
+    max: 1000
+  POWERUPS:
+    type: boolean
+    label: Ninja
+    section: Game
+    description: The ninja sword appears on some maps
+    default: true
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    default: false
+  TEAM_BALANCE:
+    type: integer
+    label: Even Out Teams After (minutes)
+    section: Game
+    description: 0 for never
+    default: 1
+    min: 0
+    max: 1000
+  TDM_RESPAWN:
+    type: integer
+    label: Wait Before Coming Back in Team Deathmatch (seconds)
+    section: Game
+    default: 3
+    min: 0
+    max: 10
+  READY_MODE:
+    type: boolean
+    label: Players Can Pause the Game
+    section: Game
+    description: Everyone has to be ready to go on
+    default: false
+  TOURNAMENT:
+    type: boolean
+    label: Tournament
+    section: Game
+    description: Players join as spectators
+    default: false

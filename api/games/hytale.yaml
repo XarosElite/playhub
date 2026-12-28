@@ -1,0 +1,215 @@
+# The image has variables for a few settings, but puts the server name unquoted into a
+# shell command. So it only gets the port, and `setup` writes the rest to the game's own
+# files. The server fills in what is missing there.
+name: Hytale
+category: Survival & Sandbox
+note: Someone who owns the game has to sign in before the server can start. Open the links in the server's log, one for the download and one for the server itself, and approve both. This is only needed once
+image: indifferentbroccoli/hytale-server-docker:latest
+internal_port: 5520
+protocol: udp
+port_env: DEFAULT_PORT
+data_path: /home/hytale/server-files
+status_query: none
+env:
+  PUID: "1000"
+  PGID: "1000"
+  MAX_MEMORY: 5G
+resources:
+  cpu_request: "2"
+  memory_request: 4Gi
+  memory_limit: 7Gi
+  storage: 20Gi
+entrypoint: [/home/hytale/server/init.sh]
+setup: |
+  data=/home/hytale/server-files
+  world=$data/universe/worlds/default
+  mkdir -p "$world"
+
+  # Runs a jq program on a file. A damaged file is kept under another name.
+  change() {
+    file=$1
+    shift
+    if [ -s "$file" ] && ! jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
+      echo "PlayHub: ${file##*/} was damaged. It is now ${file##*/}.damaged."
+      mv "$file" "$file.damaged"
+    fi
+    [ -s "$file" ] || echo '{}' > "$file"
+    if jq "$@" "$file" > "$file.playhub"; then mv "$file.playhub" "$file"; else echo "PlayHub: Could not write ${file##*/}."; fi
+  }
+
+  change "$data/config.json" '
+    .ServerName = env.SERVER_NAME
+    | .MOTD = (env.WELCOME_MESSAGE // "")
+    | .Password = (env.SERVER_PASSWORD // "")
+    | .MaxPlayers = (env.MAX_PLAYERS | tonumber)
+    | .MaxViewRadius = (env.VIEW_DISTANCE | tonumber)
+    | .RequireJoinPermission = (env.WHITELIST == "true")
+    | .Defaults.World = "default"
+    | .Defaults.GameMode = env.GAME_MODE
+    | .Defaults.HardcoreMode = env.HARDCORE_MODE
+    | .Defaults.HardcoreLives = (env.HARDCORE_LIVES | tonumber)
+    | .Backup.Enabled = (env.BACKUPS == "true")
+    | .Backup.FrequencyMinutes = (env.BACKUP_MINUTES | tonumber)
+    | .Backup.MaxCount = (env.BACKUP_COUNT | tonumber)
+    | .Backup.Directory = "backups"
+    # The image looks for updates at each start.
+    | .Update.Enabled = false'
+
+  # The seed only counts for a new world.
+  [ -s "$world/config.json" ] || new=true
+  export PH_NEW="${new:-false}" PH_SEED="$(printf %s "$WORLD_SEED" | tr -cd '0-9-')"
+  change "$world/config.json" '
+    def seconds($minutes): if ($minutes // "") == "" then null else $minutes | tonumber * 60 | round end;
+    (if env.PH_NEW == "true" and (env.PH_SEED | test("^-?[0-9]{1,18}$")) then .Seed = (env.PH_SEED | tonumber) else . end)
+    | .GameMode = env.GAME_MODE
+    | .IsPvpEnabled = (env.PVP == "true")
+    | .IsFallDamageEnabled = (env.FALL_DAMAGE == "true")
+    | .IsSpawningNPC = (env.CREATURES == "true")
+    | .IsGameTimePaused = (env.FREEZE_TIME == "true")
+    | .DaytimeDurationSeconds = seconds(env.DAY_MINUTES)
+    | .NighttimeDurationSeconds = seconds(env.NIGHT_MINUTES)
+    | (if env.ITEM_LOSS == "Game" then del(.Death) else .Death.ItemsLossMode = env.ITEM_LOSS end)
+    | with_entries(select(.value != null))'
+
+  # Players that were ever on a list, so that they can be taken off again.
+  ids() { printf %s "$1" | tr 'A-F' 'a-f' | tr -s ',; \t\r\n' '\n' | grep -xE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' | sort -u; }
+  ids "$ADMINS" > /tmp/ph_admins
+  ids "$WHITELIST_PLAYERS" > /tmp/ph_whitelist
+  touch "$data/.playhub-admins" "$data/.playhub-whitelist"
+  change "$data/permissions.json" --rawfile admins /tmp/ph_admins --rawfile whitelist /tmp/ph_whitelist \
+    --rawfile old_admins "$data/.playhub-admins" --rawfile old_whitelist "$data/.playhub-whitelist" '
+    def lines: split("\n") | map(select(. != ""));
+    def take($ids; $group): reduce ($ids | lines[]) as $id (.; if .users[$id].groups then .users[$id].groups -= [$group] else . end);
+    def give($ids; $group): reduce ($ids | lines[]) as $id (.; .users[$id].groups |= ((. // []) - [$group] + [$group]));
+    take($old_admins; "hytale:Admin") | take($old_whitelist; "hytale:Whitelist")
+    | give($admins; "hytale:Admin") | give($whitelist; "hytale:Whitelist")'
+  cp /tmp/ph_admins "$data/.playhub-admins"
+  cp /tmp/ph_whitelist "$data/.playhub-whitelist"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Hytale Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 20
+fields:
+  WELCOME_MESSAGE:
+    label: Message of the Day
+  VIEW_DISTANCE:
+    type: integer
+    label: View Distance (chunks)
+    description: One chunk is 32 blocks. Higher values need a lot more memory
+    default: 12
+    min: 4
+    max: 32
+  PATCHLINE:
+    label: Game Version
+    description: Players need the same version. Changing it on an existing world is at your own risk
+    enum: [release, pre-release]
+    enum_labels:
+      release: Release
+      pre-release: Pre-release
+    default: release
+  ADMINS:
+    label: Admins
+    section: Access
+    description: Player ids (UUIDs like 11111111-2222-4333-8444-555555555555), separated by commas. The log shows a player's id when they join
+  WHITELIST:
+    type: boolean
+    label: Whitelist Only
+    section: Access
+    description: Only admins and players on the whitelist can join
+    default: false
+  WHITELIST_PLAYERS:
+    label: Whitelisted Players
+    section: Access
+    description: Player ids, separated by commas
+  WORLD_SEED:
+    label: World Seed
+    section: World
+    description: A whole number. Leave empty for a random one. Only counts for a new world
+  GAME_MODE:
+    label: Game Mode
+    section: World
+    enum: [Adventure, Creative]
+    default: Adventure
+  HARDCORE_MODE:
+    label: Hardcore
+    section: World
+    description: Players without lives left can only watch
+    enum: [None, PerPlayer, Global]
+    enum_labels:
+      None: "Off"
+      PerPlayer: Each player has their own lives
+      Global: All players share the lives
+    default: None
+  HARDCORE_LIVES:
+    type: integer
+    label: Hardcore Lives
+    section: World
+    default: 1
+    min: 1
+    max: 100
+  PVP:
+    type: boolean
+    label: Players Can Hurt Each Other
+    section: World
+    default: false
+  FALL_DAMAGE:
+    type: boolean
+    label: Fall Damage
+    section: World
+    default: true
+  CREATURES:
+    type: boolean
+    label: Creatures Appear
+    section: World
+    default: true
+  ITEM_LOSS:
+    label: Items Lost on Death
+    section: World
+    enum: [Game, None, All]
+    enum_labels:
+      Game: As the game has it
+      None: Nothing
+      All: Everything
+    default: Game
+  DAY_MINUTES:
+    type: number
+    label: Length of a Day (minutes)
+    section: World
+    description: From sunrise to sunset. Leave empty for the game's own length
+    min: 1
+    max: 1440
+  NIGHT_MINUTES:
+    type: number
+    label: Length of a Night (minutes)
+    section: World
+    description: From sunset to sunrise. Leave empty for the game's own length
+    min: 1
+    max: 1440
+  FREEZE_TIME:
+    type: boolean
+    label: Stop Time
+    section: World
+    description: The time of day never changes
+    default: false
+  BACKUPS:
+    type: boolean
+    label: Backups
+    section: Backups
+    description: Saved next to the world, in the folder "backups"
+    default: true
+  BACKUP_MINUTES:
+    type: integer
+    label: Minutes Between Backups
+    section: Backups
+    default: 60
+    min: 5
+    max: 1440
+  BACKUP_COUNT:
+    type: integer
+    label: Backups Kept
+    section: Backups
+    default: 5
+    min: 1
+    max: 100

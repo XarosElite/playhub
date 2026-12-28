@@ -1,0 +1,117 @@
+# LinuxGSM installs the server into /data. Its settings are few; all are in TowerServer.ini, which is written again at
+# every start, from the guide of the makers: https://towerunite.com/guides/condo_dedicated_linux.html
+name: Tower Unite
+category: Roleplay & Social
+note: A condo that stays open. Needs two free tokens to be in the list of condos. The first start downloads about 1 GB
+image: ghcr.io/gameservermanagers/gameserver:tu
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 15Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    startparameters="/Game/Maps/${CONDO} -MultiHome=${ip} -Port=${port} -QueryPort=${queryport} -TowerServerINI=${selfname}.ini -nosteamclient -log"
+setup: |
+  tower=/data/serverfiles/Tower
+  line() { [ -z "$2" ] || printf '%s=%s\n' "$1" "$(printf %s "$2" | tr '\r\n' '  ' | sed 's/^ *//; s/ *$//')"; }
+  token() { printf %s "$1" | tr -cd 'A-Za-z0-9_-'; }
+  if [ -z "$STEAM_TOKEN" ] || [ -z "$TOWER_TOKEN" ]; then
+      echo "PlayHub: Without both tokens this condo isn't in the list of condos."
+  fi
+  {
+      echo "; Written by PlayHub at every start."
+      echo "[/Script/TowerNetworking.DedicatedServerOptions]"
+      line ServerTitle "$SERVER_NAME"
+      line MaxPlayers "$MAX_PLAYERS"
+      line SteamLoginToken "$(token "$STEAM_TOKEN")"
+      line TowerLoginToken "$(token "$TOWER_TOKEN")"
+      echo
+      echo "[Administration]"
+      printf %s "$ADMINS" | grep -oE '[0-9]{17}' | sed 's/^/AdminSteamID=/'
+      echo
+      echo "[DedicatedCondoOptions]"
+      line CondoAutoSave "$AUTO_SAVE"
+      line CondoBackupsEnabled "$BACKUPS"
+  } > /tmp/playhub.ini
+  # The guide and LinuxGSM name different folders for it.
+  for dir in "$tower/Saved/Config/LinuxServer" "$tower/Binaries/Linux"; do
+      mkdir -p "$dir"
+      for name in TowerServer tuserver; do cat /tmp/playhub.ini > "$dir/$name.ini"; done
+  done
+
+  # A condo that was exported in the game. It is only downloaded once, so what players change here stays.
+  condo=$tower/Condos/$CONDO/$CONDO.map
+  if [ -n "$CONDO_URL" ] && [ "$CONDO $CONDO_URL" != "$(cat /data/.playhub-condo 2> /dev/null)" ]; then
+      mkdir -p "$tower/Condos/$CONDO"
+      if curl -fsSL --max-time 600 -o "$condo.new" "$CONDO_URL" && [ -s "$condo.new" ]; then
+          [ ! -e "$condo" ] || mv "$condo" "$condo.before-download"
+          mv "$condo.new" "$condo"
+          printf '%s' "$CONDO $CONDO_URL" > /data/.playhub-condo
+      else
+          rm -f "$condo.new"
+          echo "PlayHub: Can't download $CONDO_URL."
+      fi
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Condo
+  - field: MAX_PLAYERS
+    default: 32
+    min: 2
+    max: 64
+fields:
+  CONDO:
+    description: Each one has its own saved furniture
+    enum: [C_Condo, C_House, C_SmoothDirt, C_lobbyOne, C_Lobby1, C_SmoothAutumn, C_Underwater, C_Highrise, C_Studio, C_Theatre, C_Courtyard, C_IcePlanet]
+    enum_labels:
+      C_Condo: Condo
+      C_House: House
+      C_SmoothDirt: Smooth Dirt
+      C_lobbyOne: Suite
+      C_Lobby1: Resort
+      C_SmoothAutumn: Smooth Autumn
+      C_Underwater: Underwater
+      C_Highrise: Highrise
+      C_Studio: Art Studio
+      C_Theatre: Theatre
+      C_Courtyard: Courtyard
+      C_IcePlanet: Ice Moon
+    default: C_Condo
+  STEAM_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: From steamcommunity.com/dev/managegameservers for the app 394690. Stored with the server's files
+  TOWER_TOKEN:
+    type: password
+    label: Tower Login Token
+    description: From moderation.towerunite.com/manage_game_servers.php. Stored with the server's files
+  ADMINS:
+    label: Admins
+    description: 17-digit Steam IDs, separated by commas
+  CONDO_URL:
+    label: Download a Condo
+    description: Address of a .map file, which the game makes with Export Condo. Replaces the furniture here once
+  AUTO_SAVE:
+    type: boolean
+    label: Save on Its Own
+    description: After changes to the condo
+    true_value: "True"
+    false_value: "False"
+    default: true
+  BACKUPS:
+    type: boolean
+    label: Keep Backups
+    description: One each time the condo is saved
+    true_value: "True"
+    false_value: "False"
+    default: true

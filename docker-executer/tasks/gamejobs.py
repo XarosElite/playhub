@@ -3,7 +3,8 @@ The jobs the API queues. They drive the configured backend (tasks/runtime.py)
 and record the outcome on the server's row and in its activity history.
 
 ``spec`` describes the game server: game_type, image, env, port, internal_port,
-protocol, data_path and resources. Its env holds passwords: never log it.
+protocol, ports (further ones: name, port, internal_port, protocol), data_path,
+command (instead of the image's, or None) and resources. Its env holds passwords: never log it.
 """
 import datetime
 import logging

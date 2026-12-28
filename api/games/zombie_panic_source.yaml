@@ -1,0 +1,238 @@
+# LinuxGSM installs the game into /data. zps/cfg/zpsserver.cfg is run at every map start; it gets one line that runs
+# playhub.cfg, which is written again at every start. The names of the settings and what they do are from the server's
+# own help. The game has no way to write a " inside a value, so those are removed.
+name: Zombie Panic! Source
+category: Shooters
+note: Free game. The first start downloads about 3.6 GB
+image: ghcr.io/gameservermanagers/gameserver:zps
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 768Mi
+  memory_limit: 3Gi
+  storage: 20Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_\/.-]/}"
+    maxplayers="${MAX_PLAYERS}"
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+setup: |
+  dir=/data/serverfiles/zps
+  ph_line "$dir/cfg/zpsserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  zp() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  maps=$(printf '%s\n' "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_/.-' | sed '/^$/d')
+  if [ -z "$maps" ] && [ "$MAP_TYPE" != all ]; then
+      maps=$(tr -d '\r' < "$dir/mapcycle.txt" | grep "^${MAP_TYPE}_")
+  fi
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+  [ -z "$MOTD" ] || printf '%s\n' "$MOTD" | head -c 2000 > "$dir/motd_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in zpsserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      zp rcon_password ""
+      zp mapcyclefile "$([ -n "$maps" ] && echo mapcycle_playhub.txt || echo mapcycle.txt)"
+      zp motdfile "$([ -n "$MOTD" ] && echo motd_playhub.txt || echo motd.txt)"
+      zp hostname "$SERVER_NAME"
+      zp sv_password "$SERVER_PASSWORD"
+      zp mp_timelimit "$TIME_LIMIT"
+      zp sv_zps_maxrounds "$MAX_ROUNDS"
+      zp sv_mapcycle_random "$RANDOM_MAPS"
+      zp sv_zps_warmup "$WARMUP"
+      zp sv_zps_hardcore "$HARDCORE"
+      zp mp_friendlyfire "$FRIENDLY_FIRE"
+      zp sv_zps_infectionrate "$INFECTION"
+      zp sv_zps_hardcore_infectionrate "$INFECTION_HARDCORE"
+      zp sv_zps_green_inoculator_mode "$CURE"
+      zp sv_zps_late_join_time "$LATE_JOIN"
+      zp sv_voiceenable "$VOICE_CHAT"
+      zp sv_alltalk "$ALL_TALK"
+      zp sv_voice_proximity "$NEARBY_TALK"
+      zp sv_zps_afk_time "$IDLE_MINUTES"
+      zp sv_zps_vote_enabled "$ALLOW_VOTES"
+      zp sv_cheats "$CHEATS"
+      zp sv_downloadurl "$DOWNLOAD_URL"
+      zp sv_workshop_clientdownload 1
+  } > "$dir/cfg/playhub.cfg"
+
+  # An empty field leaves a file that someone wrote by hand alone.
+  ours() { [ -n "$1" ] || head -n 1 "$2" 2> /dev/null | grep -q '^// Written by PlayHub'; }
+  mkdir -p "$dir/data"
+  steam_ids() {
+      for id in $(printf %s "$ADMINS" | tr -c 'A-Za-z0-9_:' ' '); do
+          case "$id" in
+              STEAM_[0-9]:[01]:[0-9]*) echo "$id" ;;
+              *[!0-9]*) echo "PlayHub: $id isn't a Steam ID. It is left out." >&2 ;;
+              7656119??????????) id=$((id - 76561197960265728)); echo "STEAM_0:$((id % 2)):$((id / 2))" ;;
+              *) echo "PlayHub: $id isn't a Steam ID. It is left out." >&2 ;;
+          esac
+      done
+  }
+  if ours "$ADMINS" "$dir/data/adminsystem.json"; then
+      {
+          echo "// Written by PlayHub at every start."
+          printf '{\n\t"admins": ['
+          steam_ids | awk '{ printf "%s\n\t\t{ \"steamid\": \"%s\", \"immunity\": 100, \"flags\": \"z\" }", (NR > 1 ? "," : ""), $0 }'
+          printf '\n\t],\n\t"groups": { "BasicAdmin": { "flags": "b" } }\n}\n'
+      } > "$dir/data/adminsystem.json"
+  fi
+  if ours "$WORKSHOP_ITEMS$WORKSHOP_COLLECTION" "$dir/data/collection.txt"; then
+      {
+          echo "// Written by PlayHub at every start."
+          printf '"Workshop"\n{\n'
+          printf '%s\n' "$WORKSHOP_COLLECTION" | grep -oE '[0-9]{6,}' | sed 's/.*/\t"collectionid"\t"&"/'
+          printf '%s\n' "$WORKSHOP_ITEMS" | grep -oE '[0-9]{6,}' | sed 's/.*/\t"workshopid"\t"&"/'
+          echo "}"
+      } > "$dir/data/collection.txt"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Zombie Panic Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 20
+    max: 24
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, up to 2000 characters. Leave empty for the game's own
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional, from steamcommunity.com/dev/managegameservers with app ID 17500. Keeps the server in favorites when its address changes
+  ADMINS:
+    label: Admins
+    description: Steam IDs, separated by commas. They can do everything. Leave empty to keep the file adminsystem.json as it is
+    placeholder: "76561198000000000"
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Survival maps begin with zps_, objective maps with zpo_ and hardcore maps with zph_, for example zps_deadend, zps_cinema, zpo_harvest or zpo_biotec
+    default: zps_deadend
+  MAP_TYPE:
+    label: Maps to Play
+    section: Maps
+    enum: [all, zps, zpo]
+    enum_labels: {all: All, zps: Survival maps, zpo: Objective maps}
+    default: all
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, instead of the choice above
+  RANDOM_MAPS: &switch
+    type: boolean
+    label: Random Map Order
+    section: Maps
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 30
+    min: 0
+    max: 1440
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Map
+    section: Maps
+    description: 0 for no limit
+    default: 10
+    min: 0
+    max: 30
+  WORKSHOP_COLLECTION:
+    label: Workshop Collection
+    section: Maps
+    description: Its number on the Steam Workshop. Players get the content when they join
+  WORKSHOP_ITEMS:
+    label: Workshop Items
+    section: Maps
+    description: Their numbers on the Steam Workshop, separated by commas
+
+  HARDCORE:
+    label: Hardcore
+    section: Game
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": "Off", "1": "On", "2": "On, voices are only heard nearby"}
+    default: "0"
+  FRIENDLY_FIRE:
+    <<: *switch
+    label: Friendly Fire
+    section: Game
+  INFECTION:
+    type: integer
+    label: Infection Chance (%)
+    section: Game
+    description: How likely the carrier infects a survivor
+    default: 10
+    min: 0
+    max: 100
+  INFECTION_HARDCORE:
+    type: integer
+    label: Infection Chance in Hardcore (%)
+    section: Game
+    default: 35
+    min: 0
+    max: 100
+  CURE:
+    <<: *switch
+    label: Green Inoculators Cure
+    section: Game
+    description: Otherwise they only slow an infection down
+  WARMUP:
+    type: integer
+    label: Warmup (seconds)
+    section: Game
+    default: 30
+    min: 0
+    max: 3600
+  LATE_JOIN:
+    type: integer
+    label: Joining Late (seconds)
+    section: Game
+    description: How long players can still join a round that has begun
+    default: 60
+    min: 0
+    max: 60
+
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear the Other Team
+    section: Players
+  NEARBY_TALK:
+    <<: *switch
+    label: Only Hear Players Nearby
+    section: Players
+  ALLOW_VOTES:
+    <<: *switch
+    label: Players Can Vote
+    section: Players
+    default: true
+  IDLE_MINUTES:
+    type: integer
+    label: Move Idle Players Out After (minutes)
+    section: Players
+    default: 3
+    min: 0
+    max: 60
+  CHEATS:
+    <<: *switch
+    label: Allow Cheats
+    section: Players
+    description: Turns off achievements
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the zps folder, for faster downloads of custom maps
+    placeholder: http://example.com/zps/

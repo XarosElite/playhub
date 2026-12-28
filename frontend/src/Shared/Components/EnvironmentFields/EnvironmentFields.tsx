@@ -52,7 +52,8 @@ const EnvironmentFields: React.FC<EnvironmentFieldsProps> = ({ game, form, disab
           onChange={v => form.setFieldValue(path, v ?? '')}
           placeholder={def.placeholder}
           allowDeselect={false}
-          data={def.enum.map(item => ({ value: String(item), label: String(item) }))}
+          searchable={def.enum.length > 10}
+          data={def.enum.map(item => ({ value: String(item), label: def.enum_labels?.[String(item)] ?? String(item) }))}
         />
       );
     }
@@ -92,12 +93,19 @@ const EnvironmentFields: React.FC<EnvironmentFieldsProps> = ({ game, form, disab
     );
   };
 
+  // Fields without a section come first, then the sections in the order the catalog has them.
+  const sections = new Map<string, Record<string, EnvironmentFieldSchema>>([['Game Specific Parameters', {}]]);
+  for (const [key, def] of Object.entries(game.fields)) {
+    const title = def.section ?? 'Game Specific Parameters';
+    sections.set(title, { ...sections.get(title), [key]: def });
+  }
+
   return (
     // Keyed by game so switching games re-runs the stagger.
     <motion.div key={game.game_type} variants={stagger(0.035)} initial="hidden" animate="visible">
       <Stack gap="md">
         {section('Common Settings', game.common_fields)}
-        {section('Game Specific Parameters', game.fields)}
+        {[...sections].map(([title, fields]) => <React.Fragment key={title}>{section(title, fields)}</React.Fragment>)}
       </Stack>
     </motion.div>
   );

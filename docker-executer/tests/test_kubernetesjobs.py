@@ -111,6 +111,19 @@ class TestObjects:
         assert (port.port, port.node_port, port.target_port, port.protocol) == (30005, 30005, 25565, "UDP")
         assert service.selector == {"app.kubernetes.io/name": "playhub-game", "playhub/server-id": str(server_id)}
 
+    def test_further_ports_command_and_storage(self, add_server, kube):
+        made, _ = self.create(add_server, kube, protocol="both", command=["/bin/sh", "-c", "x"],
+                           resources={"storage": "60Gi"},
+                           ports=[{"name": "query", "port": 30006, "internal_port": 27015, "protocol": "udp"}])
+        [container] = made["stateful_set"].spec.template.spec.containers
+        assert container.command == ["/bin/sh", "-c", "x"]
+        assert [(p.name, p.container_port, p.protocol) for p in container.ports] == [
+            ("game", 25565, "TCP"), ("30005-udp", 25565, "UDP"), ("30006-udp", 27015, "UDP")]
+        assert [(p.name, p.port, p.target_port, p.node_port, p.protocol) for p in made["service"].spec.ports] == [
+            ("game", 30005, 25565, 30005, "TCP"), ("30005-udp", 30005, 25565, 30005, "UDP"),
+            ("30006-udp", 30006, 27015, 30006, "UDP")]
+        assert made["persistent_volume_claim"].spec.resources.requests == {"storage": "60Gi"}
+
     def test_load_balancer_service(self, add_server, kube):
         configure(kube, service_type="LoadBalancer", load_balancer_class="metallb",
                   service_annotations={"metallb.io/allow-shared-ip": "games"})

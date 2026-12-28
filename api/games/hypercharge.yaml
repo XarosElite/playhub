@@ -1,0 +1,91 @@
+# LinuxGSM installs the server into /data. All settings are start options. Their names, the game modes and the maps are
+# from the program and its files, what they do is from the makers' guide of 2020.
+name: "HYPERCHARGE: Unboxed"
+category: Shooters
+note: Small toy soldiers against waves of toys, or each other. Players join by the address of the server or with the invite code that is in the log at every start. The server list may not work, as the server announces an address from inside its container
+image: ghcr.io/gameservermanagers/gameserver:hcu
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    # These would end the text or be run.
+    servername="${SERVER_NAME//[\'\"\\\`\$]/}"
+    servername="${servername//[$'\r\n']/ }"
+    ph_maps="${MAP_LIST//[^A-Za-z0-9_,]/}"
+    ph_maps="${ph_maps:-Garage,Garden,ToyPalace,Hallway_Hard,Attic_Daytime,Kitchen,KidsBedroom,Shed,NYApartment}"
+    ph_first="${START_MAP//[^A-Za-z0-9_]/}"
+    ph_options="?Game=${GAME_MODE}?MapList=${ph_maps}?MaxPlayers=${MAX_PLAYERS}?Difficulty=${DIFFICULTY}?WeaponTypes=${WEAPONS}"
+    ph_options="${ph_options}${TIME_LIMIT:+?TimeLimit=$((TIME_LIMIT * 60))}${SCORE_LIMIT:+?ScoreLimit=$SCORE_LIMIT}"
+    startparameters="${ph_first:-${ph_maps%%,*}}${ph_options} -ServerName='${servername}' -Port=${port} -log -ini:Engine:[/script/onlinesubsystemutils.ipnetdriver]:NetServerMaxTickRate=${TICK_RATE}"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Hypercharge Server
+  - field: MAX_PLAYERS
+    default: 4
+    max: 16
+    description: The waves only get harder for up to 4 players. The makers advise against more than 8
+fields:
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [WV, SV, DM, TDM, PL, ZO, CTB]
+    enum_labels:
+      WV: Waves, together against the toys
+      SV: Survival, together against the toys
+      DM: Deathmatch
+      TDM: Team Deathmatch
+      PL: Plague
+      ZO: Zones
+      CTB: Capture the Battery
+    default: WV
+  DIFFICULTY:
+    section: Game
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": Casual, "1": Normal, "2": Expert, "3": Nightmare}
+    default: "1"
+  WEAPONS:
+    label: Weapons
+    section: Game
+    description: What players begin with when they play against each other
+    enum: ["0", "1", "2", "3", "4", "5", "6", "7"]
+    enum_labels: {"0": The game's own, "1": Machine guns, "2": Shotguns, "3": Sniper rifles, "4": Launchers, "5": Lasers, "6": Miniguns, "7": Random}
+    default: "0"
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Game
+    description: When players play against each other. Leave empty for the game's own
+    min: 1
+    max: 160
+  SCORE_LIMIT:
+    type: integer
+    label: Score Limit
+    section: Game
+    description: When players play against each other. Leave empty for the game's own
+    min: 1
+    max: 1000
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Leave empty for the first one of the list below
+    placeholder: Garage
+  MAP_LIST:
+    label: Map Rotation
+    section: Maps
+    description: "Separated by commas: Airhockey_Shuffle, Attic_Daytime, Bathroom, Garage, Garden, Hallway_Hard, Hallway_Simple, KidsBedroom, Kitchen, NYApartment, Playground, Shed, ToyPalace. Leave empty for most of them"
+  TICK_RATE:
+    type: integer
+    label: Updates per Second
+    section: Advanced
+    description: Below 30 the toys move roughly
+    default: 30
+    min: 10
+    max: 60

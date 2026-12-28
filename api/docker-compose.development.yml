@@ -10,9 +10,13 @@ services:
         - action: sync+restart
           path: ./games.yaml
           target: /app/games.yaml
+        - action: sync+restart
+          path: ./games
+          target: /app/games
         - action: sync
           path: .
           target: /app
           ignore:
             - requirements.txt
             - games.yaml
+            - games/

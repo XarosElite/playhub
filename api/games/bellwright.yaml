@@ -1,0 +1,254 @@
+# A Windows server run with Wine. The image downloads the game into the volume and
+# starts it. Its scripts read SAVE_FILE, not the WORLD_NAME of its README.
+name: Bellwright
+category: Survival & Sandbox
+image: indifferentbroccoli/bellwright-server-docker:latest
+note: Downloads about 3.5 GB on the first start, which takes a few minutes. It needs a lot of memory, 8 GB or more, and a processor with AVX2.
+internal_port: 7777
+protocol: udp
+# The server announces its ports to the server list.
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+  # The game's server list measures the ping on this one.
+  - {name: ping, port: 27265, protocol: udp, env: PING_PORT}
+data_path: /data/server-files
+# Crossplay servers don't answer Steam's queries.
+status_query: none
+resources:
+  cpu_request: "2"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 20Gi
+env:
+  # The game's Steam mode needs options the image doesn't pass. Steam players can join in this one too.
+  PLATFORM: Crossplay
+  # Where the image's scripts apply the world settings and save before stopping. Only open inside the container.
+  MIST_ADMIN_PORT: "27266"
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  # The game reads the name from its command line, where a double quote would end it.
+  export SERVER_NAME="$(printf %s "$SERVER_NAME" | tr '"' "'")"
+  # It is a file name, and the image's scripts can't delete old backups with spaces in theirs.
+  export SAVE_FILE="$(printf %s "$SAVE_FILE" | tr -c 'A-Za-z0-9_-' _)"
+  # The server only opens the admin port with a secret. bw-admin.sh finds it in this file.
+  export MIST_ADMIN_SECRET="$(openssl rand -hex 32)"
+  (umask 077; printf %s "$MIST_ADMIN_SECRET" > /tmp/.mist_admin_secret)
+  config=/data/server-files/Bellwright/Saved/Config/WindowsServer
+  mkdir -p "$config"
+  # The image sends this file to the game once the world is loaded.
+  settings="$config/world-settings.json"
+  jq -e 'type == "object"' "$settings" > /dev/null 2>&1 || echo '{}' > "$settings"
+  jq '
+    def yes($name): $ENV[$name] == "true";
+    def number($name): $ENV[$name] | tonumber;
+    . + {
+      raids_enabled: yes("RAIDS"),
+      raids_on_outposts_enabled: yes("OUTPOST_RAIDS"),
+      raid_frequency: env.RAID_FREQUENCY,
+      raid_strength: env.RAID_STRENGTH,
+      brigands_raid_frequency: env.BRIGAND_RAID_FREQUENCY,
+      brigands_raid_strength: env.BRIGAND_RAID_STRENGTH,
+      multiple_threats_enabled: yes("MULTIPLE_THREATS"),
+      bandits_migration_frequency: env.BANDIT_MIGRATION,
+      bandit_patrols_frequency: env.BANDIT_PATROL_FREQUENCY,
+      bandit_patrols_strength: env.BANDIT_PATROL_STRENGTH,
+      food_spoilage_speed: number("FOOD_SPOILAGE_SPEED"),
+      hunger_speed: number("HUNGER_SPEED"),
+      equipment_breaking_speed: number("EQUIPMENT_WEAR_SPEED"),
+      skills_learning_speed: number("SKILL_LEARNING_SPEED"),
+      melee_damage: number("MELEE_DAMAGE"),
+      ranged_damage: number("RANGED_DAMAGE"),
+      weapon_requirements_enabled: yes("WEAPON_REQUIREMENTS"),
+      armor_requirements_enabled: yes("ARMOR_REQUIREMENTS"),
+      village_needs: number("VILLAGE_NEEDS"),
+      village_needs_prosperity_reward: number("PROSPERITY_REWARD"),
+      village_needs_prosperity_penalty: number("PROSPERITY_PENALTY"),
+      fishing_difficulty_preset: env.FISHING_DIFFICULTY,
+      show_dialogue_choice_effects: yes("SHOW_DIALOGUE_EFFECTS")
+    }
+  ' "$settings" > "$settings.playhub" && mv "$settings.playhub" "$settings" || echo "PlayHub: could not write the world settings."
+  ph_ini "$config/Engine.ini" SystemSettings mist.DisableDeathItemDrop "$KEEP_ITEMS_ON_DEATH"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Bellwright Server
+  - field: SERVER_PASSWORD
+    env: MIST_SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 45
+fields:
+  SAVE_FILE:
+    label: World Name
+    section: World
+    description: A new name creates a new world and keeps the old one. Letters, numbers, - and _
+    default: World
+  PAUSE_EMPTY:
+    type: boolean
+    label: Pause While Nobody Is Online
+    section: World
+    default: true
+  KEEP_ITEMS_ON_DEATH:
+    type: boolean
+    label: Keep Items on Death
+    section: World
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BACKUPS_TO_KEEP:
+    type: integer
+    label: Backups to Keep
+    section: World
+    description: One is made at every start
+    default: 2
+    min: 1
+    max: 50
+  RAIDS:
+    type: boolean
+    label: Raids on Settlements
+    section: Raids
+    default: true
+  OUTPOST_RAIDS:
+    type: boolean
+    label: Raids on Outposts
+    section: Raids
+    default: true
+  RAID_FREQUENCY:
+    section: Raids
+    enum: [Low, Medium, High]
+    default: Medium
+  RAID_STRENGTH:
+    section: Raids
+    enum: [Easy, Medium, Hard, VeryHard, Impossible]
+    enum_labels: {VeryHard: Very hard}
+    default: Medium
+  BRIGAND_RAID_FREQUENCY:
+    label: Brigand Attack Frequency
+    section: Raids
+    description: Brigands who try to take back villages
+    enum: [Low, Medium, High]
+    default: Medium
+  BRIGAND_RAID_STRENGTH:
+    label: Brigand Attack Strength
+    section: Raids
+    enum: [Easy, Medium, Hard, VeryHard, Impossible]
+    enum_labels: {VeryHard: Very hard}
+    default: Medium
+  MULTIPLE_THREATS:
+    type: boolean
+    label: Several Threats at Once
+    section: Raids
+    default: false
+  BANDIT_MIGRATION:
+    label: New Bandit Camps
+    section: Bandits
+    description: How often bandits move and set up new camps
+    enum: [None, Low, Medium, High]
+    enum_labels: {None: Never}
+    default: Medium
+  BANDIT_PATROL_FREQUENCY:
+    section: Bandits
+    enum: [Low, Medium, High]
+    default: Medium
+  BANDIT_PATROL_STRENGTH:
+    section: Bandits
+    enum: [Low, Medium, High]
+    default: Medium
+  FOOD_SPOILAGE_SPEED:
+    type: number
+    section: Survival
+    description: 1 is normal, higher is faster
+    default: 1.0
+    min: 0.25
+    max: 2
+  HUNGER_SPEED:
+    type: number
+    section: Survival
+    default: 1.0
+    min: 0.25
+    max: 2
+  EQUIPMENT_WEAR_SPEED:
+    type: number
+    section: Survival
+    default: 1.0
+    min: 0.25
+    max: 2
+  SKILL_LEARNING_SPEED:
+    type: number
+    section: Survival
+    default: 1.0
+    min: 0.5
+    max: 2
+  FISHING_DIFFICULTY:
+    section: Survival
+    enum: [Easy, Medium, Hard, VeryHard]
+    enum_labels: {VeryHard: Very hard}
+    default: Medium
+  MELEE_DAMAGE:
+    type: number
+    section: Combat
+    default: 1.0
+    min: 0.25
+    max: 4
+  RANGED_DAMAGE:
+    type: number
+    section: Combat
+    default: 1.0
+    min: 0.25
+    max: 4
+  WEAPON_REQUIREMENTS:
+    type: boolean
+    label: Weapons Need Skill Levels
+    section: Combat
+    default: true
+  ARMOR_REQUIREMENTS:
+    type: boolean
+    label: Armor Needs Skill Levels
+    section: Combat
+    default: true
+  VILLAGE_NEEDS:
+    type: number
+    section: Villages
+    description: How much villages consume. 1 is normal
+    default: 1.0
+    min: 0.25
+    max: 2
+  PROSPERITY_REWARD:
+    type: number
+    label: Prosperity for Met Needs
+    section: Villages
+    default: 1.0
+    min: 0.5
+    max: 2
+  PROSPERITY_PENALTY:
+    type: number
+    label: Prosperity Lost for Unmet Needs
+    section: Villages
+    default: 1.0
+    min: 0.25
+    max: 2
+  SHOW_DIALOGUE_EFFECTS:
+    type: boolean
+    label: Show Effects of Dialogue Choices
+    section: Villages
+    default: true
+  MOD_IDS:
+    label: Steam Workshop Mods
+    section: Advanced
+    description: Workshop IDs, separated by commas. Mods taken off the list are removed
+    placeholder: "6411576,6366173"
+  FPS_CAP:
+    type: integer
+    label: Server Ticks per Second
+    section: Advanced
+    description: Lower needs less processor time
+    default: 60
+    min: 20
+    max: 120
+  STEAM_BRANCH:
+    label: Game Version
+    section: Advanced
+    description: Players need the same version
+    enum: [public, preview]
+    enum_labels: {public: Normal, preview: Preview}
+    default: public

@@ -4,7 +4,7 @@ Playhub 2.0 is a self-hosted game server manager. It runs game servers as Docker
 
 ## Features
 
-- **Multi-Game Support**: Deploy dedicated servers for supported games (Minecraft, Palworld) with custom configuration options.
+- **Multi-Game Support**: Deploy dedicated servers for 92 games, from Minecraft, Palworld and Valheim to Rust, Counter-Strike 2 and Factorio, each with its own settings in the web interface. Each game is a file in [`api/games`](api/games/README.md), or an entry in `api/games.yaml`, so more can be added without code.
 - **Server Lifecycle Controls**: Start, stop, restart, and delete servers directly from the Web UI.
 - **Your Choice of Runtime**: Docker on one machine, or Kubernetes with one pod per game server, chosen by an environment variable.
 - **Sign-In With Any OpenID Connect Provider**: Google, Authentik, Keycloak and others, several at once if you like.
@@ -125,7 +125,7 @@ Docker Compose doesn't deploy PlayHub to a cluster, and this repository contains
 
   Set `GAME_PUBLIC_HOST` to the address players should use.
 - **metrics-server** for CPU and memory charts.
-- **Room for the games.** Each game's `resources` in `api/games.yaml` take precedence over `KUBE_CPU_REQUEST`, `KUBE_MEMORY_REQUEST`, `KUBE_MEMORY_LIMIT` and `KUBE_CPU_LIMIT`. Palworld, for one, asks for 8 GB of memory and may use 16 GB; a quota or limit on the namespace must allow that.
+- **Room for the games.** Each game's `resources` in its file take precedence over `KUBE_CPU_REQUEST`, `KUBE_MEMORY_REQUEST`, `KUBE_MEMORY_LIMIT` and `KUBE_CPU_LIMIT`. Palworld, for one, asks for 8 GB of memory and may use 16 GB; a quota or limit on the namespace must allow that.
 
 Each server is a StatefulSet, Service, Secret (its settings) and PersistentVolumeClaim (its world), all named `gs-<server id>`. A stopped server is scaled to 0 and uses no CPU or memory. Deleting a server deletes its claim; whether the data on the volume goes too depends on the storage class's reclaim policy.
 

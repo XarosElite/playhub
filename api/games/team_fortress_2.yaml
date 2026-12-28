@@ -1,0 +1,449 @@
+# LinuxGSM installs the game into /data. tf/cfg/tf2server.cfg is run at every map start; it
+# gets one line that runs playhub.cfg, which is written again at every start. The game has
+# no way to write a " inside a value, so those are removed.
+name: Team Fortress 2
+category: Shooters
+note: The first start downloads about 11 GB and needs about 15 GB of space
+image: ghcr.io/gameservermanagers/gameserver:tf2
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 3Gi
+  storage: 30Gi
+linuxgsm:
+  # The game quits if a Mann vs. Machine map starts with room for fewer than 32. Medieval mode
+  # and the welcome message are read before the first map runs its cfg, so they go in here.
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_\/.-]/}"
+    maxplayers="${MAX_PLAYERS}"
+    case "${START_MAP} ${MAP_CYCLE}" in *mvm_*) maxplayers="32" ;; esac
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+    extraparams="+tf_medieval ${MEDIEVAL}"
+    [ -z "${MOTD}" ] || extraparams="${extraparams} +motdfile motd_playhub.txt +motdfile_text motd_playhub.txt"
+setup: |
+  dir=/data/serverfiles/tf/cfg
+  ph_line "$dir/tf2server.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  tf() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  # The game ignores messages over 2048 bytes.
+  [ -z "$MOTD" ] || printf '%s\n' "$MOTD" | head -c 2000 > "$dir/motd_playhub.txt"
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_/.-')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in tf2server.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      tf rcon_password ""
+      if [ -n "$maps" ]; then tf mapcyclefile mapcycle_playhub.txt; else tf mapcyclefile mapcycle.txt; fi
+      names "$WORKSHOP_MAPS" 0-9 | sed 's/^/tf_workshop_map_sync /'
+      # Some maps turn these two on themselves, so they are never turned off.
+      [ "$POWERUP_MODE" != 1 ] || tf tf_powerup_mode 1
+      [ "$GRAPPLING_HOOK" != 1 ] || tf tf_grapplinghook_enable 1
+      tf hostname "$SERVER_NAME"
+      tf sv_password "$SERVER_PASSWORD"
+      tf sv_contact "$CONTACT"
+      tf mp_timelimit "$TIME_LIMIT"
+      tf mp_match_end_at_timelimit "$END_AT_TIME_LIMIT"
+      tf mp_maxrounds "$MAX_ROUNDS"
+      tf mp_winlimit "$WIN_LIMIT"
+      tf mp_windifference "$WIN_DIFFERENCE"
+      tf mp_chattime "$CHAT_TIME"
+      tf mp_bonusroundtime "$BONUS_ROUND_TIME"
+      tf mp_stalemate_enable "$SUDDEN_DEATH"
+      tf mp_stalemate_meleeonly "$SUDDEN_DEATH_MELEE"
+      tf mp_disable_respawn_times "$INSTANT_RESPAWN"
+      tf mp_respawnwavetime "$RESPAWN_TIME"
+      tf tf_flag_caps_per_round "$FLAG_CAPTURES"
+      tf tf_ctf_bonus_time "$FLAG_CRIT_TIME"
+      tf tf_spells_enabled "$SPELLS"
+      tf tf_forced_holiday "$HOLIDAY"
+      tf tf_mvm_min_players_to_start "$MVM_MIN_PLAYERS"
+      tf mp_autoteambalance "$AUTO_BALANCE"
+      tf mp_teams_unbalance_limit "$LIMIT_TEAMS"
+      tf mp_scrambleteams_auto "$AUTO_SCRAMBLE"
+      tf mp_scrambleteams_auto_windifference "$SCRAMBLE_DIFFERENCE"
+      tf tf_classlimit "$CLASS_LIMIT"
+      tf mp_highlander "$HIGHLANDER"
+      tf mp_friendlyfire "$FRIENDLY_FIRE"
+      tf mp_allowspectators "$ALLOW_SPECTATORS"
+      tf mp_idledealmethod "$IDLE_ACTION"
+      tf mp_idlemaxtime "$IDLE_TIME"
+      tf tf_bot_quota "$BOTS"
+      tf tf_bot_difficulty "$BOT_DIFFICULTY"
+      tf tf_weapon_criticals "$RANDOM_CRITS"
+      tf tf_weapon_criticals_melee "$MELEE_CRITS"
+      tf tf_damage_disablespread "$RANDOM_DAMAGE"
+      tf tf_use_fixed_weaponspreads "$FIXED_SPREAD"
+      tf sv_alltalk "$ALL_TALK"
+      tf sv_voiceenable "$VOICE_CHAT"
+      tf sv_gravity "$GRAVITY"
+      tf sv_airaccelerate "$AIR_ACCELERATE"
+      tf sv_cheats "$CHEATS"
+      tf sv_allow_votes "$ALLOW_VOTES"
+      tf sv_vote_issue_kick_allowed "$VOTE_KICK"
+      tf sv_vote_issue_changelevel_allowed "$VOTE_MAP"
+      tf sv_vote_issue_restart_game_allowed "$VOTE_RESTART"
+      tf sv_allowdownload "$ALLOW_DOWNLOAD"
+      tf sv_downloadurl "$DOWNLOAD_URL"
+      tf tf_bot_quota_mode fill
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Team Fortress 2 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    description: Mann vs. Machine maps always get 32, of which 6 are for players and the rest for robots
+    default: 24
+    min: 2
+    max: 32
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, up to 2000 characters, may contain HTML. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional, from steamcommunity.com/dev/managegameservers with app ID 440. Keeps the server in favorites when its address changes
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: For example ctf_2fort, pl_badwater, koth_harvest_final, mvm_decoy or workshop/ and a Workshop ID
+    default: cp_badlands
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, for example ctf_2fort, pl_upward, workshop/ and a Workshop ID. Leave empty for the game's own list
+  WORKSHOP_MAPS:
+    label: Workshop Maps to Download
+    section: Maps
+    description: Workshop IDs separated by commas. Also put them in the rotation to play them
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 30
+    min: 0
+  END_AT_TIME_LIMIT:
+    type: boolean
+    label: End the Round at the Time Limit
+    section: Maps
+    description: Otherwise the round is played to its end first
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  WIN_LIMIT:
+    type: integer
+    label: Rounds a Team Needs to Win the Map
+    section: Maps
+    description: 0 for no limit
+    default: 0
+    min: 0
+  WIN_DIFFERENCE:
+    type: integer
+    label: Lead a Team Needs to Win the Map
+    section: Maps
+    description: In rounds. 0 for no limit
+    default: 0
+    min: 0
+  CHAT_TIME:
+    type: integer
+    label: Scoreboard Time at the End of a Map (seconds)
+    section: Maps
+    default: 10
+    min: 1
+    max: 120
+  BONUS_ROUND_TIME:
+    type: integer
+    label: Time After a Round (seconds)
+    section: Rounds
+    description: While the winners may hunt the losers
+    default: 15
+    min: 5
+    max: 15
+  SUDDEN_DEATH:
+    type: boolean
+    label: Sudden Death
+    section: Rounds
+    description: Without respawning, when a round ends in a draw
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SUDDEN_DEATH_MELEE:
+    type: boolean
+    label: Only Melee Weapons in Sudden Death
+    section: Rounds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  INSTANT_RESPAWN:
+    type: boolean
+    label: No Respawn Waiting Time
+    section: Rounds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  RESPAWN_TIME:
+    type: integer
+    label: Time Between Respawns (seconds)
+    section: Rounds
+    description: Many maps set their own
+    default: 10
+    min: 0
+  FLAG_CAPTURES:
+    type: integer
+    label: Flag Captures per Round
+    section: Rounds
+    description: For Capture the Flag maps. 0 for no limit
+    default: 3
+    min: 0
+  FLAG_CRIT_TIME:
+    type: integer
+    label: Critical Hits After a Flag Capture (seconds)
+    section: Rounds
+    default: 10
+    min: 0
+  MEDIEVAL:
+    type: boolean
+    label: Medieval Mode
+    section: Game Modes
+    description: Melee and medieval weapons only, on every map
+    true_value: "1"
+    false_value: "0"
+    default: false
+  POWERUP_MODE:
+    type: boolean
+    label: Mannpower Mode
+    section: Game Modes
+    description: Grappling hooks and powerups. Not for Mann vs. Machine
+    true_value: "1"
+    false_value: "0"
+    default: false
+  GRAPPLING_HOOK:
+    type: boolean
+    label: Grappling Hooks
+    section: Game Modes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SPELLS:
+    type: boolean
+    label: Halloween Spells
+    section: Game Modes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  HOLIDAY:
+    type: integer
+    label: Holiday
+    section: Game Modes
+    enum: [0, 1, 2]
+    enum_labels: {0: By the calendar, 1: Birthday, 2: Halloween}
+    default: 0
+  MVM_MIN_PLAYERS:
+    type: integer
+    label: Players Needed to Start Mann vs. Machine
+    section: Game Modes
+    default: 1
+    min: 1
+    max: 6
+  AUTO_BALANCE:
+    type: integer
+    label: Balance Teams Automatically
+    section: Teams
+    enum: [0, 1, 2]
+    enum_labels: {0: "Off", 1: Move players, 2: Ask for volunteers}
+    default: 1
+  LIMIT_TEAMS:
+    type: integer
+    label: Largest Team Difference
+    section: Teams
+    description: How many more players one team may have. 0 for no limit
+    default: 1
+    min: 0
+    max: 30
+  AUTO_SCRAMBLE:
+    type: boolean
+    label: Mix Teams Automatically
+    section: Teams
+    description: When one team keeps winning
+    true_value: "1"
+    false_value: "0"
+    default: true
+  SCRAMBLE_DIFFERENCE:
+    type: integer
+    label: Mix Teams After a Lead of (rounds)
+    section: Teams
+    default: 2
+    min: 1
+  CLASS_LIMIT:
+    type: integer
+    label: Players per Class
+    section: Teams
+    description: The most a team may have of one class. 0 for no limit
+    default: 0
+    min: 0
+  HIGHLANDER:
+    type: boolean
+    label: Highlander
+    section: Teams
+    description: One player of each class per team
+    true_value: "1"
+    false_value: "0"
+    default: false
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: false
+  ALLOW_SPECTATORS:
+    type: boolean
+    section: Teams
+    true_value: "1"
+    false_value: "0"
+    default: true
+  IDLE_ACTION:
+    type: integer
+    label: Idle Players
+    section: Teams
+    enum: [0, 1, 2]
+    enum_labels: {0: Leave them, 1: Make them spectators and then kick them, 2: Kick them}
+    default: 1
+  IDLE_TIME:
+    type: integer
+    label: Idle After (minutes)
+    section: Teams
+    default: 3
+    min: 1
+  BOTS:
+    type: integer
+    label: Fill With Bots Up To
+    section: Bots
+    description: Bots leave as players join, and only work on maps made ready for them. 0 for no bots
+    default: 0
+    min: 0
+    max: 31
+  BOT_DIFFICULTY:
+    type: integer
+    section: Bots
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Easy, 1: Normal, 2: Hard, 3: Expert}
+    default: 1
+  RANDOM_CRITS:
+    type: boolean
+    label: Random Critical Hits
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  MELEE_CRITS:
+    type: integer
+    label: Random Critical Hits With Melee Weapons
+    section: Rules
+    enum: [0, 1, 2]
+    enum_labels: {0: Never, 1: Like other weapons, 2: Always allowed}
+    default: 1
+  RANDOM_DAMAGE:
+    type: boolean
+    label: Random Damage Spread
+    section: Rules
+    true_value: "0"
+    false_value: "1"
+    default: false
+  FIXED_SPREAD:
+    type: boolean
+    label: Fixed Shotgun Pattern
+    section: Rules
+    description: Instead of random pellets
+    true_value: "1"
+    false_value: "0"
+    default: false
+  ALL_TALK:
+    type: boolean
+    label: Voice Chat Between Teams
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  VOICE_CHAT:
+    type: boolean
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  GRAVITY:
+    type: integer
+    section: Rules
+    default: 800
+    min: 0
+  AIR_ACCELERATE:
+    type: integer
+    label: Air Acceleration
+    section: Rules
+    description: Control in the air. Surf maps usually need 100 or more
+    default: 10
+    min: 0
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  ALLOW_VOTES:
+    type: boolean
+    label: Allow Votes
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_KICK:
+    type: boolean
+    label: Vote to Kick Players
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  VOTE_MAP:
+    type: boolean
+    label: Vote to Change the Map Now
+    section: Votes
+    description: Voting for the next map is always possible
+    true_value: "1"
+    false_value: "0"
+    default: true
+  VOTE_RESTART:
+    type: boolean
+    label: Vote to Restart the Game
+    section: Votes
+    true_value: "1"
+    false_value: "0"
+    default: false
+  ALLOW_DOWNLOAD:
+    type: boolean
+    label: Send Custom Files to Players
+    section: Connection
+    description: Such as maps they don't have
+    true_value: "1"
+    false_value: "0"
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Connection
+    description: Web address of a copy of the tf folder, for faster downloads of custom maps
+    placeholder: http://example.com/tf/

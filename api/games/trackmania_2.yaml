@@ -1,0 +1,290 @@
+# The makers' last server (3.3.0 from October 2019), as packed by github.com/noxinmortus/docker-maniaplanet. Each of
+# the four TrackMania 2 games needs its title pack, which comes from the makers' site. The server has no tracks of its
+# own, so they are downloaded from ManiaExchange (tm.mania.exchange). The names of the settings are from
+# dedicated_cfg.default.txt and the scripts of the game modes.
+name: TrackMania 2
+category: Racing & Vehicles
+note: Needs a free server account from the ManiaPlanet site to be shown on the internet
+image: noxinmortus/docker-maniaplanet:latest
+internal_port: 2350
+protocol: both
+port_env: GAME_PORT
+status_query: none
+data_path: /home/container/UserData
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+entrypoint: [./ManiaPlanetServer, /nodaemon, /dedicated_cfg=playhub.txt, /game_settings=MatchSettings/playhub.txt]
+setup: |
+  cd /home/container || exit 1
+  mkdir -p UserData/Config UserData/Packs UserData/Maps/MatchSettings UserData/Maps/ManiaExchange
+  fail() { echo "PlayHub: $1 Trying again in 5 minutes."; sleep 300; exit 1; }
+  # With no account the server would stop, so then it only runs in the local network mode. This is meant to change the
+  # options of the server.
+  if [ -z "$ACCOUNT_LOGIN" ]; then
+      echo "PlayHub: There is no server account, so this server isn't in the server list."
+      set -- "$@" /lan
+  fi
+
+  pack=UserData/Packs/$TITLE.Title.Pack.gbx
+  if [ ! -s "$pack" ]; then
+      wget -q -O "$pack.new" "https://v4.live.maniaplanet.com/ingame/public/titles/download/$TITLE.Title.Pack.gbx" \
+          && [ -s "$pack.new" ] || { rm -f "$pack.new"; fail "The title pack can't be downloaded."; }
+      mv "$pack.new" "$pack"
+  fi
+
+  # Popular tracks for each game.
+  case "$TITLE" in
+      TMCanyon@nadeo) usual="22 3 28 5827 16333" ;;
+      TMValley@nadeo) usual="43797 46507 45026 47584 49346" ;;
+      TMLagoon@nadeo) usual="121082 121285 121032 120979 121059" ;;
+      *) usual="29517 32578 31000 29758 65055" ;;
+  esac
+  files=
+  add() {
+      file=UserData/Maps/ManiaExchange/$1.Map.Gbx
+      if [ ! -s "$file" ]; then
+          wget -q -O "$file.new" "https://tm.mania.exchange/maps/download/$1"
+          if [ "$(head -c 3 "$file.new" 2> /dev/null)" != GBX ]; then
+              rm -f "$file.new"
+              echo "PlayHub: There is no track $1 on ManiaExchange, or it can't be downloaded. It is left out."
+              return
+          fi
+          mv "$file.new" "$file"
+      fi
+      files="$files<map><file>ManiaExchange\\$1.Map.Gbx</file></map>
+  "
+  }
+  # Whole addresses work too.
+  for id in $(printf '%s\n' "$TRACKS" | tr -s ',; \t\r\n' '\n' | sed -nE 's:^(.*/)?([0-9]+)([/?#].*)?$:\2:p'); do add "$id"; done
+  [ -n "$files" ] || for id in $usual; do add "$id"; done
+  [ -n "$files" ] || fail "No tracks can be downloaded."
+
+  xml() { printf '<%s>%s</%s>\n' "$1" "$(ph_escape_xml "$(printf %s "$2" | tr '\n' ' ' | tr -d '\r')")" "$1"; }
+  secret() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
+  {
+      echo '<?xml version="1.0" encoding="utf-8" ?>'
+      echo "<!-- Written by PlayHub at every start. -->"
+      echo "<dedicated><authorization_levels>"
+      # Remote control is only open inside the container, and nobody knows its passwords.
+      for level in SuperAdmin Admin User; do
+          echo "<level><name>$level</name><password>$(secret)</password></level>"
+      done
+      echo "</authorization_levels><masterserver_account>"
+      xml login "$ACCOUNT_LOGIN"
+      xml password "$ACCOUNT_PASSWORD"
+      echo "<validation_key></validation_key></masterserver_account><server_options>"
+      xml name "$SERVER_NAME"
+      xml comment "$DESCRIPTION"
+      xml hide_server "$HIDDEN"
+      xml max_players "$MAX_PLAYERS"
+      xml password "$SERVER_PASSWORD"
+      xml max_spectators "$MAX_SPECTATORS"
+      xml password_spectator "${SPECTATOR_PASSWORD:-$SERVER_PASSWORD}"
+      xml keep_player_slots "$KEEP_SCORES"
+      xml ladder_mode "$LADDER"
+      # Sharing skins between players would need another port.
+      xml enable_p2p_upload False
+      xml enable_p2p_download False
+      xml callvote_timeout 60000
+      xml callvote_ratio "$VOTES"
+      echo '<callvote_ratios><voteratio command="Ban" ratio="-1"/></callvote_ratios>'
+      xml allow_map_download "$TRACK_DOWNLOAD"
+      xml autosave_replays "$SAVE_REPLAYS"
+      xml disable_horns "$NO_HORNS"
+      echo "</server_options><system_config>"
+      xml connection_uploadrate 8000
+      xml connection_downloadrate 8000
+      xml server_port "$GAME_PORT"
+      xml xmlrpc_port 5000
+      xml xmlrpc_allowremote False
+      xml title "$TITLE"
+      echo "</system_config></dedicated>"
+  } > UserData/Config/playhub.txt
+
+  # Left out if it is empty, so the game mode's own value stays.
+  own() { [ -z "$2" ] || echo "<setting name=\"$1\" type=\"integer\" value=\"$2\"/>"; }
+  {
+      echo '<?xml version="1.0" encoding="utf-8" ?>'
+      echo "<!-- Written by PlayHub at every start. -->"
+      echo "<playlist><gameinfos><game_mode>0</game_mode><script_name>$GAME_MODE.Script.txt</script_name></gameinfos>"
+      echo "<filter><is_lan>1</is_lan><is_internet>1</is_internet><random_map_order>$SHUFFLE</random_map_order></filter>"
+      echo "<mode_script_settings>"
+      own S_ChatTime "$PAUSE"
+      own S_WarmUpNb "$WARMUPS"
+      own S_WarmUpDuration "$WARMUP_SECONDS"
+      case "$GAME_MODE" in TimeAttack|Laps|Chase) [ -z "$TIME_LIMIT" ] || own S_TimeLimit $((TIME_LIMIT * 60)) ;; esac
+      case "$GAME_MODE" in Rounds|Cup|Team) own S_PointsLimit "$POINTS"; own S_RoundsPerMap "$ROUNDS" ;; esac
+      case "$GAME_MODE" in Chase) own S_MapPointsLimit "$POINTS" ;; esac
+      case "$GAME_MODE" in TimeAttack) ;; *) own S_FinishTimeout "$FINISH_TIME" ;; esac
+      case "$GAME_MODE" in Cup) own S_NbOfWinners "$WINNERS" ;; esac
+      own S_ForceLapsNb "$LAPS"
+      echo "</mode_script_settings><startindex>0</startindex>"
+      printf '%s' "$files"
+      echo "</playlist>"
+  } > UserData/Maps/MatchSettings/playhub.txt
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub TrackMania Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 255
+fields:
+  DESCRIPTION:
+    description: Shown in the server list
+  ACCOUNT_LOGIN:
+    label: Server Account Name
+    section: ManiaPlanet Account
+    description: Make a server account on maniaplanet.com. Without one the server isn't in the list
+  ACCOUNT_PASSWORD:
+    type: password
+    label: Server Account Password
+    section: ManiaPlanet Account
+    description: Of the server account, not your own. Stored with the server's files
+
+  TITLE:
+    label: Game
+    section: Tracks
+    description: Players need the same one
+    enum: [TMStadium@nadeo, TMCanyon@nadeo, TMValley@nadeo, TMLagoon@nadeo]
+    enum_labels:
+      TMStadium@nadeo: Stadium
+      TMCanyon@nadeo: Canyon
+      TMValley@nadeo: Valley
+      TMLagoon@nadeo: Lagoon
+    default: TMStadium@nadeo
+  TRACKS:
+    section: Tracks
+    description: Numbers of tracks from tm.mania.exchange, separated by commas. They have to be made for the same game. Leave empty for five popular ones
+    placeholder: 29517, 32578
+  SHUFFLE: &switch
+    type: boolean
+    label: Random Order
+    section: Tracks
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Race
+    enum: [TimeAttack, Rounds, Cup, Team, Laps, Chase]
+    enum_labels: {TimeAttack: Time Attack}
+    default: TimeAttack
+  TIME_LIMIT:
+    type: integer
+    label: Time per Track (minutes)
+    section: Race
+    description: For Time Attack, Laps and Chase. Leave empty for the mode's own, 0 for no limit
+    min: 0
+    max: 1440
+  POINTS:
+    type: integer
+    label: Points to Win
+    section: Race
+    description: For the other modes and Chase. Leave empty for the mode's own
+    min: 1
+    max: 10000
+  ROUNDS:
+    type: integer
+    label: Rounds per Track
+    section: Race
+    description: For Rounds, Cup and Team. Leave empty for the mode's own
+    min: 1
+    max: 1000
+  WINNERS:
+    type: integer
+    label: Winners of a Cup
+    section: Race
+    default: 3
+    min: 1
+    max: 100
+  FINISH_TIME:
+    type: integer
+    label: Time to Finish After the First (seconds)
+    section: Race
+    description: Not for Time Attack. Leave empty for a time that fits the track
+    min: 1
+    max: 3600
+  LAPS:
+    type: integer
+    label: Laps
+    section: Race
+    description: Only on tracks with laps. Leave empty for the mode's own
+    min: 1
+    max: 1000
+  WARMUPS:
+    type: integer
+    label: Warmup Rounds
+    section: Race
+    default: 0
+    min: 0
+    max: 20
+  WARMUP_SECONDS:
+    type: integer
+    label: Length of a Warmup (seconds)
+    section: Race
+    default: 60
+    min: 0
+    max: 3600
+  PAUSE:
+    type: integer
+    label: Pause Between Tracks (seconds)
+    section: Race
+    default: 10
+    min: 0
+    max: 600
+
+  MAX_SPECTATORS:
+    type: integer
+    label: Max Spectators
+    section: Players
+    default: 16
+    min: 0
+    max: 255
+  SPECTATOR_PASSWORD:
+    type: password
+    label: Spectator Password
+    section: Players
+    description: Leave empty for the same as the server password
+  HIDDEN:
+    <<: *switch
+    label: Hide from the Server List
+    section: Players
+  VOTES:
+    label: Votes
+    section: Players
+    description: How many players have to agree to skip a track, kick someone and so on
+    enum: ["0.5", "0.66", "0.8", "-1"]
+    enum_labels: {"0.5": Half, "0.66": Two thirds, "0.8": Four fifths, "-1": No votes}
+    default: "0.5"
+  LADDER:
+    label: Ladder Points
+    section: Players
+    description: Races count for the worldwide ranking
+    enum: [forced, inactive]
+    enum_labels: {forced: "On", inactive: "Off"}
+    default: forced
+  KEEP_SCORES: &word
+    <<: *switch
+    label: Keep Scores of Spectators
+    section: Players
+    description: When a player only watches for a while
+    true_value: "True"
+    false_value: "False"
+  TRACK_DOWNLOAD:
+    <<: *word
+    label: Download Tracks
+    description: Players can save the tracks
+    default: true
+  SAVE_REPLAYS:
+    <<: *word
+    label: Save Replays
+    description: Of every race, on the server
+  NO_HORNS:
+    <<: *word
+    label: Turn Off Horns
+    description: No sounds from other players' horns

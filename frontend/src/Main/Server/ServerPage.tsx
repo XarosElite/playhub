@@ -12,7 +12,7 @@ import {
 import { ServerStoreContext } from "../../Store/ServerStore";
 import { SystemInfoContext } from "../../Store/SystemInfoStore";
 import { displayUserName } from "../../Api/Users";
-import { gameIconFact } from "../../Shared/Util";
+import { gameIcon, protocolLabel } from "../../Shared/Util";
 import StatusBadge from "../../Shared/Components/StatusBadge";
 import CopyAddress from "../../Shared/Components/CopyAddress";
 import ServerTerminal from "../Dashboard/ServerTerminal";
@@ -76,7 +76,7 @@ const ServerPage: React.FC = observer(() => {
 
             <Group justify="space-between" align="flex-start" gap="md">
                 <Group gap="md" wrap="nowrap">
-                    <div className={classes.gameIcon}>{gameIconFact('2.5rem').get(server.GameType)}</div>
+                    <div className={classes.gameIcon}>{gameIcon(server.GameType, '2.5rem')}</div>
                     <Stack gap={4}>
                         <Group gap="sm">
                             <Title order={2}>{server.Name}</Title>
@@ -84,7 +84,7 @@ const ServerPage: React.FC = observer(() => {
                         </Group>
                         <Group gap="md">
                             <CopyAddress address={serverAddress(server, systemInfoStore.systemIP)} />
-                            <Text size="sm" c="dimmed" tt="capitalize">{server.GameType} · {server.Protocol.toUpperCase()}</Text>
+                            <Text size="sm" c="dimmed">{server.GameName} · {protocolLabel(server.Protocol)}</Text>
                             {!server.IsOwner && (
                                 <Group gap={6}>
                                     <Avatar src={server.Owner.picture} size={18} radius="xl" color="green">

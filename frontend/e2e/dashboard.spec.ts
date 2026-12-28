@@ -33,7 +33,7 @@ test.describe('dashboard', () => {
     await page.getByRole('button', { name: 'Add Server' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('textbox', { name: 'Game' }).click();
-    await chooseOption(page, 'MINECRAFT');
+    await chooseOption(page, 'Minecraft');
     await dialog.getByLabel(/Server Name/).fill('brand-new');
     await dialog.getByLabel('Max Players').fill('8');
     await dialog.getByRole('button', { name: 'Submit' }).click();
@@ -49,7 +49,7 @@ test.describe('dashboard', () => {
     await page.getByRole('button', { name: 'Add Server' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('textbox', { name: 'Game' }).click();
-    await chooseOption(page, 'PALWORLD');
+    await chooseOption(page, 'Palworld');
     await dialog.getByLabel(/Server Name/).fill('bad name!');
     await dialog.getByRole('button', { name: 'Submit' }).click();
     await expect(dialog.getByText('Can only contain letters, numbers, ".", "_", or "-"')).toBeVisible();
@@ -60,7 +60,7 @@ test.describe('dashboard', () => {
     await page.getByRole('button', { name: 'Add Server' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('textbox', { name: 'Game' }).click();
-    await chooseOption(page, 'MINECRAFT');
+    await chooseOption(page, 'Minecraft');
     await dialog.getByLabel(/Server Name/).fill('survival-world');
     await dialog.getByRole('button', { name: 'Submit' }).click();
     await expect(page.getByText("The name 'survival-world' is already taken")).toBeVisible();
@@ -80,7 +80,7 @@ test.describe('dashboard', () => {
     await page.getByRole('button', { name: 'Add Server' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('textbox', { name: 'Game' }).click();
-    await chooseOption(page, 'MINECRAFT');
+    await chooseOption(page, 'Minecraft');
     await dialog.getByLabel(/Server Name/).fill('brand-new');
     await dialog.getByRole('button', { name: 'Submit' }).click();
     await expect(toast('Server status')).toContainText(message);

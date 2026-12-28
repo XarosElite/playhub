@@ -11,7 +11,7 @@ const SESSION_COOKIE = 'playhub_session';
 
 export interface FakeUser { uid: string; name: string | null; email: string | null; picture: string | null }
 export interface FakeServer {
-  Created: string; GameType: string; ID: string; Image: string; Name: string; State: string;
+  Created: string; GameType: string; GameName: string; ID: string; Image: string; Name: string; State: string;
   StatusMessage: string | null; Ports: { primary_port: number }; Protocol: 'tcp' | 'udp'; SupportsPlayers: boolean;
   Live: unknown; IsOwner: boolean; Owner: FakeUser; SharedWith: FakeUser[] | null;
   environment: Record<string, unknown>;
@@ -23,7 +23,7 @@ export const ALEX: FakeUser = { uid: 'uid-alex', name: 'Alex Chen', email: 'alex
 
 const GAMES = [
   {
-    game_type: 'minecraft', image: 'itzg/minecraft-server', internal_port: 25565, protocol: 'tcp', supports_players: true,
+    game_type: 'minecraft', name: 'Minecraft', category: 'Survival & Sandbox', image: 'itzg/minecraft-server', internal_port: 25565, protocol: 'tcp', supports_players: true,
     common_fields: { MAX_PLAYERS: { type: 'integer', label: 'Max Players', required: false, default: 20, min: 1, max: 100 } },
     fields: {
       EULA: { type: 'boolean', label: 'Accept Minecraft EULA', required: true, default: true },
@@ -32,7 +32,7 @@ const GAMES = [
     },
   },
   {
-    game_type: 'palworld', image: 'thijsvanloef/palworld-server-docker:latest', internal_port: 8211, protocol: 'udp', supports_players: false,
+    game_type: 'palworld', name: 'Palworld', category: 'Survival & Sandbox', image: 'thijsvanloef/palworld-server-docker:latest', internal_port: 8211, protocol: 'udp', supports_players: false,
     common_fields: { MAX_PLAYERS: { type: 'integer', label: 'Max Players', required: false, default: 32, min: 1, max: 100 } },
     fields: { DIFFICULTY: { type: 'string', label: 'Difficulty', required: false, default: 'Normal', enum: ['Casual', 'Normal', 'Hard'] } },
   },
@@ -60,7 +60,7 @@ function live(players = 3) {
 export function server(name: string, overrides: Partial<FakeServer> = {}): FakeServer {
   const state = overrides.State ?? 'running';
   return {
-    Created: new Date(Date.now() - 3 * 86400 * 1000).toISOString(), GameType: 'minecraft', ID: `cid-${name}`,
+    Created: new Date(Date.now() - 3 * 86400 * 1000).toISOString(), GameType: 'minecraft', GameName: 'Minecraft', ID: `cid-${name}`,
     Image: 'itzg/minecraft-server', Name: name, State: state, StatusMessage: null, Ports: { primary_port: 10000 },
     Protocol: 'tcp', SupportsPlayers: true, Live: state === 'running' ? live() : null, IsOwner: true, Owner: ME,
     SharedWith: [], environment: { MAX_PLAYERS: 20, EULA: true, MODE: 'survival', SEED: '' },
@@ -94,7 +94,7 @@ export class FakePlayhub {
       server('survival-world', { Ports: { primary_port: 10000 }, SharedWith: [SAM], Created: '2026-10-01T10:00:00Z' }),
       server('creative-build', { State: 'exited', Ports: { primary_port: 10001 }, Created: '2026-10-02T10:00:00Z' }),
       server('pals-with-sam', {
-        GameType: 'palworld', Image: 'thijsvanloef/palworld-server-docker:latest', Protocol: 'udp', SupportsPlayers: false,
+        GameType: 'palworld', GameName: 'Palworld', Image: 'thijsvanloef/palworld-server-docker:latest', Protocol: 'udp', SupportsPlayers: false,
         Ports: { primary_port: 10002 }, IsOwner: false, Owner: SAM, SharedWith: null, Created: '2026-10-03T10:00:00Z',
         environment: { MAX_PLAYERS: 32, DIFFICULTY: 'Normal' },
       }),

@@ -1,0 +1,180 @@
+# The server is part of the game itself (app 270150), so Steam only gives it to an account that owns the game. LinuxGSM
+# installs it into /data and starts one of the game's scripts on its console. The settings are in that script, so
+# `setup` makes a changed copy of the one that comes with the game: playhub.as.
+name: Running With Rifles
+category: Shooters
+note: Needs the Steam login of an account that owns the game, with Steam Guard turned off, so better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins. The game has no password for servers
+image: ghcr.io/gameservermanagers/gameserver:rwr
+internal_port: 1240
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 8Gi
+env:
+  # No Steam login every hour. The game is updated at each start.
+  UPDATE_CHECK: "0"
+linuxgsm:
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+    case "${GAME_MODE}" in deathmatch) startpackage="media/packages/deathmatch" ;; *) startpackage="media/packages/vanilla" ;; esac
+    startscript="playhub.as"
+setup: |
+  dir=/data/serverfiles
+  if [ ! -f "$dir/launch_server" ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Is the Steam login right, and does it own the game? Trying again in 15 minutes."
+      sleep 900
+      exit 1
+  fi
+  case "$GAME_MODE" in
+      deathmatch) script=$dir/media/packages/deathmatch/scripts/start_deathmatch_server.as ;;
+      *) script=$dir/media/packages/vanilla/scripts/start_invasion.as ;;
+  esac
+  text() { ph_escape_xml "$(printf %s "$1" | tr -d '\r\n')" | sed "s/'/\&apos;/g"; }
+  number() { [ -z "$2" ] || echo "	settings.$1 = $2;"; }
+  export PH_SERVER="server_name='$(text "$SERVER_NAME")' server_port='$GAME_PORT' comment='$(text "$SERVER_DESCRIPTION")'
+      url='$(text "$WEBSITE")' register_in_serverlist='$([ "$PUBLIC" = true ] && echo 1 || echo 0)' max_players='$MAX_PLAYERS'"
+  export PH_RULES="$(
+      number m_friendlyFire "$FRIENDLY_FIRE"
+      number m_fellowCapacityFactor "$FRIENDS"
+      number m_fellowAiAccuracyFactor "$FRIENDS_ACCURACY"
+      number m_enemyCapacityFactor "$ENEMIES"
+      number m_enemyAiAccuracyFactor "$ENEMIES_ACCURACY"
+      number m_xpFactor "$XP_RATE"
+      number m_rpFactor "$RP_RATE"
+      number m_initialXp "$START_XP"
+      number m_initialRp "$START_RP"
+      number m_teamKillPenaltyEnabled "$TEAM_KILL_PENALTY"
+      number m_teamKillsToStartPenalty "$TEAM_KILLS"
+  )"
+  # The attributes of <command class='start_server' ...> are replaced, the other ones stay.
+  if ! python3 -I - "$script" <<'EOF'
+  import os, re, sys
+  script = sys.argv[1]
+  code = open(script, encoding="utf-8", errors="replace").read()
+  start = re.search(r"class='start_server'[^>]*", code)
+  if not start:
+      sys.exit(1)
+  rest = re.sub(r"\s(server_name|server_port|comment|url|register_in_serverlist|max_players)='[^']*'", "", start[0])
+  code = code[:start.start()] + rest.replace("class='start_server'", "class='start_server' " + os.environ["PH_SERVER"], 1) + code[start.end():]
+  game = re.search(r"^[ \t]*GameModeInvasion\s+\w+\s*\(\s*settings\s*\)", code, re.M)
+  if game:
+      code = code[:game.start()] + os.environ["PH_RULES"] + "\n" + code[game.start():]
+  elif os.environ["GAME_MODE"] != "deathmatch":
+      print("PlayHub: The game's script has changed. The rules can't be set.")
+  open(os.path.join(os.path.dirname(script), "playhub.as"), "w", encoding="utf-8").write(code)
+  EOF
+  then
+      echo "PlayHub: The game's script has changed. The server starts with the game's own settings."
+      cp "$script" "${script%/*}/playhub.as"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Rifles Server
+  - SERVER_DESCRIPTION
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name of an account that can download the server, not its email address or profile name
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+  PUBLIC:
+    type: boolean
+    label: Show in Server List
+    default: true
+  WEBSITE:
+    label: Website
+    description: Shown in the server list
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [invasion, deathmatch]
+    enum_labels:
+      invasion: Invasion, players against the computer
+      deathmatch: Deathmatch
+    default: invasion
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Invasion
+    default: false
+  FRIENDS:
+    type: number
+    label: Number of Friendly Soldiers
+    section: Invasion
+    description: 1 is normal. Leave empty for the game's own
+    min: 0
+    max: 5
+  FRIENDS_ACCURACY:
+    type: number
+    label: Aim of Friendly Soldiers
+    section: Invasion
+    description: From 0 to 1. The game's own values are around 0.95
+    min: 0
+    max: 1
+  ENEMIES:
+    type: number
+    label: Number of Enemies
+    section: Invasion
+    description: 1 is normal
+    min: 0
+    max: 5
+  ENEMIES_ACCURACY:
+    type: number
+    label: Aim of Enemies
+    section: Invasion
+    description: From 0 to 1. The game's own values are around 0.95
+    min: 0
+    max: 1
+  XP_RATE:
+    type: number
+    label: Experience
+    section: Invasion
+    description: How fast players get higher ranks. Leave empty for the game's own
+    min: 0
+    max: 100
+  RP_RATE:
+    type: number
+    label: Resource Points
+    section: Invasion
+    description: How fast players earn points for weapons and support. Leave empty for the game's own
+    min: 0
+    max: 100
+  START_XP:
+    type: number
+    label: Experience at the Start
+    section: Invasion
+    min: 0
+    max: 1000
+  START_RP:
+    type: integer
+    label: Resource Points at the Start
+    section: Invasion
+    min: 0
+    max: 1000000
+  TEAM_KILL_PENALTY:
+    type: boolean
+    label: Punish Team Killers
+    section: Invasion
+    default: true
+  TEAM_KILLS:
+    type: integer
+    label: Team Kills Before a Punishment
+    section: Invasion
+    default: 5
+    min: 1
+    max: 100

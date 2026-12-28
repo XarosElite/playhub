@@ -1,0 +1,211 @@
+# open.mp, the open source successor of the SA-MP server, which isn't made any more. Players use the client of SA-MP or
+# open.mp. It is a 32-bit program without an image of its own, so it runs in LinuxGSM's image for SA-MP, which has the
+# libraries, but without LinuxGSM. The settings are the ones of its own config.json.
+name: "San Andreas Multiplayer (open.mp)"
+category: Roleplay & Social
+note: Free mod for GTA San Andreas, for the clients of SA-MP and open.mp
+image: ghcr.io/gameservermanagers/gameserver:samp
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+status_query: none
+data_path: /data
+resources:
+  cpu_request: 100m
+  memory_request: 128Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+entrypoint: [/bin/sh, -c, cd /data/server && exec ./omp-server]
+setup: |
+  dir=/data/server
+  mkdir -p "$dir"
+  cd "$dir" || exit 1
+
+  # The address of the latest release ends with its version.
+  latest=$(curl -fsSI --max-time 30 https://github.com/openmultiplayer/open.mp/releases/latest | tr -d '\r' | sed -n 's:^[Ll]ocation\: .*/tag/::p')
+  if [ -n "$latest" ] && [ "$latest" != "$(cat .playhub-version 2> /dev/null)" ]; then
+      echo "PlayHub: Installing open.mp $latest"
+      new=$(mktemp -d)
+      if curl -fsSL --max-time 600 "https://github.com/openmultiplayer/open.mp/releases/download/$latest/open.mp-linux-x86.tar.gz" | tar -xz -C "$new" && [ -s "$new/Server/omp-server" ]; then
+          mv "$new/Server/config.json" "$new/Server/.playhub-config.json"
+          [ ! -e bans.json ] || rm -f "$new/Server/bans.json"
+          cp -r "$new/Server/." . && printf %s "$latest" > .playhub-version
+      else
+          echo "PlayHub: open.mp can't be downloaded."
+      fi
+      rm -rf "${new:?}"
+  fi
+  [ -s omp-server ] && [ -s .playhub-config.json ] || { echo "PlayHub: The server isn't installed. Trying again in a minute."; sleep 60; exit 1; }
+  chmod +x omp-server
+
+  # Game modes from the internet: a compiled script, or a zip or tar file with the folders of a server.
+  touch .playhub-downloads
+  mkdir -p gamemodes filterscripts scriptfiles plugins components models npcmodes
+  for url in $(printf '%s' "$DOWNLOADS" | tr -s ', \t\r\n' '\n'); do
+      case "$url" in https://*|http://*) ;; *) echo "PlayHub: $url is not an address. It is left out."; continue ;; esac
+      grep -qxF -- "$url" .playhub-downloads && continue
+      new=$(mktemp -d)
+      mkdir "$new/files"
+      name=$(basename "${url%%[?#]*}" | tr -cd 'A-Za-z0-9._-')
+      if ! curl -fsSL --max-time 600 -o "$new/file" "$url"; then
+          echo "PlayHub: Can't download $url. It is left out."
+      elif case "$name" in ?*.amx) true ;; *) false ;; esac; then
+          cp "$new/file" "gamemodes/$name" && echo "$url" >> .playhub-downloads
+      elif unzip -qo "$new/file" -d "$new/files" 2> /dev/null || tar -xf "$new/file" -C "$new/files" 2> /dev/null; then
+          count=0
+          for part in gamemodes filterscripts scriptfiles plugins components models npcmodes; do
+              folder=$(find "$new/files" -type d -name "$part" | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)
+              [ -z "$folder" ] || { cp -r "$folder/." "$part/"; count=$((count + 1)); }
+          done
+          [ $count = 0 ] && echo "PlayHub: There are no folders of a server in $url." || echo "$url" >> .playhub-downloads
+      else
+          echo "PlayHub: $url is neither a script nor a zip or tar file. It is left out."
+      fi
+      rm -rf "${new:?}"
+  done
+
+  # A list of scripts that exist. words FOLDER TEXT
+  words() {
+      for name in $(printf '%s' "$2" | tr -s ', \t\r\n' '\n'); do
+          name=${name%.amx}
+          if [ -f "$1/$name.amx" ]; then printf '%s\n' "$name"; else echo "PlayHub: There is no $1/$name.amx. It is left out." >&2; fi
+      done
+  }
+  modes=$(words gamemodes "$GAME_MODES")
+  [ -n "$modes" ] || modes=gungame
+  plugins=$(find plugins -maxdepth 1 -name '*.so' | sed 's:.*/::; s/\.so$//' | sort)
+  # The game can't start with an empty password for admins, and nobody should be able to guess it.
+  [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  export ADMIN_PASSWORD
+  jq --arg modes "$modes" --arg scripts "$(words filterscripts "$FILTER_SCRIPTS")" --arg plugins "$plugins" '
+      def n($k): env[$k] | tonumber;
+      def b($k): env[$k] == "true";
+      def list: split("\n") | map(select(. != ""));
+      .name = env.SERVER_NAME
+      | .password = (env.SERVER_PASSWORD // "")
+      | .max_players = n("MAX_PLAYERS")
+      | .max_bots = n("MAX_BOTS")
+      | .language = (env.LANGUAGE // "")
+      | .website = (env.WEBSITE // "")
+      | .discord.invite = (env.DISCORD // "")
+      | .announce = b("PUBLIC")
+      | .network.port = n("GAME_PORT")
+      | .network.allow_037_clients = b("OLD_CLIENTS")
+      | .artwork.port = n("GAME_PORT")
+      | .rcon.enable = false
+      | .rcon.password = env.ADMIN_PASSWORD
+      | .rcon.allow_teleport = b("ADMIN_TELEPORT")
+      | .pawn.main_scripts = ($modes | list | map(. + " 1"))
+      | .pawn.side_scripts = ($scripts | list | map("filterscripts/" + .))
+      | .pawn.legacy_plugins = ($plugins | list)
+      | .game.time = n("TIME")
+      | .game.weather = n("WEATHER")
+      | .game.use_nametags = b("NAMETAGS")
+      | .game.player_marker_mode = n("MARKERS")
+      | .game.use_vehicle_friendly_fire = b("VEHICLE_FRIENDLY_FIRE")
+      | .game.use_stunt_bonuses = b("STUNT_BONUS")
+      | .logging.log_chat = b("LOG_CHAT")' .playhub-config.json > config.json.new && [ -s config.json.new ] && mv config.json.new config.json
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub San Andreas Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 50
+    max: 1000
+fields:
+  LANGUAGE:
+    description: Shown in the server list
+    placeholder: English
+  WEBSITE:
+    description: Shown in the server list
+  DISCORD:
+    label: Discord Invite
+    description: Shown in the server list of open.mp
+  PUBLIC: &switch
+    type: boolean
+    label: Show in the Server List
+    description: Of open.mp
+    true_value: "true"
+    false_value: "false"
+    default: true
+
+  GAME_MODES:
+    label: Game Modes
+    section: Game
+    description: Names of scripts, separated by commas. The server changes to the next one when a game ends. It comes with gungame, simpletdm and derby
+    default: gungame
+  FILTER_SCRIPTS:
+    label: Filter Scripts
+    section: Game
+    description: Names of scripts that run next to the game mode, separated by commas
+    placeholder: npc_trains
+  DOWNLOADS:
+    label: Download Game Modes
+    section: Game
+    description: Addresses of .amx files, or of zip or tar files with folders such as gamemodes, separated by spaces. Only use sources you trust, they run on the server
+  TIME:
+    type: integer
+    label: Time of Day (hour)
+    section: Game
+    description: Game modes can change it, and the settings below too
+    default: 12
+    min: 0
+    max: 23
+  WEATHER:
+    type: integer
+    section: Game
+    description: Number of the weather in the game. 0 is sunny, 8 a storm, 9 fog, 10 clear, 19 a sandstorm
+    default: 10
+    min: 0
+    max: 45
+  NAMETAGS:
+    <<: *switch
+    label: Names Above Players
+    section: Game
+    description: With a bar for their health
+  MARKERS:
+    label: Players on the Map
+    section: Game
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": Nobody, "1": Everyone, "2": Only those nearby}
+    default: "1"
+  VEHICLE_FRIENDLY_FIRE:
+    <<: *switch
+    label: Protect Vehicles of the Own Team
+    section: Game
+    description: Players can't damage them
+    default: false
+  STUNT_BONUS:
+    <<: *switch
+    label: Stunt Bonuses
+    section: Game
+    description: Money for jumps
+  MAX_BOTS:
+    type: integer
+    label: Max Bots
+    section: Game
+    description: For scripts that use them. npc_trains needs 5
+    default: 0
+    min: 0
+    max: 1000
+
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    section: Admin
+    description: For /rcon login in the game. Leave empty for no admin
+  ADMIN_TELEPORT:
+    <<: *switch
+    label: Admins Can Teleport
+    section: Admin
+    description: By setting a mark on the map
+    default: false
+  OLD_CLIENTS:
+    <<: *switch
+    label: Allow SA-MP Clients
+    section: Admin
+    description: The 0.3.7 version, which most players have
+  LOG_CHAT:
+    <<: *switch
+    label: Chat in the Log
+    section: Admin

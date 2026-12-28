@@ -1,0 +1,344 @@
+# AssettoServer, an open replacement for the game's own server, which can only be downloaded with a Steam account
+# that has the game. This one needs no files of the game. The names of the settings are from its source, version 0.0.54.
+name: Assetto Corsa
+category: Racing & Vehicles
+note: Players join with Content Manager or a link from it. They need the cars and the track
+image: compujuckel/assettoserver:latest
+internal_port: 9600
+protocol: both
+port_env: GAME_PORT
+ports:
+  # Content Manager asks here for the details of the server.
+  - {name: web, port: 8081, protocol: tcp, env: WEB_PORT}
+status_query: none
+data_path: /data
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 2Gi
+  storage: 5Gi
+entrypoint: [/app/AssettoServer, --plugins-from-workdir]
+setup: |
+  cd /data || exit 1
+  mkdir -p cfg
+  # 0.0.54 doesn't start with an admin password of less than 8 characters or none, so then it gets one nobody knows.
+  if [ "${#ADMIN_PASSWORD}" -lt 8 ]; then
+      [ -z "$ADMIN_PASSWORD" ] || echo "The admin password is shorter than 8 characters, so it isn't used."
+      ADMIN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  fi
+  key() { printf '%s=%s\n' "$1" "$(printf %s "$2" | tr -d '\r\n')"; }
+  session() { printf '\n[%s]\nNAME=%s\nIS_OPEN=1\n' "$1" "$2"; }
+
+  # One place for each player. The cars take turns.
+  n=0
+  : > cfg/entry_list.ini
+  cars=$(printf '%s\n' "$CARS" | tr -s ', \t\r\n' '\n' | tr -cd '\nA-Za-z0-9_./-' | sed '/^$/d')
+  while [ "$n" -lt "$MAX_PLAYERS" ]; do
+      before=$n
+      for car in ${cars:-abarth500/0_white_scorpion}; do
+          [ "$n" -lt "$MAX_PLAYERS" ] || break
+          skin=
+          case "$car" in */*) skin=${car#*/} ;; esac
+          printf '[CAR_%s]\nMODEL=%s\nSKIN=%s\nBALLAST=0\nRESTRICTOR=0\n\n' "$n" "${car%%/*}" "$skin" >> cfg/entry_list.ini
+          n=$((n + 1))
+      done
+      [ "$n" -gt "$before" ] || break
+  done
+
+  printf '%s\n' "$MOTD" | tr -d '\r' > welcome.txt
+  {
+      echo "; Written by PlayHub at every start."
+      echo "[SERVER]"
+      key NAME "$SERVER_NAME"
+      key PASSWORD "$SERVER_PASSWORD"
+      key ADMIN_PASSWORD "$ADMIN_PASSWORD"
+      key MAX_CLIENTS "$MAX_PLAYERS"
+      key UDP_PORT "$GAME_PORT"
+      key TCP_PORT "$GAME_PORT"
+      key HTTP_PORT "$WEB_PORT"
+      key REGISTER_TO_LOBBY "$PUBLIC"
+      key TRACK "$(printf %s "${TRACK:-imola}" | tr -cd 'A-Za-z0-9_./-')"
+      key CONFIG_TRACK "$(printf %s "$TRACK_LAYOUT" | tr -cd 'A-Za-z0-9_-')"
+      # The game counts from 13:00, 16 for each hour.
+      key SUN_ANGLE $(((TIME_OF_DAY - 13) * 16))
+      key TIME_OF_DAY_MULT "$TIME_SPEED"
+      key WELCOME_MESSAGE welcome.txt
+      key CLIENT_SEND_INTERVAL_HZ 20
+      key LOOP_MODE 1
+      key RESULT_SCREEN_TIME 60
+      key RACE_OVER_TIME 180
+      key FUEL_RATE "$FUEL_RATE"
+      key DAMAGE_MULTIPLIER "$DAMAGE"
+      key TYRE_WEAR_RATE "$TYRE_WEAR"
+      key ALLOWED_TYRES_OUT "$TYRES_OUT"
+      key ABS_ALLOWED "$ABS"
+      key TC_ALLOWED "$TRACTION_CONTROL"
+      key STABILITY_ALLOWED "$STABILITY"
+      key AUTOCLUTCH_ALLOWED "$AUTO_CLUTCH"
+      key TYRE_BLANKETS_ALLOWED "$TYRE_BLANKETS"
+      key FORCE_VIRTUAL_MIRROR "$FORCE_MIRROR"
+      key START_RULE "$JUMP_START"
+      key LEGAL_TYRES "$LEGAL_TYRES"
+      if [ "$PRACTICE_MINUTES" -gt 0 ]; then
+          session PRACTICE Practice; key TIME "$PRACTICE_MINUTES"
+      fi
+      if [ "$QUALIFY_MINUTES" -gt 0 ]; then
+          session QUALIFY Qualifying; key TIME "$QUALIFY_MINUTES"
+      fi
+      if [ "$RACE_LAPS" -gt 0 ]; then
+          session RACE Race; key LAPS "$RACE_LAPS"; key TIME 0; key WAIT_TIME 60
+      elif [ "$RACE_MINUTES" -gt 0 ]; then
+          session RACE Race; key LAPS 0; key TIME "$RACE_MINUTES"; key WAIT_TIME 60
+      elif [ "$PRACTICE_MINUTES" -le 0 ] && [ "$QUALIFY_MINUTES" -le 0 ]; then
+          session PRACTICE Practice; key TIME 60; key INFINITE 1
+      fi
+      printf '\n[DYNAMIC_TRACK]\n'
+      key SESSION_START "$GRIP"
+      key SESSION_TRANSFER 100
+      key RANDOMNESS 0
+      key LAP_GAIN 0
+      printf '\n[WEATHER_0]\n'
+      key GRAPHICS "$WEATHER"
+      key BASE_TEMPERATURE_AMBIENT "$TEMPERATURE"
+      key BASE_TEMPERATURE_ROAD 6
+      key VARIATION_AMBIENT 1
+      key VARIATION_ROAD 1
+      key WIND_BASE_SPEED_MIN 0
+      key WIND_BASE_SPEED_MAX "$WIND"
+      key WIND_BASE_DIRECTION 0
+      key WIND_VARIATION_DIRECTION 180
+  } > cfg/server_cfg.ini
+
+  # The other settings in this file stay, for example those for AI traffic and plugins.
+  touch cfg/extra_cfg.yml
+  tr -d '\r' < cfg/extra_cfg.yml | awk '
+      /^(EnableAntiAfk|MaxAfkTimeMinutes|MaxPing|ServerDescription|IgnoreConfigurationErrors):/ { skip = 1; next }
+      /^[^ \t#]/ { skip = 0 }
+      !skip' > cfg/playhub.tmp
+  {
+      if [ "$IDLE_KICK" -gt 0 ]; then
+          echo "EnableAntiAfk: true"; echo "MaxAfkTimeMinutes: $IDLE_KICK"
+      else
+          echo "EnableAntiAfk: false"
+      fi
+      echo "MaxPing: $MAX_PING"
+      printf "ServerDescription: '%s'\n" "$(printf %s "$DESCRIPTION" | tr '\n' ' ' | tr -d '\r' | sed "s/'/''/g")"
+      # Without the files of the game the server can't compare the players' cars with them.
+      printf 'IgnoreConfigurationErrors:\n  MissingCarChecksums: true\n'
+  } >> cfg/playhub.tmp
+  mv cfg/playhub.tmp cfg/extra_cfg.yml
+  ids() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd '\n0-9' | sed '/^$/d'; }
+  ids "$WHITELIST" > whitelist.txt
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Assetto Corsa Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: At least 8 characters. For the /admin command in the chat. Leave empty to turn that off
+  - field: MAX_PLAYERS
+    default: 16
+    max: 64
+    description: The track needs a pit box for each player
+fields:
+  DESCRIPTION:
+    description: Shown in Content Manager
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+  PUBLIC: &switch
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server list
+    true_value: "1"
+    false_value: "0"
+    default: false
+  WHITELIST:
+    label: Allowed Steam IDs
+    description: 64-bit Steam IDs separated by commas. Only these players can join. Leave empty to let everyone in
+    placeholder: "76561198000000000"
+
+  TRACK:
+    section: Track and Cars
+    description: Folder name of the track
+    default: imola
+  TRACK_LAYOUT:
+    label: Layout
+    section: Track and Cars
+    description: Folder name of the layout, for tracks that have more than one
+    placeholder: layout_gp_a
+  CARS:
+    section: Track and Cars
+    description: Folder names of the cars, separated by commas. The players' places take turns through them. Add a / and the name of a skin to choose one
+    default: abarth500/0_white_scorpion
+    placeholder: ks_mazda_mx5_cup, abarth500/0_white_scorpion
+  LEGAL_TYRES:
+    label: Allowed Tires
+    section: Track and Cars
+    description: Short names from the game, separated by semicolons. Leave empty for all
+    placeholder: SM;SV
+
+  PRACTICE_MINUTES:
+    type: integer
+    label: Practice (minutes)
+    section: Sessions
+    description: 0 for none. With no session at all there is practice without an end
+    default: 0
+    min: 0
+    max: 1440
+  QUALIFY_MINUTES:
+    type: integer
+    label: Qualifying (minutes)
+    section: Sessions
+    description: 0 for none
+    default: 0
+    min: 0
+    max: 1440
+  RACE_LAPS:
+    type: integer
+    label: Race (laps)
+    section: Sessions
+    description: 0 for no race, or for one with a time instead
+    default: 0
+    min: 0
+    max: 1000
+  RACE_MINUTES:
+    type: integer
+    label: Race (minutes)
+    section: Sessions
+    description: Only used without laps
+    default: 0
+    min: 0
+    max: 1440
+  JUMP_START:
+    label: False Start
+    section: Sessions
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": Car stays locked until the start, "1": Back to the pits, "2": Drive-through penalty}
+    default: "0"
+
+  WEATHER:
+    section: Conditions
+    enum: [3_clear, 4_mid_clear, 5_light_clouds, 6_mid_clouds, 7_heavy_clouds, 2_light_fog, 1_heavy_fog]
+    enum_labels:
+      3_clear: Clear
+      4_mid_clear: Mostly clear
+      5_light_clouds: Light clouds
+      6_mid_clouds: Some clouds
+      7_heavy_clouds: Heavy clouds
+      2_light_fog: Light fog
+      1_heavy_fog: Heavy fog
+    default: 3_clear
+  TEMPERATURE:
+    type: integer
+    label: Air Temperature (°C)
+    section: Conditions
+    default: 22
+    min: 0
+    max: 36
+  WIND:
+    type: integer
+    label: Most Wind (km/h)
+    section: Conditions
+    default: 0
+    min: 0
+    max: 40
+  TIME_OF_DAY:
+    type: integer
+    label: Time of Day (hour)
+    section: Conditions
+    default: 13
+    min: 8
+    max: 18
+  TIME_SPEED:
+    type: integer
+    label: Speed of Time
+    section: Conditions
+    description: 1 is real time, 0 stops the clock
+    default: 1
+    min: 0
+    max: 60
+  GRIP:
+    type: integer
+    label: Track Grip (%)
+    section: Conditions
+    default: 96
+    min: 80
+    max: 100
+
+  DAMAGE:
+    type: integer
+    label: Damage (%)
+    section: Realism
+    default: 100
+    min: 0
+    max: 100
+  FUEL_RATE:
+    type: integer
+    label: Fuel Use (%)
+    section: Realism
+    default: 100
+    min: 0
+    max: 500
+  TYRE_WEAR:
+    type: integer
+    label: Tire Wear (%)
+    section: Realism
+    default: 100
+    min: 0
+    max: 500
+  TYRES_OUT:
+    label: Wheels Allowed Off the Track
+    section: Realism
+    description: More than this is a penalty
+    enum: ["-1", "0", "1", "2", "3"]
+    enum_labels: {"-1": No penalty, "0": 0, "1": 1, "2": 2, "3": 3}
+    default: "2"
+  TYRE_BLANKETS:
+    <<: *switch
+    label: Tire Warmers
+    section: Realism
+    description: Cars leave the pits with warm tires
+    default: true
+
+  ABS: &help
+    label: Anti-lock Brakes
+    section: Driving Aids
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": "Off", "1": Only cars that have it, "2": Allowed for all cars}
+    default: "1"
+  TRACTION_CONTROL:
+    <<: *help
+    label: Traction Control
+  STABILITY:
+    <<: *switch
+    label: Stability Help
+    section: Driving Aids
+    description: Players may turn on help against spinning
+  AUTO_CLUTCH:
+    <<: *switch
+    label: Automatic Clutch
+    section: Driving Aids
+    description: Players may turn it on
+    default: true
+  FORCE_MIRROR:
+    <<: *switch
+    label: Mirror Always On
+    section: Driving Aids
+    description: Everyone sees the mirror at the top of the screen
+
+  IDLE_KICK:
+    type: integer
+    label: Kick Idle Players After (minutes)
+    section: Players
+    description: 0 for never
+    default: 10
+    min: 0
+    max: 1440
+  MAX_PING:
+    type: integer
+    label: Highest Ping
+    section: Players
+    description: Players with a slower connection are kicked
+    default: 500
+    min: 50
+    max: 5000

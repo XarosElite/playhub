@@ -11,7 +11,7 @@ import { TopLevelServerType } from "../../../Api/GameServer";
 import { displayUserName } from "../../../Api/Users";
 import { SystemInfoContext } from "../../../Store/SystemInfoStore";
 import { ServerStoreContext } from "../../../Store/ServerStore";
-import { gameIconFact } from "../../../Shared/Util";
+import { gameIcon } from "../../../Shared/Util";
 import StatusBadge from "../../../Shared/Components/StatusBadge";
 import CopyAddress from "../../../Shared/Components/CopyAddress";
 import RelativeTime from "../../../Shared/Components/RelativeTime";
@@ -67,7 +67,7 @@ const ServerTable = observer(() => {
     const rows = useExitingRecords<TopLevelServerType>(visible, all, rowKey);
     useFlipRows(viewportRef, rows.map(rowKey));
 
-    const gameTypes = useMemo(() => [...new Set(all.map(s => s.GameType))].sort(), [all]);
+    const games = useMemo(() => [...new Map(all.map(s => [s.GameType, s.GameName]))].sort(([, a], [, b]) => a.localeCompare(b)), [all]);
     const hasShared = all.some(s => !s.IsOwner);
 
     // Keep the selection in sync with the latest server data (and drop removed servers).
@@ -104,7 +104,7 @@ const ServerTable = observer(() => {
             ref={searchRef}
             filters={filters}
             onChange={setFilters}
-            gameTypes={gameTypes}
+            games={games}
             hasShared={hasShared}
             onAdd={addGameHandlers.open}
         />
@@ -197,8 +197,8 @@ const ServerTable = observer(() => {
                             visibleMediaQuery: theme => `(min-width: ${theme.breakpoints.sm})`,
                             render: record => (
                                 <Group gap="0.5rem" wrap="nowrap">
-                                    {gameIconFact('1.2rem').get(String(record.GameType))}
-                                    <Text size="sm" tt="capitalize">{record.GameType}</Text>
+                                    {gameIcon(record.GameType, '1.2rem')}
+                                    <Text size="sm">{record.GameName}</Text>
                                 </Group>
                             ),
                         },

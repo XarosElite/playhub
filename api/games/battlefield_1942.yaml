@@ -1,0 +1,273 @@
+# LinuxGSM installs the free server files (with both expansions) into /data. The names of the settings are from its
+# serversettings.con and the server program. The game's own values stay for everything that isn't listed here.
+# The server list and PunkBuster services of the publisher are gone, so PunkBuster stays off.
+name: Battlefield 1942
+category: Shooters
+note: Players need the original game with patch 1.61, which is no longer sold
+image: ghcr.io/gameservermanagers/gameserver:bf1942
+internal_port: 14567
+protocol: udp
+port_env: GAME_PORT
+# Server browsers ask here for the name and the players.
+ports:
+  - {name: query, port: 23000, protocol: udp, env: QUERY_PORT}
+status_query: none
+resources:
+  cpu_request: 250m
+  memory_request: 256Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+linuxgsm:
+  config: ""
+setup: |
+  game=/data/serverfiles
+  dir=$game/mods/bf1942/settings
+  # The game can't have a " inside a value.
+  con() { printf 'game.%s %s\n' "$1" "$2"; }
+  text() { printf 'game.%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  {
+      text serverName "$SERVER_NAME"
+      text serverPassword "$SERVER_PASSWORD"
+      printf 'game.setServerWelcomeMessage 0 "%s"\n' "$(printf %s "$MOTD" | tr -d '"\r\n')"
+      con serverMaxPlayers "$MAX_PLAYERS"
+      con serverIP 0.0.0.0
+      con serverPort "$GAME_PORT"
+      con gameSpyPort "$QUERY_PORT"
+      con gameSpyLANPort "$QUERY_PORT"
+      con serverInternet "$PUBLIC"
+      con serverPunkBuster 0
+      con serverGameTime "$TIME_LIMIT"
+      con serverNumberOfRounds "$ROUNDS"
+      con serverScoreLimit "$SCORE_LIMIT"
+      con serverTicketRatio "$TICKETS"
+      con serverGameStartDelay "$START_DELAY"
+      con serverSpawnTime "$SPAWN_TIME"
+      con serverSoldierFriendlyFire "$FRIENDLY_FIRE"
+      con serverSoldierFriendlyFireOnSplash "$FRIENDLY_FIRE"
+      con serverVehicleFriendlyFire "$VEHICLE_FRIENDLY_FIRE"
+      con serverVehicleFriendlyFireOnSplash "$VEHICLE_FRIENDLY_FIRE"
+      con serverTKPunishMode "$PUNISH_TEAM_KILLS"
+      con serverAutoBalanceTeams "$BALANCE_TEAMS"
+      con serverAlliedTeamRatio "$ALLIED_RATIO"
+      con serverAxisTeamRatio "$AXIS_RATIO"
+      con serverCoopCpu "$BOTS"
+      con serverCoopAiSkill "$BOT_SKILL"
+      con serverExternalViews "$EXTERNAL_VIEWS"
+      con serverAllowNoseCam "$NOSE_CAMERA"
+      con serverFreeCamera "$FREE_CAMERA"
+      con serverHitIndication "$HIT_MARKER"
+      con serverCrossHairCenterPoint "$CROSSHAIR_DOT"
+      con serverNameTagDistance "$NAME_DISTANCE"
+  } > "$dir/playhub.tmp"
+  # Puts these in place of the lines with the same names. The other settings stay.
+  touch "$dir/serversettings.con"
+  tr -d '\r' < "$dir/serversettings.con" | awk 'NR == FNR { ours[tolower($1)] = 1; next } !(tolower($1) in ours)' \
+      "$dir/playhub.tmp" - | cat - "$dir/playhub.tmp" > "$dir/playhub.new"
+  mv "$dir/playhub.new" "$dir/serversettings.con"
+  rm "$dir/playhub.tmp"
+
+  # The map list says for each map which mode it is played in and which part of the game it is from.
+  case "$GAME_MODE" in
+      GPM_COOP) type=Coop ;; GPM_CTF) type=Ctf ;; GPM_TDM) type=Tdm ;;
+      GPM_OBJECTIVEMODE) type=ObjectiveMode ;; *) type=Conquest ;;
+  esac
+  : > "$dir/playhub.maps"
+  add() {
+      for part in bf1942 xpack1 xpack2; do
+          file=$game/mods/$part/archives/bf1942/levels/$1.rfa
+          [ -f "$file" ] || continue
+          if grep -aqi "GameTypes/$type.con" "$file"; then
+              echo "game.addLevel $1 $GAME_MODE $part" >> "$dir/playhub.maps"
+          else
+              echo "The map $1 can't be played in this mode, so it is left out."
+          fi
+          return
+      done
+      echo "There is no map $1, so it is left out."
+  }
+  for map in $(printf '%s\n' "$MAPS" | tr 'A-Z' 'a-z' | tr -s ', \t\r\n' '\n' | tr -cd '\na-z0-9_-'); do add "$map"; done
+  if [ ! -s "$dir/playhub.maps" ]; then
+      for file in "$game"/mods/bf1942/archives/bf1942/levels/*.rfa; do
+          map=$(basename "$file" .rfa)
+          # The files that end in a number are changes to the map of that name.
+          case "$map" in *_00[0-9]) ;; *) add "$map" > /dev/null ;; esac
+      done
+  fi
+  # Without a map the server stops.
+  [ -s "$dir/playhub.maps" ] || echo "game.addLevel berlin GPM_CQ bf1942" > "$dir/playhub.maps"
+  { cat "$dir/playhub.maps"; sed -n '1s/addLevel/setCurrentLevel/p' "$dir/playhub.maps"; } > "$dir/maplist.con"
+  rm "$dir/playhub.maps"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Battlefield 1942 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 32
+    max: 64
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+  PUBLIC: &switch
+    type: boolean
+    label: List Publicly
+    description: Tells server lists about this server
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [GPM_CQ, GPM_TDM, GPM_CTF, GPM_COOP, GPM_OBJECTIVEMODE]
+    enum_labels:
+      GPM_CQ: Conquest
+      GPM_TDM: Team Deathmatch
+      GPM_CTF: Capture the Flag
+      GPM_COOP: Co-op against bots
+      GPM_OBJECTIVEMODE: Objective
+    default: GPM_CQ
+  MAPS:
+    section: Game
+    description: Map names separated by commas, in the order they are played. Leave empty for all maps of the first game that fit the mode. Players need the expansions for their maps
+    placeholder: berlin, el_alamein, wake
+  ROUNDS:
+    type: integer
+    label: Rounds per Map
+    section: Game
+    default: 3
+    min: 1
+    max: 100
+  TIME_LIMIT:
+    type: integer
+    label: Time per Round (minutes)
+    section: Game
+    description: 0 for no limit
+    default: 0
+    min: 0
+    max: 1000
+  SCORE_LIMIT:
+    type: integer
+    label: Score to Win
+    section: Game
+    description: For Team Deathmatch and Capture the Flag. 0 for no limit
+    default: 0
+    min: 0
+    max: 10000
+  TICKETS:
+    type: integer
+    label: Tickets (%)
+    section: Game
+    description: How many soldiers a team can lose, compared to the usual number
+    default: 100
+    min: 10
+    max: 999
+  SPAWN_TIME:
+    type: integer
+    label: Time Between Spawns (seconds)
+    section: Game
+    default: 20
+    min: 0
+    max: 600
+  START_DELAY:
+    type: integer
+    label: Wait Before a Map Starts (seconds)
+    section: Game
+    default: 20
+    min: 0
+    max: 600
+  EXTERNAL_VIEWS:
+    <<: *switch
+    label: Outside Views of Vehicles
+    section: Game
+    description: Players can look at their vehicle from outside
+    default: true
+  NOSE_CAMERA:
+    <<: *switch
+    label: Nose Camera
+    section: Game
+    description: Pilots can look from the front of the plane
+    default: true
+  HIT_MARKER:
+    <<: *switch
+    label: Show Hits
+    section: Game
+    description: The crosshair shows when a shot hits
+    default: true
+  CROSSHAIR_DOT:
+    <<: *switch
+    label: Dot in the Crosshair
+    section: Game
+    description: A point in the middle of the crosshair
+    default: true
+  NAME_DISTANCE:
+    type: integer
+    label: Distance for Names (meters)
+    section: Game
+    description: How far away the names of teammates can be seen
+    default: 50
+    min: 0
+    max: 1000
+
+  FRIENDLY_FIRE:
+    type: integer
+    label: Friendly Fire on Soldiers (%)
+    section: Teams
+    description: Damage to teammates. 0 for none
+    default: 100
+    min: 0
+    max: 100
+  VEHICLE_FRIENDLY_FIRE:
+    type: integer
+    label: Friendly Fire on Vehicles (%)
+    section: Teams
+    default: 100
+    min: 0
+    max: 100
+  PUNISH_TEAM_KILLS:
+    <<: *switch
+    label: Punish Team Kills
+    section: Teams
+    description: Players who are killed by a teammate can punish them
+    default: true
+  BALANCE_TEAMS:
+    <<: *switch
+    label: Balance Teams
+    section: Teams
+    description: Keeps both teams at the sizes below
+  ALLIED_RATIO:
+    type: integer
+    label: Size of the Allies
+    section: Teams
+    description: Compared to the Axis. 2 and 1 means twice as many Allies
+    default: 1
+    min: 1
+    max: 10
+  AXIS_RATIO:
+    type: integer
+    label: Size of the Axis
+    section: Teams
+    default: 1
+    min: 1
+    max: 10
+  FREE_CAMERA:
+    <<: *switch
+    label: Free Camera When Dead
+    section: Teams
+    description: Dead players can look around the whole map
+
+  BOTS:
+    type: integer
+    label: Bots (%)
+    section: Co-op
+    description: How many bots there are, compared to the most the map allows
+    default: 20
+    min: 0
+    max: 100
+  BOT_SKILL:
+    type: integer
+    label: Bot Skill (%)
+    section: Co-op
+    default: 75
+    min: 0
+    max: 100

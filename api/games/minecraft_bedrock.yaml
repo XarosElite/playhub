@@ -1,0 +1,221 @@
+# Since 1.26.50 Bedrock uses NetherNet (WebRTC): players connect to a TCP port, and
+# are then told the address and UDP port to play on. So the server must know its
+# public address, and listen on its public port, here the same number for both.
+name: "Minecraft: Bedrock Edition"
+category: Survival & Sandbox
+note: >-
+  For Minecraft on phones, consoles and Windows. Players need its port open for both TCP and UDP.
+image: itzg/minecraft-bedrock-server
+internal_port: 19132
+protocol: both
+port_env: SERVER_PORT
+data_path: /data
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 3Gi
+env:
+  # LAN discovery can't be reached from outside the container.
+  ENABLE_LAN_VISIBILITY: "false"
+entrypoint: [/opt/demoter-entry.sh]
+setup: |
+  export SERVER_UDP_PORTS="$SERVER_PORT"
+
+  # The address players are sent to. The game only takes an IP address.
+  is_ipv4() { printf %s "$1" | grep -qxE '([0-9]{1,3}\.){3}[0-9]{1,3}'; }
+  address=$(printf %s "$SERVER_PUBLIC_IP" | tr -d '[:space:]')
+  case "$address" in
+    "")
+      for url in https://api.ipify.org https://checkip.amazonaws.com https://ipv4.icanhazip.com; do
+        address=$(curl -fsS -4 -m 10 "$url" | tr -d '[:space:]')
+        is_ipv4 "$address" && break
+        address=
+      done
+      ;;
+    *:*) ;;
+    *) is_ipv4 "$address" || address=$(getent ahostsv4 "$address" | awk 'NR == 1 { print $1 }') ;;
+  esac
+  if [ -n "$address" ]; then
+    echo "Players are sent to $address, port $SERVER_PORT (TCP and UDP)"
+  else
+    echo "WARNING: no public address found, so players may not be able to join. Set Public Address."
+  fi
+  export SERVER_PUBLIC_IP="$address"
+
+  # Characters the game doesn't allow in these.
+  export SERVER_NAME="$(printf %s "$SERVER_NAME" | tr -d ';')"
+  export LEVEL_NAME="$(printf %s "$LEVEL_NAME" | tr -d ';/`?*\\<>|":')"
+  # The image skips an empty seed, so the last one would stay.
+  if [ -z "$LEVEL_SEED" ] && [ -f /data/server.properties ]; then
+    ph_line /data/server.properties level-seed "level-seed="
+  fi
+
+  # The image leaves the old lists in place when they are emptied. Clear those that
+  # came from here, but not what was set in the game.
+  trim_list() { printf %s "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[[:space:]]*,[[:space:]]*/,/g'; }
+  export OPS="$(trim_list "$OPS")" MEMBERS="$(trim_list "$MEMBERS")" VISITORS="$(trim_list "$VISITORS")"
+  export ALLOW_LIST_USERS="$(trim_list "$ALLOW_LIST_USERS")"
+  managed_list() {
+    if [ -n "$2" ]; then
+      touch "/data/.playhub-$1"
+    elif [ -e "/data/.playhub-$1" ]; then
+      echo '[]' > "/data/$1" && rm -f "/data/.playhub-$1"
+    fi
+  }
+  managed_list permissions.json "$OPS$MEMBERS$VISITORS"
+  managed_list allowlist.json "$ALLOW_LIST_USERS"
+common_fields:
+  - field: SERVER_NAME
+    description: Name shown in the server list
+    default: PlayHub Bedrock Server
+  - field: MAX_PLAYERS
+    default: 10
+fields:
+  EULA:
+    type: boolean
+    label: Accept Minecraft EULA
+    description: Required by the server to start
+    default: true
+    required: true
+  VERSION:
+    label: Game Version
+    description: LATEST updates the server at every start, PREVIEW does so with preview versions. Or an exact version
+    placeholder: e.g. 1.26.71.1
+    default: LATEST
+  SERVER_PUBLIC_IP:
+    label: Public Address
+    description: IP address or host name players are sent to. Leave empty to detect it. For a server only used at home, enter its local IP address
+  GAMEMODE:
+    label: Game Mode
+    section: Gameplay
+    description: For new players
+    enum: [survival, creative, adventure]
+    default: survival
+  FORCE_GAMEMODE:
+    type: boolean
+    label: Force Game Mode
+    section: Gameplay
+    description: Also use the game mode above in a world that was made with another one
+    default: false
+  DIFFICULTY:
+    section: Gameplay
+    enum: [peaceful, easy, normal, hard]
+    default: easy
+  ALLOW_CHEATS:
+    type: boolean
+    section: Gameplay
+    description: Lets operators use commands such as /give and /gamerule
+    default: false
+  PLAYER_IDLE_TIMEOUT:
+    type: integer
+    label: Idle Timeout (minutes)
+    section: Gameplay
+    description: Players who do nothing for this long are kicked. 0 for never
+    default: 30
+    min: 0
+  LEVEL_NAME:
+    label: World Name
+    section: World
+    description: A new name starts a new world. The old one is kept
+    default: Bedrock level
+  LEVEL_SEED:
+    label: World Seed
+    section: World
+    description: Leave empty for a random world. Only used for a new world
+  LEVEL_TYPE:
+    label: World Type
+    section: World
+    description: Only used for a new world
+    enum: [DEFAULT, FLAT, LEGACY]
+    enum_labels: {DEFAULT: Default, FLAT: Flat, LEGACY: Legacy (small and limited)}
+    default: DEFAULT
+  VIEW_DISTANCE:
+    type: integer
+    label: View Distance (chunks)
+    section: World
+    default: 32
+    min: 5
+  TICK_DISTANCE:
+    type: integer
+    label: Simulation Distance (chunks)
+    section: World
+    description: How far from players the world is active. Higher needs more CPU
+    default: 4
+    min: 4
+    max: 12
+  ALLOW_LIST:
+    type: boolean
+    label: Allowlist Only
+    section: Players
+    description: Only players on the allowlist can join
+    default: false
+  ALLOW_LIST_USERS:
+    label: Allowlist
+    section: Players
+    description: Gamertags, separated by commas. Turns on the allowlist
+    placeholder: Player One, PlayerTwo
+  OPS:
+    label: Operators
+    section: Players
+    description: XUIDs or gamertags, separated by commas. XUIDs always work, gamertags are looked up at mcprofile.io. These three lists replace permissions given in the game
+  MEMBERS:
+    section: Players
+    description: XUIDs or gamertags, separated by commas
+  VISITORS:
+    section: Players
+    description: XUIDs or gamertags of players who can only look around, separated by commas
+  DEFAULT_PLAYER_PERMISSION_LEVEL:
+    label: Permissions of New Players
+    section: Players
+    enum: [visitor, member, operator]
+    default: member
+  ONLINE_MODE:
+    type: boolean
+    label: Require Xbox Live Sign-in
+    section: Players
+    description: Recommended. Operators and the other lists need it
+    default: true
+  CHAT_RESTRICTION:
+    label: Chat
+    section: Players
+    enum: ["None", Dropped, Disabled]
+    enum_labels: {"None": Allowed, Dropped: Messages are not delivered, Disabled: Hidden except for operators}
+    default: "None"
+  DISABLE_PLAYER_INTERACTION:
+    type: boolean
+    section: Players
+    description: Players ignore each other when using the world
+    default: false
+  DISABLE_CUSTOM_SKINS:
+    type: boolean
+    section: Players
+    description: Only allow skins from the game and its store
+    default: false
+  TEXTUREPACK_REQUIRED:
+    type: boolean
+    label: Require Texture Packs
+    section: Advanced
+    description: Players must use the world's texture packs
+    default: false
+  MAX_THREADS:
+    type: integer
+    section: Advanced
+    description: 0 for as many as possible
+    default: 8
+    min: 0
+  CLIENT_SIDE_CHUNK_GENERATION_ENABLED:
+    type: boolean
+    label: Client Side Chunk Generation
+    section: Advanced
+    description: Players' devices draw distant terrain themselves, which saves the server work
+    default: true
+  COMPRESSION_ALGORITHM:
+    section: Advanced
+    description: zlib uses less bandwidth, snappy less CPU
+    enum: [zlib, snappy]
+    default: zlib
+  CONTENT_LOG_CONSOLE_OUTPUT_ENABLED:
+    type: boolean
+    label: Log Add-on Errors
+    section: Advanced
+    default: false

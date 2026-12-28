@@ -1,0 +1,350 @@
+# The image turns env vars into start arguments, but has none for most of the
+# game's settings, and MAX_TEAM_SIZE does nothing. Those are written to the
+# game's server.cfg. Where the same setting is in both, the argument wins.
+name: Rust
+category: Survival & Sandbox
+image: indifferentbroccoli/rust-server-docker:latest
+note: >-
+  Downloads about 1.5 GB (6 GB installed) and needs 8 GB of memory or more. The first start takes
+  several minutes. The game updates at every start. Rust's monthly update always starts a new map.
+internal_port: 28015
+protocol: udp
+port_env: SERVER_PORT
+ports:
+  # The image uses one number for queries (UDP) and RCON (TCP). RCON only listens on localhost, see
+  # setup, and its TCP port isn't published. Without queries the server isn't in the server list.
+  - {name: Query, port: 28016, protocol: udp, env: RCON_PORT}
+  - {name: Rust+ App, port: 28082, protocol: tcp, env: APP_PORT}
+data_path: /steamcmd/rust
+status_query: a2s
+status_port: Query
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 16Gi
+  storage: 20Gi
+env:
+  # The folder of the world. The image would name it after the server, so a new name would lose the world.
+  SERVER_IDENTITY: playhub
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  # The image saves and stops the game through RCON. Only the container itself can reach it.
+  export RCON_PASSWORD="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  export STARTUP_ARGUMENTS="+rcon.ip 127.0.0.1"
+
+  # The game puts its arguments in quotes and splits them again: a quote needs a backslash, a value
+  # can't end with one, and one that starts with - or + would be the next argument.
+  arg() { printf '%s' "$1" | sed 's/"/\\"/g; s/\\$/\\ /; s/^[-+]/ &/'; }
+  export SERVER_NAME="$(arg "$SERVER_NAME")" SERVER_DESCRIPTION="$(arg "$SERVER_DESCRIPTION")"
+  export SERVER_URL="$(arg "$SERVER_URL")" SERVER_HEADERIMAGE="$(arg "$SERVER_HEADERIMAGE")"
+  export SERVER_LOGOIMAGE="$(arg "$SERVER_LOGOIMAGE")" CUSTOM_MAP_URL="$(arg "$CUSTOM_MAP_URL")"
+  export SERVER_TAGS="$(arg "$SERVER_TAGS")"
+
+  dir=/steamcmd/rust/server/$SERVER_IDENTITY
+  cfg=$dir/cfg/server.cfg
+  mkdir -p "$dir/cfg"
+  touch "$cfg" "$dir/cfg/users.cfg"
+
+  # A random map stays the same one until the seed is changed.
+  if [ -z "$WORLD_SEED" ]; then
+      [ -s "$dir/playhub-seed" ] || od -An -N4 -tu4 /dev/urandom | awk '{ print $1 % 2147483647 + 1 }' > "$dir/playhub-seed"
+      WORLD_SEED=$(cat "$dir/playhub-seed")
+  fi
+  export SERVER_SEED="$WORLD_SEED"
+
+  # PlayHub's settings are a block at the top, the owner's own lines go below it.
+  cv() { printf '%s "%s"\n' "$1" "$2"; }
+  {
+      echo "# PlayHub begin. Rewritten at every start, put your own settings below the end."
+      cv server.motd "$(arg "$MOTD")"
+      # The game remembers these, so they are also set when empty.
+      cv server.url "$SERVER_URL"
+      cv server.headerimage "$SERVER_HEADERIMAGE"
+      cv server.logoimage "$SERVER_LOGOIMAGE"
+      cv server.tags "$SERVER_TAGS"
+      cv server.pve "$([ "$PVP" = false ] && echo true || echo false)"
+      cv server.radiation "$RADIATION"
+      cv server.stability "$STABILITY"
+      cv server.events "$WORLD_EVENTS"
+      cv server.woundingenabled "$WOUNDING"
+      cv server.foodspoiling "$FOOD_SPOILING"
+      cv server.itemdespawn "$ITEM_DESPAWN"
+      cv server.corpsedespawn "$CORPSE_DESPAWN"
+      cv server.max_tool_cupboards "$MAX_TOOL_CUPBOARDS"
+      cv server.idlekick "$IDLE_KICK"
+      cv server.idlekickmode "$IDLE_KICK_MODE"
+      cv craft.instant "$INSTANT_CRAFTING"
+      cv decay.scale "$DECAY_SCALE"
+      cv decay.upkeep "$UPKEEP"
+      cv spawn.min_rate "$SPAWN_MIN_RATE"
+      cv spawn.max_rate "$SPAWN_MAX_RATE"
+      cv spawn.min_density "$SPAWN_MIN_DENSITY"
+      cv spawn.max_density "$SPAWN_MAX_DENSITY"
+      cv ai.npc_enable "$NPCS"
+      cv bradley.enabled "$BRADLEY"
+      cv hackablelockedcrate.requiredhackseconds "$LOCKED_CRATE_SECONDS"
+      cv minicopter.population "$MINICOPTERS"
+      # The other game modes have their own rules for these.
+      if [ "$GAME_MODE" = standard ]; then
+          cv relationshipmanager.maxteamsize "$TEAM_SIZE"
+          cv server.max_sleeping_bags "$MAX_SLEEPING_BAGS"
+          cv server.crawlingenabled "$CRAWLING"
+          cv server.mapenabled "$MAP_ENABLED"
+          cv server.compassenabled "$COMPASS_ENABLED"
+          cv chat.globalchat "$GLOBAL_CHAT"
+      fi
+      echo "# PlayHub end"
+      awk '/^# PlayHub begin/ { skip = 1 } !skip { print } /^# PlayHub end/ { skip = 0 }' "$cfg"
+  } > "$cfg.playhub"
+  cat "$cfg.playhub" > "$cfg"
+  rm -f "$cfg.playhub"
+
+  # The game keeps admins added in the game in this file too.
+  {
+      awk '!/"PlayHub"/' "$dir/cfg/users.cfg"
+      printf '%s\n' "$ADMIN_STEAM_IDS" | tr -cs '0-9' '\n' | awk 'length($0) == 17 { print "ownerid " $0 " \"admin\" \"PlayHub\"" }'
+  } > "$dir/cfg/users.cfg.playhub"
+  cat "$dir/cfg/users.cfg.playhub" > "$dir/cfg/users.cfg"
+  rm -f "$dir/cfg/users.cfg.playhub"
+
+  # The image follows the game's log forever, also when the game has crashed. End with the game, so
+  # the server is restarted, and don't start with the log of the last run.
+  sed -i 's|^exec tail -f /steamcmd/rust/server-console.txt|game=$!; tail -n +1 -f /steamcmd/rust/server-console.txt \& wait $game; code=$?; sleep 1; kill $!; exit $code|' /home/steam/server/start.sh
+  [ ! -f /steamcmd/rust/server-console.txt ] || mv -f /steamcmd/rust/server-console.txt /steamcmd/rust/server-console.previous.txt
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Rust Server
+    description: Name shown in the in-game server browser. Rust has no server passwords, anyone can join
+  - field: SERVER_DESCRIPTION
+    default: A Rust server hosted with PlayHub
+  - field: MAX_PLAYERS
+    default: 50
+    max: 500
+fields:
+  ADMIN_STEAM_IDS:
+    label: Admin Steam IDs
+    description: 17 digit SteamID64 of each admin, separated by commas
+    placeholder: "76561198000000000"
+  MOTD:
+    label: Welcome Message
+  SERVER_TAGS:
+    label: Server Browser Tags
+    section: Server Browser
+    description: Up to four, separated by commas, such as monthly, weekly, vanilla, pve, roleplay, EU or NA
+  SERVER_URL:
+    label: Website
+    section: Server Browser
+    placeholder: https://
+  SERVER_HEADERIMAGE:
+    label: Header Image URL
+    section: Server Browser
+    description: A 512x256 JPG or PNG
+    placeholder: https://
+  SERVER_LOGOIMAGE:
+    label: Logo Image URL
+    section: Server Browser
+    placeholder: https://
+  WORLD_SIZE:
+    type: integer
+    section: World
+    description: Larger maps need more memory. Changing it starts a new map
+    default: 3500
+    min: 1000
+    max: 6000
+  WORLD_SEED:
+    type: integer
+    section: World
+    description: Leave empty for a random map. Changing it starts a new map
+    min: 1
+    max: 2147483647
+  CUSTOM_MAP_URL:
+    label: Custom Map URL
+    section: World
+    description: Direct download link of a .map file, used instead of the size and seed
+    placeholder: https://
+  SAVE_INTERVAL:
+    type: integer
+    label: Save Interval (seconds)
+    section: World
+    default: 600
+    min: 60
+  GAME_MODE:
+    section: Rules
+    description: Softcore, hardcore and primitive have their own rules for teams, sleeping bags, map and chat. Changing it resets all players
+    enum: [standard, softcore, hardcore, primitive]
+    enum_labels: {standard: Standard, softcore: Softcore, hardcore: Hardcore, primitive: Primitive}
+    default: standard
+  PVP:
+    type: boolean
+    label: PvP
+    section: Rules
+    default: true
+  TEAM_SIZE:
+    type: integer
+    label: Max Team Size
+    section: Rules
+    description: 0 turns teams off. Standard mode only
+    default: 8
+    min: 0
+    max: 100
+  MAX_SLEEPING_BAGS:
+    type: integer
+    label: Max Sleeping Bags per Player
+    section: Rules
+    description: Standard mode only
+    default: 15
+    min: 1
+  MAX_TOOL_CUPBOARDS:
+    type: integer
+    label: Max Tool Cupboards per Player
+    section: Rules
+    description: 0 for no limit
+    default: 0
+    min: 0
+  WOUNDING:
+    type: boolean
+    label: Wounded Before Dying
+    section: Rules
+    default: true
+  CRAWLING:
+    type: boolean
+    label: Crawl When Wounded
+    section: Rules
+    description: Standard mode only
+    default: true
+  MAP_ENABLED:
+    type: boolean
+    label: In-Game Map
+    section: Rules
+    description: Standard mode only
+    default: true
+  COMPASS_ENABLED:
+    type: boolean
+    label: Compass
+    section: Rules
+    description: Standard mode only
+    default: true
+  GLOBAL_CHAT:
+    type: boolean
+    section: Rules
+    description: Off means only players nearby see chat messages. Standard mode only
+    default: true
+  IDLE_KICK:
+    type: integer
+    label: Kick Idle Players After (minutes)
+    section: Rules
+    default: 30
+    min: 0
+  IDLE_KICK_MODE:
+    type: integer
+    label: Kick Idle Players
+    section: Rules
+    enum: [0, 1, 2]
+    enum_labels: {0: Nobody, 1: Everyone but admins, 2: Everyone}
+    default: 1
+  STABILITY:
+    type: boolean
+    label: Building Stability
+    section: Building & Items
+    description: Off means buildings never collapse
+    default: true
+  DECAY_SCALE:
+    type: number
+    label: Decay Rate
+    section: Building & Items
+    description: 0 for no decay
+    default: 1
+    min: 0
+  UPKEEP:
+    type: boolean
+    label: Building Upkeep
+    section: Building & Items
+    description: Tool cupboards need resources to keep a base from decaying
+    default: true
+  INSTANT_CRAFTING:
+    type: boolean
+    section: Building & Items
+    default: false
+  FOOD_SPOILING:
+    type: boolean
+    section: Building & Items
+    default: true
+  ITEM_DESPAWN:
+    type: integer
+    label: Dropped Items Disappear After (seconds)
+    section: Building & Items
+    default: 300
+    min: 10
+  CORPSE_DESPAWN:
+    type: integer
+    label: Corpses Disappear After (seconds)
+    section: Building & Items
+    default: 300
+    min: 10
+  RADIATION:
+    type: boolean
+    section: Environment
+    default: true
+  NPCS:
+    type: boolean
+    label: Scientists
+    section: Environment
+    default: true
+  WORLD_EVENTS:
+    type: boolean
+    label: Airdrops, Helicopter and Cargo Ship
+    section: Environment
+    default: true
+  BRADLEY:
+    type: boolean
+    label: Bradley Tank
+    section: Environment
+    default: true
+  LOCKED_CRATE_SECONDS:
+    type: integer
+    label: Locked Crate Unlock Time (seconds)
+    section: Environment
+    default: 900
+    min: 1
+  MINICOPTERS:
+    type: number
+    label: Extra Minicopters per Square Kilometre
+    section: Environment
+    default: 0
+    min: 0
+    max: 20
+  SPAWN_MIN_RATE:
+    type: number
+    label: Respawn Rate, Empty Server
+    section: Environment
+    description: How fast resources, animals and loot come back
+    default: 0.5
+    min: 0
+    max: 10
+  SPAWN_MAX_RATE:
+    type: number
+    label: Respawn Rate, Full Server
+    section: Environment
+    default: 1
+    min: 0
+    max: 10
+  SPAWN_MIN_DENSITY:
+    type: number
+    label: Resource Density, Empty Server
+    section: Environment
+    default: 0.5
+    min: 0
+    max: 10
+  SPAWN_MAX_DENSITY:
+    type: number
+    label: Resource Density, Full Server
+    section: Environment
+    default: 1
+    min: 0
+    max: 10
+  OXIDE_ENABLED:
+    type: boolean
+    label: Oxide (uMod) Plugins
+    section: Mods
+    description: Installs Oxide at every start. Plugins go into the oxide/plugins folder
+    default: false

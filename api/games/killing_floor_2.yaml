@@ -1,0 +1,255 @@
+# LinuxGSM installs the game into /data and starts it once, which makes the LinuxServer-*.ini files in
+# KFGame/Config. The mode, difficulty and timings are start options, which go before what is in those files;
+# the rest is written there at every start. Names and ranges are from the game's own scripts (KFGame.u, Engine.u).
+name: Killing Floor 2
+category: Shooters
+note: The first start downloads at least 9 GB
+image: ghcr.io/gameservermanagers/gameserver:kf2
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 5Gi
+  storage: 40Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_-]/}"
+    ph_options="?Game=KFGameContent.KFGameInfo_${GAME_MODE}?Difficulty=${DIFFICULTY}?GameLength=${GAME_LENGTH}?WeeklySelectorIndex=${WEEKLY_MODE}"
+    ph_options="${ph_options}?MaxPlayers=${MAX_PLAYERS}?MaxSpectators=${MAX_SPECTATORS}?FriendlyFireScale=${FRIENDLY_FIRE}"
+    ph_options="${ph_options}?ReadyUpDelay=${READY_DELAY}?GameStartDelay=${START_DELAY}?EndOfGameDelay=${END_DELAY}?AllowSeasonalSkins=${SEASONAL_ZEDS}"
+    startparameters="\"${defaultmap}${ph_options}\" -Port=${GAME_PORT} -QueryPort=${QUERY_PORT}"
+setup: |
+  dir=/data/serverfiles/KFGame/Config
+  game=$dir/LinuxServer-KFGame.ini engine=$dir/LinuxServer-KFEngine.ini
+  # The game only fills in its files when they don't exist at all, so it has to make them before anything is written.
+  if [ ! -s "$game" ] || [ ! -s "$engine" ]; then
+      echo "PlayHub: starting the game once, so that it makes its settings files."
+      ( cd /data/serverfiles/Binaries/Win64 && exec gosu linuxgsm timeout -k 10 300 ./KFGameSteamServer.bin.x86_64 KF-BioticsLab ) > /dev/null 2>&1 &
+      tries=0
+      while [ "$tries" -lt 290 ] && { [ ! -s "$game" ] || [ ! -s "$engine" ] || [ ! -s "$dir/KFWeb.ini" ]; }; do sleep 1; tries=$((tries + 1)); done
+      sleep 5
+      pkill -f KFGameSteamServer.bin || true
+      wait
+  fi
+
+  text() { printf %s "$1" | tr -d '"\r' | tr '\n' ' '; }
+  info() { ph_ini "$game" KFGame.KFGameInfo "$1" "$2"; }
+  ph_ini "$game" Engine.GameReplicationInfo ServerName "$(text "$SERVER_NAME")"
+  ph_ini "$game" Engine.AccessControl GamePassword "$(text "$SERVER_PASSWORD")"
+  ph_ini "$game" Engine.AccessControl AdminPassword "$(text "$ADMIN_PASSWORD")"
+  # @nl@ is how the game writes a new line here.
+  info ServerMOTD "$(printf %s "$MOTD" | tr -d '"\r' | awk '{printf "%s%s", (NR > 1 ? "@nl@" : ""), $0}')"
+  info ClanMotto "$(text "$MOTTO")"
+  info WebsiteLink "$(text "$WEBSITE")"
+  info BannerLink "$(text "$BANNER")"
+  info KickVotePercentage "$KICK_VOTE_SHARE"
+  info bDisableKickVote "$NO_KICK_VOTE"
+  info bDisableMapVote "$NO_MAP_VOTE"
+  info MapVoteDuration "$MAP_VOTE_TIME"
+  info bDisableVOIP "$NO_VOICE"
+  info bDisablePublicTextChat "$NO_TEXT_CHAT"
+  info bDisablePickups "$NO_PICKUPS"
+  info bDisableTeamCollision "$NO_TEAM_COLLISION"
+
+  # The game's own rotation is kept, so that an empty field brings it back.
+  names() { printf %s "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  own=$dir/.playhub-maps
+  [ -s "$own" ] || grep '^GameMapCycles=' "$game" | head -n 1 | sed 's/^[^=]*=//' | tr -d '\r' > "$own"
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_-')
+  if [ -n "$maps" ]; then
+      info GameMapCycles "(Maps=($(printf '%s\n' "$maps" | sed 's/.*/"&"/' | paste -sd, -)))"
+      # Maps the game doesn't know can only be voted for with a section like this.
+      for map in $maps; do
+          grep -qiF "[$map KFMapSummary]" "$game" || ph_ini "$game" "$map KFMapSummary" MapName "$map"
+      done
+  else
+      info GameMapCycles "$(cat "$own")"
+  fi
+  info ActiveMapCycle 0
+
+  # Otherwise the first player to find the server through matchmaking may take it over and choose its password.
+  ph_ini "$engine" Engine.GameEngine bUsedForTakeover FALSE
+  ph_ini "$dir/KFWeb.ini" IpDrv.WebServer bEnabled false
+  # Workshop items are repeated lines, and only download when Steam comes first in the list of ways to download.
+  workshop="$(names "$WORKSHOP_ITEMS" 0-9)" awk '
+      /^ServerSubscribedWorkshopItems=/ || /^DownloadManagers=OnlineSubsystemSteamworks\.SteamWorkshopDownload/ { next }
+      { line = $0; sub(/\r$/, "", line) }
+      line == "[OnlineSubsystemSteamworks.KFWorkshopSteamworks]" { print; items(); next }
+      { print }
+      line == "[IpDrv.TcpNetDriver]" && ENVIRON["workshop"] != "" { print "DownloadManagers=OnlineSubsystemSteamworks.SteamWorkshopDownload" }
+      function items(  n, i, id) {
+          done = 1; n = split(ENVIRON["workshop"], id, "\n")
+          for (i = 1; i <= n; i++) if (id[i] != "") print "ServerSubscribedWorkshopItems=" id[i]
+      }
+      END { if (!done && ENVIRON["workshop"] != "") { print "[OnlineSubsystemSteamworks.KFWorkshopSteamworks]"; items() } }
+  ' "$engine" > "$engine.playhub" && cat "$engine.playhub" > "$engine"
+  rm -f "$engine.playhub"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Killing Floor 2 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 6
+    max: 12
+    description: The game is made for 6, or 12 in Versus Survival
+fields:
+  ADMIN_PASSWORD:
+    type: password
+    label: Admin Password
+    description: For the adminlogin command in the game's console. Leave empty for no admins
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+    default: Welcome to our server. Have fun and good luck!
+  MOTTO:
+    label: Motto
+    description: Shown with the welcome message
+  WEBSITE:
+    label: Website
+    description: Shown with the welcome message
+    placeholder: http://example.com/
+  BANNER:
+    label: Banner Picture
+    description: Web address of a PNG picture to show with the welcome message. It must begin with http, not https
+    placeholder: http://example.com/banner.png
+
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: [Survival, Endless, Objective, WeeklySurvival, VersusSurvival]
+    enum_labels: {Survival: Survival, Endless: Endless, Objective: Objective, WeeklySurvival: Weekly Outbreak, VersusSurvival: Versus Survival}
+    default: Survival
+  DIFFICULTY:
+    section: Game
+    description: Not used by Weekly Outbreak and Versus Survival
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": Normal, "1": Hard, "2": Suicidal, "3": Hell on Earth}
+    default: "0"
+  GAME_LENGTH:
+    label: Number of Waves
+    section: Game
+    description: Only for Survival
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": 4 waves, "1": 7 waves, "2": 10 waves}
+    default: "1"
+  WEEKLY_MODE:
+    label: Weekly Outbreak
+    section: Game
+    description: Only for the Weekly Outbreak mode
+    enum: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"]
+    enum_labels: {"0": This week's, "1": "Boom", "2": "Cranium Cracker", "3": "Tiny Terror", "4": "Bobble Zed", "5": "Poundemonium", "6": "Up, Up, and Decay", "7": "Zed Time", "8": "Beefcake", "9": "Blood Thirst", "10": "Coliseum", "11": "Arachnophobia", "12": "Scavenger", "13": "Wild West London", "14": "Abandon All Hope", "15": "Boss Rush", "16": "Shrunken Heads", "17": "Arsenal Ascent", "18": "Primary Target", "19": "Perk Roulette", "20": "Contamination Zone", "21": "Bounty Hunt"}
+    default: "0"
+  FRIENDLY_FIRE:
+    type: number
+    label: Friendly Fire
+    section: Game
+    description: Share of the damage that players do to each other, from 0 (none) to 1 (all)
+    default: 0
+    min: 0
+    max: 1
+  SEASONAL_ZEDS:
+    type: boolean
+    label: Seasonal Zeds
+    section: Game
+    description: Zeds are dressed up during events like Halloween
+    true_value: "1"
+    false_value: "0"
+    default: true
+  NO_PICKUPS: &off
+    type: boolean
+    label: Turn Off Pickups
+    section: Game
+    description: No weapons, ammo or armor lying around
+    true_value: "True"
+    false_value: "False"
+    default: false
+  NO_TEAM_COLLISION:
+    <<: *off
+    label: Walk Through Teammates
+    description: Players don't block each other
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Objective mode only has KF-BioticsLab, KF-Nuked, KF-Outpost, KF-SteamFortress and KF-ZedLanding
+    default: KF-BioticsLab
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, for example KF-Outpost, KF-Prison. Leave empty for all of the game's maps
+  WORKSHOP_ITEMS:
+    label: Workshop Maps to Download
+    section: Maps
+    description: Steam Workshop numbers separated by commas. Add the names of the maps to the rotation as well
+  NO_MAP_VOTE:
+    <<: *off
+    label: Turn Off Map Votes
+    section: Maps
+    description: The server follows the rotation
+  MAP_VOTE_TIME:
+    type: integer
+    label: Time to Vote for a Map (seconds)
+    section: Maps
+    default: 60
+    min: 5
+    max: 600
+
+  READY_DELAY:
+    type: integer
+    label: Wait After the First Player Is Ready (seconds)
+    section: Players
+    default: 90
+    min: 0
+    max: 300
+  START_DELAY:
+    type: integer
+    label: Wait Before the Match Starts (seconds)
+    section: Players
+    default: 4
+    min: 0
+    max: 60
+  END_DELAY:
+    type: integer
+    label: Wait After the Match (seconds)
+    section: Players
+    default: 15
+    min: 0
+    max: 120
+  MAX_SPECTATORS:
+    type: integer
+    label: Most Spectators
+    section: Players
+    default: 2
+    min: 0
+    max: 32
+  NO_KICK_VOTE:
+    <<: *off
+    label: Turn Off Kick Votes
+    section: Players
+    description: Players can't vote someone out
+  KICK_VOTE_SHARE:
+    type: number
+    label: Votes Needed to Kick
+    section: Players
+    description: Share of the players, from 0 to 1
+    default: 0.66
+    min: 0
+    max: 1
+  NO_VOICE:
+    <<: *off
+    label: Turn Off Voice Chat
+    section: Players
+    description: Players can't talk to each other
+  NO_TEXT_CHAT:
+    <<: *off
+    label: Turn Off Text Chat
+    section: Players
+    description: Players can't write to everyone

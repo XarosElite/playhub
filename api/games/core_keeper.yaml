@@ -1,0 +1,221 @@
+# LinuxGSM installs the game into /data/serverfiles. Settings, worlds, admins and bans are in
+# gamedata/ckserver there. The game's own ARGUMENTS.txt explains the settings; nearly all of them
+# also work in ServerConfig.json, where no shell can misread a name or password.
+name: Core Keeper
+category: Survival & Sandbox
+image: ghcr.io/gameservermanagers/gameserver:ck
+note: >-
+  Steam players can join with the Game ID, which is in the server's log. All other PC players, and Steam
+  players too, can join with the address, port and password.
+internal_port: 1234
+protocol: udp
+port_env: GAME_PORT
+ports:
+  # Always the port after the first one. The game works it out itself.
+  - {name: Query, port: 1235, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: Query
+resources:
+  cpu_request: 500m
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 5Gi
+linuxgsm:
+  # The screen, the libraries and the arguments are as in the game's own _launch.sh. Its log goes to the console.
+  config: |
+    port="${GAME_PORT}"
+    preexecutable="xvfb-run -a -s '-screen 0 1x1x24 -nolisten tcp' env LD_LIBRARY_PATH=/data/serverfiles/linux64"
+    startparameters="-batchmode -ip 0.0.0.0 -port ${port} -datapath ${servercfgdir} -logfile -"
+    [ "${CROSSPLAY}" = all ] || startparameters="${startparameters} -allowonlyplatform ${CROSSPLAY}"
+    content="${ACTIVATE_CONTENT//[^A-Za-z,]/}"
+    [ -z "${content}" ] || startparameters="${startparameters} -activatecontent ${content}"
+    [ "${ACTIVATE_ALL_CONTENT}" != true ] || startparameters="${startparameters} -activateallcontent"
+setup: |
+  python3 -I - <<'PY' || exit 1
+  import json, os, re, secrets
+
+  data = "/data/serverfiles/gamedata/ckserver"
+  os.makedirs(data, exist_ok=True)
+
+  def setting(name):
+      return os.environ.get(name, "")
+
+  def load(path):
+      try:
+          with open(path, encoding="utf-8-sig") as file:
+              content = json.load(file)
+          if isinstance(content, dict):
+              return content
+      except FileNotFoundError:
+          return {}
+      except ValueError:
+          pass
+      print(f"PlayHub: {path} was damaged. It is now {path}.damaged.")
+      os.replace(path, path + ".damaged")
+      return {}
+
+  def save(path, content):
+      # Through a second file, so that a full disk can't leave half a file behind.
+      with open(path + ".playhub", "w", encoding="utf-8") as file:
+          json.dump(content, file, indent=4, ensure_ascii=False)
+      os.replace(path + ".playhub", path)
+
+  # What PlayHub made up or added itself, to use it again or take it back later.
+  memory_path = "/data/.playhub-core-keeper.json"
+  memory = load(memory_path)
+  # The letters the game uses for its own random IDs: without 0, O, x, X, Y and y.
+  letters = "ABCDEFGHJKLMNPQRSTUVWZabcdefghijkmnopqrstuvwz123456789"
+  for name, length in ("game_id", 28), ("password", 15):
+      if not memory.get(name):
+          memory[name] = "".join(secrets.choice(letters) for _ in range(length))
+
+  game_id = setting("GAME_ID").strip()
+  if game_id and not re.fullmatch("[A-Za-z0-9]{15,28}", game_id):
+      print("PlayHub: the Game ID must be 15 to 28 letters and digits. A random one is used instead.")
+      game_id = ""
+  game_id = game_id or memory["game_id"]
+  password = setting("SERVER_PASSWORD")
+  if not password:
+      password = memory["password"]
+      print(f"PlayHub: no password is set. To join with the address, use {password}")
+  print(f"PlayHub: Steam players can join with the Game ID {game_id}")
+
+  config_path = f"{data}/ServerConfig.json"
+  config = load(config_path)
+  seed = setting("WORLD_SEED")
+  config.update(
+      gameId=game_id,
+      password=password,
+      world=int(setting("WORLD_SLOT")),
+      worldName=setting("SERVER_NAME"),
+      worldSeed=seed,
+      maxNumberPlayers=int(setting("MAX_PLAYERS")),
+      worldMode=int(setting("WORLD_MODE")),
+      guestMode=setting("GUEST_MODE") == "true",
+      seasonOverride=int(setting("SEASON")),
+      networkSendRate=int(setting("NETWORK_SEND_RATE")),
+      maxNumberPacketsSentPerFrame=int(setting("PACKETS_PER_FRAME")),
+  )
+  save(config_path, config)
+
+  # Admins added in the game stay. Those from the form go when they are taken out of it.
+  admins_path = f"{data}/Admins.json"
+  admins = load(admins_path)
+  entries = admins.get("adminList")
+  entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+  wanted = list(dict.fromkeys(int(i) for i in re.findall(r"\b7656119\d{10}\b", setting("ADMIN_STEAM_IDS"))))
+  before = memory.get("admins", [])
+  entries = [e for e in entries if e.get("steamId") not in before or e.get("steamId") in wanted]
+  known = {e.get("steamId"): e for e in entries}
+  added = [i for i in wanted if i in before or i not in known]
+  for steam_id in wanted:
+      if steam_id not in known:
+          index = max((e.get("index", 0) for e in entries), default=0) + 1
+          entries.append({"index": index, "privileges": 2, "name": "", "steamId": steam_id, "crossPlatformId": 0})
+  admins["adminList"] = entries
+  save(admins_path, admins)
+  memory["admins"] = added
+  save(memory_path, memory)
+  PY
+common_fields:
+  - field: SERVER_NAME
+    label: World Name
+    description: The name players see when they join
+    default: PlayHub Core Keeper Server
+  - field: SERVER_PASSWORD
+    description: >-
+      For players who join with the address, at most 28 characters. Leave empty for a random one, shown in the
+      log. Joining with the Game ID needs no password
+  - field: MAX_PLAYERS
+    description: The game is made for 8. More need a stronger server
+    default: 8
+fields:
+  GAME_ID:
+    label: Game ID
+    description: >-
+      What Steam players type in to join, 15 to 28 letters and digits, without Y, x, 0 and O. Leave empty for a
+      random one, shown in the log
+  ADMIN_STEAM_IDS:
+    label: Admin Steam IDs
+    section: Players
+    description: >-
+      17-digit SteamID64 numbers, separated by commas. If there are no admins, the first player to join becomes one
+    placeholder: "76561198000000001"
+  GUEST_MODE:
+    type: boolean
+    section: Players
+    description: Only admins can change the world. Others can look around
+    default: false
+  CROSSPLAY:
+    label: Allowed Players
+    section: Players
+    enum: [all, Steam, Epic, Microsoft, GOG]
+    enum_labels:
+      all: All PC players
+      Steam: Only Steam
+      Epic: Only Epic Games
+      Microsoft: Only Microsoft Store
+      GOG: Only GOG
+    default: all
+  WORLD_MODE:
+    type: integer
+    section: World
+    description: A world can't change between Creative and the other modes later
+    enum: [0, 1, 4, 2]
+    enum_labels: {0: Normal, 1: Hard, 4: Casual, 2: Creative}
+    default: 0
+  WORLD_SEED:
+    section: World
+    description: Any text. Only used when a world is created. Leave empty for a random one
+  WORLD_SLOT:
+    type: integer
+    section: World
+    description: Each number from 0 to 29 is a world of its own. Change it to start a new world and keep the old one
+    default: 0
+    min: 0
+    max: 29
+  SEASON:
+    type: integer
+    section: World
+    description: Seasonal enemies, items and decorations
+    enum: [-1, 0, 1, 2, 3, 4, 5, 6, 7]
+    enum_labels:
+      -1: By date
+      0: None
+      1: Easter
+      2: Halloween
+      3: Christmas
+      4: Valentine
+      5: Anniversary
+      6: Cherry Blossom
+      7: Lunar New Year
+    default: -1
+  ACTIVATE_ALL_CONTENT:
+    type: boolean
+    label: Add All New Content
+    section: World
+    description: Adds places from later game updates to an older world. This can't be undone
+    default: false
+  ACTIVATE_CONTENT:
+    label: Add Some New Content
+    section: World
+    description: >-
+      Like the above, but only these, separated by commas: AbioticFactor, BiomeStatues, DaveTheDiver,
+      GiantCicadaBossDungeon, GuaranteedOases, LegendaryScepterDungeon, MossBiomeDungeons, NatureBiomeCicadas
+    placeholder: GuaranteedOases,BiomeStatues
+  NETWORK_SEND_RATE:
+    type: integer
+    label: Updates per Second
+    section: Network
+    description: How often the server sends changes to players. Lower saves bandwidth
+    default: 20
+    min: 5
+    max: 60
+  PACKETS_PER_FRAME:
+    type: integer
+    label: Packets per Update
+    section: Network
+    description: Higher loads the world faster for players, but needs more bandwidth
+    default: 1
+    min: 1
+    max: 10

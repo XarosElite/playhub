@@ -1,0 +1,576 @@
+# LinuxGSM installs the game into /data. garrysmod/cfg/gmodserver.cfg is run at every map start; it gets one line that
+# runs playhub.cfg, which is written again at every start. The game has no way to write a " inside a value, so those
+# are removed. Setting names and defaults are from github.com/Facepunch/garrysmod.
+name: "Garry's Mod"
+category: Survival & Sandbox
+note: The first start downloads about 3.5 GB and needs about 7 GB of space, plus what the Workshop collection needs
+image: ghcr.io/gameservermanagers/gameserver:gmod
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 4Gi
+  storage: 30Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_\/.-]/}"
+    maxplayers="${MAX_PLAYERS}"
+    tickrate="${TICK_RATE}"
+    gamemode="${GAME_MODE//[^A-Za-z0-9_-]/}"
+    wscollectionid="${WORKSHOP_COLLECTION//[^0-9]/}"
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+setup: |
+  game=/data/serverfiles/garrysmod
+  ph_line "$game/cfg/gmodserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  gm() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  maps=$(printf '%s\n' "$MAP_CYCLE" | tr -s ', \t\r\n' '\n' | tr -cd 'A-Za-z0-9_/.\n-' | sed '/^$/d')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$game/cfg/mapcycle_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in gmodserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      gm rcon_password ""
+      if [ -n "$maps" ]; then gm mapcyclefile mapcycle_playhub.txt; else gm mapcyclefile mapcycle.txt; fi
+      gm hostname "$SERVER_NAME"
+      gm sv_password "$SERVER_PASSWORD"
+      gm sv_loadingurl "$LOADING_URL"
+      gm sv_gravity "$GRAVITY"
+      gm mp_falldamage "$FALL_DAMAGE"
+      gm skill "$NPC_DIFFICULTY"
+      gm sv_alltalk "$ALL_TALK"
+      gm sv_voiceenable "$VOICE_CHAT"
+      gm sv_cheats "$CHEATS"
+      gm sv_allowcslua "$CLIENT_SCRIPTS"
+      if [ "$GAME_MODE" = terrortown ]; then
+          gm ttt_minimum_players "$TTT_MIN_PLAYERS"
+          gm ttt_round_limit "$TTT_ROUND_LIMIT"
+          gm ttt_time_limit_minutes "$TTT_MAP_MINUTES"
+          gm ttt_haste "$TTT_HASTE"
+          gm ttt_haste_starting_minutes "$TTT_HASTE_MINUTES"
+          gm ttt_haste_minutes_per_death "$TTT_HASTE_PER_DEATH"
+          gm ttt_roundtime_minutes "$TTT_ROUND_MINUTES"
+          gm ttt_preptime_seconds "$TTT_PREPARE_SECONDS"
+          gm ttt_firstpreptime "$TTT_FIRST_PREPARE_SECONDS"
+          gm ttt_posttime_seconds "$TTT_AFTER_SECONDS"
+          gm ttt_postround_dm "$TTT_AFTER_FIGHT"
+          gm ttt_traitor_pct "$TTT_TRAITOR_SHARE"
+          gm ttt_traitor_max "$TTT_TRAITOR_MAX"
+          gm ttt_detective_pct "$TTT_DETECTIVE_SHARE"
+          gm ttt_detective_max "$TTT_DETECTIVE_MAX"
+          gm ttt_detective_min_players "$TTT_DETECTIVE_PLAYERS"
+          gm ttt_credits_starting "$TTT_TRAITOR_CREDITS"
+          gm ttt_det_credits_starting "$TTT_DETECTIVE_CREDITS"
+          gm ttt_karma "$TTT_KARMA"
+          gm ttt_idle_limit "$TTT_IDLE_SECONDS"
+      else
+          # Most other game modes are made from Sandbox and have its settings too.
+          gm sbox_persist "$([ "$PERSIST" != 1 ] || echo playhub)"
+          gm sbox_noclip "$NOCLIP"
+          gm sbox_godmode "$GOD_MODE"
+          gm sbox_playershurtplayers "$PLAYER_DAMAGE"
+          gm sbox_weapons "$WEAPONS"
+          gm physgun_limited "$PHYSGUN_LIMITED"
+          gm sbox_bonemanip_player "$BONE_PLAYERS"
+          gm sbox_bonemanip_npc "$BONE_NPCS"
+          gm sbox_bonemanip_misc "$BONE_OTHERS"
+          gm sbox_maxprops "$MAX_PROPS"
+          gm sbox_maxragdolls "$MAX_RAGDOLLS"
+          gm sbox_maxvehicles "$MAX_VEHICLES"
+          gm sbox_maxnpcs "$MAX_NPCS"
+          gm sbox_maxsents "$MAX_ENTITIES"
+          gm sbox_maxeffects "$MAX_EFFECTS"
+          gm sbox_maxballoons "$MAX_BALLOONS"
+          gm sbox_maxcameras "$MAX_CAMERAS"
+          gm sbox_maxdynamite "$MAX_DYNAMITE"
+          gm sbox_maxlamps "$MAX_LAMPS"
+          gm sbox_maxlights "$MAX_LIGHTS"
+          gm sbox_maxwheels "$MAX_WHEELS"
+          gm sbox_maxthrusters "$MAX_THRUSTERS"
+          gm sbox_maxhoverballs "$MAX_HOVERBALLS"
+          gm sbox_maxbuttons "$MAX_BUTTONS"
+          gm sbox_maxemitters "$MAX_EMITTERS"
+      fi
+  } > "$game/cfg/playhub.cfg"
+
+  # Admins: PlayHub's lines are called playhub_1 and so on, the owner's own lines stay.
+  steamids() {
+      printf '%s' "$1" | tr -cs '0-9' '\n' | grep -E '^7656119[0-9]{10}$' | sort -u | while read -r id; do
+          n=$((id - 76561197960265728))
+          echo "STEAM_0:$((n % 2)):$((n / 2))"
+      done
+  }
+  users=$game/settings/users.txt
+  if ! grep -q '"superadmin"' "$users" 2> /dev/null || ! grep -q '"admin"' "$users"; then
+      mkdir -p "$game/settings"
+      printf '"Users"\n{\n\t"superadmin"\n\t{\n\t}\n\t"admin"\n\t{\n\t}\n}\n' > "$users"
+  fi
+  PH_SUPER="$(steamids "$SUPERADMINS")" PH_ADMIN="$(steamids "$ADMINS")" awk '
+      function add(list,    ids, n, i) {
+          n = split(list, ids, "\n")
+          for (i = 1; i <= n; i++) if (ids[i] != "" && !(ids[i] in seen)) {
+              seen[ids[i]] = 1; printf "\t\t\"playhub_%d\"\t\"%s\"\n", ++count, ids[i]
+          }
+      }
+      { sub(/\r$/, "") }
+      /^[ \t]*"playhub_[0-9]+"/ { next }
+      { print }
+      /^[ \t]*"superadmin"/ { group = "PH_SUPER" }
+      /^[ \t]*"admin"/ { group = "PH_ADMIN" }
+      /^[ \t]*\{/ && group != "" { add(ENVIRON[group]); group = "" }
+  ' "$users" > "$users.new" && cat "$users.new" > "$users"
+  rm -f "$users.new"
+
+  # Counter-Strike: Source, only its content. Its server can be downloaded without an account.
+  css=/data/content/css
+  if [ "$COUNTER_STRIKE_CONTENT" = true ]; then
+      if [ ! -f /data/content/css-installed ]; then
+          echo "PlayHub: downloading the content of Counter-Strike: Source"
+          mkdir -p "$css" && chown -R linuxgsm:linuxgsm /data/content
+          for try in 1 2 3; do
+              gosu linuxgsm env HOME=/data steamcmd +force_install_dir "$css" +login anonymous +app_update 232330 +quit \
+                  && [ -f "$css/cstrike/gameinfo.txt" ] && touch /data/content/css-installed && break
+          done
+      fi
+      [ -f /data/content/css-installed ] || echo "PlayHub: the content could not be downloaded. Trying again at the next start."
+  else
+      rm -rf "$css" /data/content/css-installed
+  fi
+  mounts=$game/cfg/mount.cfg
+  grep -q '"mountcfg"' "$mounts" 2> /dev/null || printf '"mountcfg"\n{\n}\n' > "$mounts"
+  PH_CSS="$([ ! -f /data/content/css-installed ] || echo "$css/cstrike")" awk '
+      { sub(/\r$/, "") }
+      index($0, "\"/data/content/css/cstrike\"") { next }
+      { print }
+      /^[ \t]*\{/ && !done { done = 1; if (ENVIRON["PH_CSS"] != "") printf "\t\"cstrike\"\t\"%s\"\n", ENVIRON["PH_CSS"] }
+  ' "$mounts" > "$mounts.new" && cat "$mounts.new" > "$mounts"
+  rm -f "$mounts.new"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Garry's Mod Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    min: 2
+    max: 128
+fields:
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional, from steamcommunity.com/dev/managegameservers with app ID 4000. Servers without one are shown lower in the server list
+  SUPERADMINS:
+    label: Super Admins
+    description: Steam IDs (17 digits), separated by commas. They can do everything
+  ADMINS:
+    label: Admins
+    description: Steam IDs (17 digits), separated by commas
+  LOADING_URL:
+    label: Loading Screen Address
+    description: "Web page that players see while they join. Leave empty for the game's own"
+  TICK_RATE:
+    type: integer
+    label: Tick Rate
+    description: How often per second the server updates the game. Lower needs less CPU
+    default: 66
+    min: 11
+    max: 128
+  GAME_MODE:
+    label: Game Mode
+    section: Game Mode & Maps
+    description: sandbox, terrortown (Trouble in Terrorist Town), or the folder name of one from the Workshop collection, for example prop_hunt
+    default: sandbox
+  START_MAP:
+    label: First Map
+    section: Game Mode & Maps
+    description: gm_construct and gm_flatgrass come with the game. Others must be in the Workshop collection
+    default: gm_construct
+  WORKSHOP_COLLECTION:
+    label: Workshop Collection
+    section: Game Mode & Maps
+    description: Number of a public Steam Workshop collection with the addons, maps and game modes to use. The number is at the end of its address
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Game Mode & Maps
+    description: Map names separated by commas, for game modes that change the map, such as Trouble in Terrorist Town
+  COUNTER_STRIKE_CONTENT:
+    type: boolean
+    label: Counter-Strike Source Content
+    section: Game Mode & Maps
+    description: Many maps and addons need it. Downloads about 1 GB more. Players without that game still see missing textures
+    default: false
+  GRAVITY:
+    type: integer
+    label: Gravity
+    section: Rules
+    default: 600
+    min: 0
+    max: 10000
+  FALL_DAMAGE:
+    type: boolean
+    label: Realistic Fall Damage
+    section: Rules
+    description: Otherwise a fall always costs 10 health
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NPC_DIFFICULTY:
+    type: integer
+    label: NPC Difficulty
+    section: Rules
+    description: How hard computer characters hit
+    enum: [1, 2, 3]
+    enum_labels: {1: Easy, 2: Normal, 3: Hard}
+    default: 1
+  ALL_TALK:
+    type: boolean
+    label: Everyone Hears Everyone
+    section: Rules
+    description: Voice chat no longer depends on distance or team, if the game mode uses that
+    true_value: "1"
+    false_value: "0"
+    default: false
+  VOICE_CHAT:
+    type: boolean
+    label: Voice Chat
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: true
+  CHEATS:
+    type: boolean
+    label: Allow Cheats
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  CLIENT_SCRIPTS:
+    type: boolean
+    label: Players Can Run Own Scripts
+    section: Rules
+    description: Lets players run their own Lua files, which also allows cheating
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NOCLIP:
+    type: boolean
+    label: Allow Flying (Noclip)
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: true
+  GOD_MODE:
+    type: boolean
+    label: "Players Can't Be Hurt"
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: false
+  PLAYER_DAMAGE:
+    type: boolean
+    label: Players Can Hurt Each Other
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: true
+  WEAPONS:
+    type: boolean
+    label: Start With Weapons
+    section: Sandbox
+    description: The Half-Life 2 weapons
+    true_value: "1"
+    false_value: "0"
+    default: true
+  PERSIST:
+    type: boolean
+    label: Allow Keeping Things
+    section: Sandbox
+    description: Admins can make things permanent in the menu that opens on a right click while holding C. They come back after a restart
+    true_value: "1"
+    false_value: "0"
+    default: false
+  PHYSGUN_LIMITED:
+    type: boolean
+    label: Limit the Physics Gun
+    section: Sandbox
+    description: "It can't pick up some parts of the map"
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BONE_PLAYERS:
+    type: boolean
+    label: Change the Shape of Players
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BONE_NPCS:
+    type: boolean
+    label: Change the Shape of NPCs
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: true
+  BONE_OTHERS:
+    type: boolean
+    label: Change the Shape of Other Things
+    section: Sandbox
+    true_value: "1"
+    false_value: "0"
+    default: false
+  MAX_PROPS:
+    type: integer
+    label: Props
+    section: Sandbox Limits per Player
+    default: 200
+    min: 0
+    max: 10000
+  MAX_RAGDOLLS:
+    type: integer
+    label: Ragdolls
+    section: Sandbox Limits per Player
+    default: 10
+    min: 0
+    max: 10000
+  MAX_VEHICLES:
+    type: integer
+    label: Vehicles
+    section: Sandbox Limits per Player
+    default: 4
+    min: 0
+    max: 10000
+  MAX_NPCS:
+    type: integer
+    label: NPCs
+    section: Sandbox Limits per Player
+    default: 10
+    min: 0
+    max: 10000
+  MAX_ENTITIES:
+    type: integer
+    label: Entities
+    section: Sandbox Limits per Player
+    default: 100
+    min: 0
+    max: 10000
+  MAX_EFFECTS:
+    type: integer
+    label: Effects
+    section: Sandbox Limits per Player
+    default: 200
+    min: 0
+    max: 10000
+  MAX_BALLOONS:
+    type: integer
+    label: Balloons
+    section: Sandbox Limits per Player
+    default: 100
+    min: 0
+    max: 10000
+  MAX_CAMERAS:
+    type: integer
+    label: Cameras
+    section: Sandbox Limits per Player
+    default: 10
+    min: 0
+    max: 10000
+  MAX_DYNAMITE:
+    type: integer
+    label: Dynamite
+    section: Sandbox Limits per Player
+    default: 10
+    min: 0
+    max: 10000
+  MAX_LAMPS:
+    type: integer
+    label: Lamps
+    section: Sandbox Limits per Player
+    default: 3
+    min: 0
+    max: 10000
+  MAX_LIGHTS:
+    type: integer
+    label: Lights
+    section: Sandbox Limits per Player
+    default: 5
+    min: 0
+    max: 10000
+  MAX_WHEELS:
+    type: integer
+    label: Wheels
+    section: Sandbox Limits per Player
+    default: 50
+    min: 0
+    max: 10000
+  MAX_THRUSTERS:
+    type: integer
+    label: Thrusters
+    section: Sandbox Limits per Player
+    default: 50
+    min: 0
+    max: 10000
+  MAX_HOVERBALLS:
+    type: integer
+    label: Hoverballs
+    section: Sandbox Limits per Player
+    default: 50
+    min: 0
+    max: 10000
+  MAX_BUTTONS:
+    type: integer
+    label: Buttons
+    section: Sandbox Limits per Player
+    default: 50
+    min: 0
+    max: 10000
+  MAX_EMITTERS:
+    type: integer
+    label: Emitters
+    section: Sandbox Limits per Player
+    default: 20
+    min: 0
+    max: 10000
+  TTT_MIN_PLAYERS:
+    type: integer
+    label: Players Needed
+    section: Trouble in Terrorist Town
+    default: 2
+    min: 1
+    max: 128
+  TTT_ROUND_LIMIT:
+    type: integer
+    label: Rounds per Map
+    section: Trouble in Terrorist Town
+    default: 6
+    min: 1
+    max: 1000
+  TTT_MAP_MINUTES:
+    type: integer
+    label: Time per Map (minutes)
+    section: Trouble in Terrorist Town
+    default: 75
+    min: 1
+    max: 10000
+  TTT_HASTE:
+    type: boolean
+    label: Haste Mode
+    section: Trouble in Terrorist Town
+    description: Rounds start short, and every death adds time
+    true_value: "1"
+    false_value: "0"
+    default: true
+  TTT_HASTE_MINUTES:
+    type: number
+    label: Round Length in Haste Mode (minutes)
+    section: Trouble in Terrorist Town
+    default: 5
+    min: 0.5
+    max: 600
+  TTT_HASTE_PER_DEATH:
+    type: number
+    label: Extra Time per Death (minutes)
+    section: Trouble in Terrorist Town
+    default: 0.5
+    min: 0
+    max: 60
+  TTT_ROUND_MINUTES:
+    type: number
+    label: Round Length Without Haste (minutes)
+    section: Trouble in Terrorist Town
+    default: 10
+    min: 0.5
+    max: 600
+  TTT_PREPARE_SECONDS:
+    type: integer
+    label: Preparation (seconds)
+    section: Trouble in Terrorist Town
+    default: 30
+    min: 1
+    max: 600
+  TTT_FIRST_PREPARE_SECONDS:
+    type: integer
+    label: Preparation in the First Round (seconds)
+    section: Trouble in Terrorist Town
+    default: 60
+    min: 1
+    max: 600
+  TTT_AFTER_SECONDS:
+    type: integer
+    label: Time After a Round (seconds)
+    section: Trouble in Terrorist Town
+    default: 30
+    min: 1
+    max: 600
+  TTT_AFTER_FIGHT:
+    type: boolean
+    label: Fight On After a Round
+    section: Trouble in Terrorist Town
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TTT_TRAITOR_SHARE:
+    type: number
+    label: Share of Traitors
+    section: Trouble in Terrorist Town
+    description: 0.25 is one in four players
+    default: 0.25
+    min: 0.01
+    max: 1
+  TTT_TRAITOR_MAX:
+    type: integer
+    label: Most Traitors
+    section: Trouble in Terrorist Town
+    default: 32
+    min: 1
+    max: 128
+  TTT_DETECTIVE_SHARE:
+    type: number
+    label: Share of Detectives
+    section: Trouble in Terrorist Town
+    default: 0.13
+    min: 0
+    max: 1
+  TTT_DETECTIVE_MAX:
+    type: integer
+    label: Most Detectives
+    section: Trouble in Terrorist Town
+    default: 32
+    min: 0
+    max: 128
+  TTT_DETECTIVE_PLAYERS:
+    type: integer
+    label: Players Needed for a Detective
+    section: Trouble in Terrorist Town
+    default: 8
+    min: 1
+    max: 128
+  TTT_TRAITOR_CREDITS:
+    type: integer
+    label: Traitor Starting Credits
+    section: Trouble in Terrorist Town
+    default: 2
+    min: 0
+    max: 100
+  TTT_DETECTIVE_CREDITS:
+    type: integer
+    label: Detective Starting Credits
+    section: Trouble in Terrorist Town
+    default: 1
+    min: 0
+    max: 100
+  TTT_KARMA:
+    type: boolean
+    label: Karma
+    section: Trouble in Terrorist Town
+    description: Players who hurt their own side do less damage in later rounds
+    true_value: "1"
+    false_value: "0"
+    default: true
+  TTT_IDLE_SECONDS:
+    type: integer
+    label: Idle Players Watch After (seconds)
+    section: Trouble in Terrorist Town
+    default: 180
+    min: 10
+    max: 86400

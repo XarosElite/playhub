@@ -170,7 +170,7 @@ describe('search and filters', () => {
   it('game chips', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ServerTable />);
-    await user.click(screen.getByRole('checkbox', { name: 'palworld' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Palworld' }));
     expect(visibleNames()).toEqual(['pals-with-sam']);
   });
 

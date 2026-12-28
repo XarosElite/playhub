@@ -1,0 +1,302 @@
+# Steam only gives the server (app 413770) to a real account. LinuxGSM installs it into /data. It comes with a script
+# that sets up each race from a list; PlayHub writes that list (lua_config/sms_rotate_config.json). The names of the
+# settings are from the sample files and scripts that come with the server.
+name: Project CARS 2
+category: Racing & Vehicles
+note: The game is no longer sold, but still works for those who have it. Needs a Steam login with Steam Guard turned off, so better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins
+image: ghcr.io/gameservermanagers/gameserver:pc2
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27016, protocol: udp, env: QUERY_PORT}
+  - {name: steam, port: 27017, protocol: udp, env: STEAM_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: 250m
+  memory_request: 128Mi
+  memory_limit: 1Gi
+  storage: 5Gi
+env:
+  # No Steam login every hour. The game is updated at each start.
+  UPDATE_CHECK: "0"
+linuxgsm:
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+setup: |
+  dir=/data/serverfiles
+  if [ ! -f "$dir/DedicatedServerCmd.elf" ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Is the Steam login right? Trying again in 15 minutes."
+      sleep 900
+      exit 1
+  fi
+  cfg=$dir/pc2server.cfg
+  # The server shows \" and \\ as they are written, so " and \ can't be used.
+  text() { printf '"%s"' "$(printf %s "$1" | tr '\n' ' ' | tr -d '"\\\r')"; }
+  ids() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd '\n0-9' | sed '/^$/d' | paste -sd , -; }
+  touch "$cfg"
+  # Everything else in the file stays.
+  tr -d '\r' < "$cfg" | awk '!/^"?(name|password|secure|maxPlayerCount|steamPort|hostPort|queryPort|enableHttpApi|enableLuaApi|allowEmptyJoin|controlGameSetup|whiteList|blackList)"? *:/ && !/^\/\/ PlayHub/' > "$cfg.new"
+  {
+      echo "// PlayHub writes the lines below at every start."
+      printf 'name : %s\n' "$(text "$SERVER_NAME")"
+      printf 'password : %s\n' "$(text "$SERVER_PASSWORD")"
+      echo "secure : $VAC"
+      echo "maxPlayerCount : 32"
+      echo "hostPort : $GAME_PORT"
+      echo "queryPort : $QUERY_PORT"
+      echo "steamPort : $STEAM_PORT"
+      # Remote control over the web would need a port of its own.
+      echo "enableHttpApi : false"
+      echo "enableLuaApi : true"
+      echo "allowEmptyJoin : true"
+      echo "controlGameSetup : true"
+      # An empty list isn't valid.
+      [ -z "$(ids "$WHITELIST")" ] || echo "whiteList : [ $(ids "$WHITELIST") ]"
+      [ -z "$(ids "$BLACKLIST")" ] || echo "blackList : [ $(ids "$BLACKLIST") ]"
+      grep -q '^luaApiAddons' "$cfg.new" || echo 'luaApiAddons : [ "sms_base", "sms_rotate", "sms_motd", "sms_stats" ]'
+  } >> "$cfg.new"
+  grid=$((MAX_PLAYERS + AI_CARS))
+  [ "$grid" -le 32 ] || grid=32
+  sed -i "s/^\( *\"GridSize\" *: *\)[0-9]*/\1$grid/; s/^\( *\"MaxPlayers\" *: *\)[0-9]*/\1$MAX_PLAYERS/" "$cfg.new"
+  mv "$cfg.new" "$cfg"
+
+  flags=AUTO_START_ENGINE,FILL_SESSION_WITH_AI
+  flag() { [ "$1" != true ] || flags=$flags,$2; }
+  flag "$CAR_SETUP" ALLOW_CUSTOM_VEHICLE_SETUP
+  flag "$REAL_AIDS" FORCE_REALISTIC_DRIVING_AIDS
+  flag "$ABS" ABS_ALLOWED
+  flag "$STABILITY" SC_ALLOWED
+  flag "$TRACTION_CONTROL" TCS_ALLOWED
+  flag "$MANUAL_GEARS" FORCE_MANUAL
+  flag "$FAILURES" MECHANICAL_FAILURES
+  slots=0
+  weather=
+  for kind in "$WEATHER" "$WEATHER_2" "$WEATHER_3" "$WEATHER_4"; do
+      [ -n "$kind" ] || continue
+      slots=$((slots + 1))
+      weather="$weather \"RaceWeatherSlot$slots\" : \"$kind\","
+  done
+  mkdir -p "$dir/lua_config"
+  {
+      echo "// Written by PlayHub at every start."
+      echo "version : 7"
+      echo "config : {"
+      echo '"persist_index" : true,'
+      echo '"default" : {'
+      echo "\"GridSize\" : $grid, \"MaxPlayers\" : $MAX_PLAYERS, \"OpponentDifficulty\" : $AI_SKILL,"
+      echo "\"PracticeLength\" : $PRACTICE, \"QualifyLength\" : $QUALIFY, \"RaceLength\" : $LAPS,"
+      echo "\"Flags\" : \"$flags\","
+      echo "\"DamageType\" : \"$DAMAGE\", \"TireWearType\" : \"$TIRE_WEAR\", \"FuelUsageType\" : \"$FUEL\","
+      echo "\"PenaltiesType\" : \"$PENALTIES\", \"AllowedViews\" : \"$VIEWS\","
+      [ -z "$CAR_CLASS" ] || echo "\"VehicleClassId\" : $(text "$CAR_CLASS"),"
+      echo "\"RaceDateYear\" : 2015, \"RaceDateMonth\" : 7, \"RaceDateDay\" : 6, \"RaceDateHour\" : $HOUR,"
+      echo "\"RaceWeatherSlots\" : $slots,$weather"
+      echo '},'
+      echo '"rotation" : ['
+      printf '%s\n' "$TRACKS" | tr -d '"\\\r' | tr ',' '\n' | sed 's/^ *//; s/ *$//; /^$/d; s/.*/{ "TrackId" : "&" },/'
+      echo ']'
+      echo '}'
+  } > "$dir/lua_config/sms_rotate_config.json"
+  {
+      echo "version : 1"
+      printf 'config : { "motd" : %s, "send_setup" : [ "format", "weather" ], "send_when_returning_to_lobby" : false }\n' "$(text "$MOTD")"
+  } > "$dir/lua_config/sms_motd_config.json"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Project CARS 2 Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 16
+    max: 32
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name of an account that can download the server, not its email address or profile name
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join
+
+  TRACKS:
+    section: Race
+    description: Names of tracks separated by commas, used one after the other. They have to be spelled as the server does, with the accents. Leave empty to let the players choose
+    default: Brands Hatch GP, Hockenheim GP, Fuji GP, Circuit de Spa-Francorchamps GP, Bathurst Mount Panorama
+    placeholder: Brands Hatch GP, Sakitto GP, Zolder
+  CAR_CLASS:
+    label: Car Class
+    section: Race
+    description: The server's own name of the class. Leave empty to let the players choose
+    placeholder: GT3
+  LAPS:
+    type: integer
+    label: Race (laps)
+    section: Race
+    default: 3
+    min: 1
+    max: 1000
+  PRACTICE:
+    type: integer
+    label: Practice (minutes)
+    section: Race
+    description: 0 for none
+    default: 0
+    min: 0
+    max: 720
+  QUALIFY:
+    type: integer
+    label: Qualifying (minutes)
+    section: Race
+    description: 0 for none
+    default: 0
+    min: 0
+    max: 720
+
+  AI_CARS:
+    type: integer
+    label: Computer Drivers
+    section: Computer Drivers
+    description: Drive along with the players. There is room for 32 cars together, on some tracks less
+    default: 0
+    min: 0
+    max: 31
+  AI_SKILL:
+    type: integer
+    label: Skill
+    section: Computer Drivers
+    default: 50
+    min: 0
+    max: 100
+
+  DAMAGE:
+    label: Damage
+    section: Realism
+    enum: ["OFF", "VISUAL_ONLY", "PERFORMANCEIMPACTING", "FULL"]
+    enum_labels: {"OFF": "Off", "VISUAL_ONLY": "Only looks", "PERFORMANCEIMPACTING": "Slows the car", "FULL": "Full"}
+    default: "VISUAL_ONLY"
+  TIRE_WEAR:
+    label: Tire Wear
+    section: Realism
+    enum: ["OFF", "SLOW", "STANDARD"]
+    enum_labels: {"OFF": "Off", "SLOW": "Slow", "STANDARD": "Normal"}
+    default: "OFF"
+  FUEL:
+    label: Fuel Use
+    section: Realism
+    enum: ["OFF", "SLOW", "STANDARD"]
+    enum_labels: {"OFF": "Off", "SLOW": "Slow", "STANDARD": "Normal"}
+    default: "OFF"
+  PENALTIES:
+    label: Penalties
+    section: Realism
+    description: For cutting corners and the like
+    enum: ["FULL", "NONE"]
+    enum_labels: {"FULL": "On", "NONE": "Off"}
+    default: "FULL"
+  VIEWS:
+    label: Camera
+    section: Realism
+    enum: ["Any", "CockpitHelmet"]
+    enum_labels: {"Any": "Any", "CockpitHelmet": "Only from the driver's seat"}
+    default: "Any"
+  FAILURES: &switch
+    type: boolean
+    true_value: "true"
+    false_value: "false"
+    label: Technical Failures
+    section: Realism
+    description: Cars can break down by themselves
+    default: false
+  CAR_SETUP:
+    <<: *switch
+    label: Change Car Setup
+    section: Realism
+    description: Players can tune their cars
+    default: true
+
+  REAL_AIDS:
+    <<: *switch
+    label: Only Real Driving Aids
+    section: Driving Aids
+    description: Cars have the aids that the real ones have
+    default: false
+  ABS:
+    <<: *switch
+    label: Anti-lock Brakes
+    section: Driving Aids
+    default: true
+  STABILITY:
+    <<: *switch
+    label: Stability Control
+    section: Driving Aids
+    default: true
+  TRACTION_CONTROL:
+    <<: *switch
+    label: Traction Control
+    section: Driving Aids
+    default: true
+  MANUAL_GEARS:
+    <<: *switch
+    label: Manual Gears Only
+    section: Driving Aids
+    default: false
+
+  WEATHER:
+    label: Weather
+    section: Conditions
+    enum: ["Clear", "LightCloud", "MediumCloud", "HeavyCloud", "Overcast", "LightRain", "Rain", "Storm", "ThunderStorm", "Foggy", "HeavyFog", "FogWithRain", "HeavyFogWithRain", "Hazy", "Random"]
+    enum_labels: {"Clear": "Clear", "LightCloud": "Light clouds", "MediumCloud": "Some clouds", "HeavyCloud": "Heavy clouds", "Overcast": "Overcast", "LightRain": "Light rain", "Rain": "Rain", "Storm": "Storm", "ThunderStorm": "Thunderstorm", "Foggy": "Fog", "HeavyFog": "Heavy fog", "FogWithRain": "Fog with rain", "HeavyFogWithRain": "Heavy fog with rain", "Hazy": "Haze", "Random": "Random"}
+    default: "Clear"
+  WEATHER_2:
+    label: Weather 2
+    section: Conditions
+    description: Follows the one before during the race
+    enum: ["", "Clear", "LightCloud", "MediumCloud", "HeavyCloud", "Overcast", "LightRain", "Rain", "Storm", "ThunderStorm", "Foggy", "HeavyFog", "FogWithRain", "HeavyFogWithRain", "Hazy", "Random"]
+    enum_labels: {"": "None", "Clear": "Clear", "LightCloud": "Light clouds", "MediumCloud": "Some clouds", "HeavyCloud": "Heavy clouds", "Overcast": "Overcast", "LightRain": "Light rain", "Rain": "Rain", "Storm": "Storm", "ThunderStorm": "Thunderstorm", "Foggy": "Fog", "HeavyFog": "Heavy fog", "FogWithRain": "Fog with rain", "HeavyFogWithRain": "Heavy fog with rain", "Hazy": "Haze", "Random": "Random"}
+    default: ""
+  WEATHER_3:
+    label: Weather 3
+    section: Conditions
+    enum: ["", "Clear", "LightCloud", "MediumCloud", "HeavyCloud", "Overcast", "LightRain", "Rain", "Storm", "ThunderStorm", "Foggy", "HeavyFog", "FogWithRain", "HeavyFogWithRain", "Hazy", "Random"]
+    enum_labels: {"": "None", "Clear": "Clear", "LightCloud": "Light clouds", "MediumCloud": "Some clouds", "HeavyCloud": "Heavy clouds", "Overcast": "Overcast", "LightRain": "Light rain", "Rain": "Rain", "Storm": "Storm", "ThunderStorm": "Thunderstorm", "Foggy": "Fog", "HeavyFog": "Heavy fog", "FogWithRain": "Fog with rain", "HeavyFogWithRain": "Heavy fog with rain", "Hazy": "Haze", "Random": "Random"}
+    default: ""
+  WEATHER_4:
+    label: Weather 4
+    section: Conditions
+    enum: ["", "Clear", "LightCloud", "MediumCloud", "HeavyCloud", "Overcast", "LightRain", "Rain", "Storm", "ThunderStorm", "Foggy", "HeavyFog", "FogWithRain", "HeavyFogWithRain", "Hazy", "Random"]
+    enum_labels: {"": "None", "Clear": "Clear", "LightCloud": "Light clouds", "MediumCloud": "Some clouds", "HeavyCloud": "Heavy clouds", "Overcast": "Overcast", "LightRain": "Light rain", "Rain": "Rain", "Storm": "Storm", "ThunderStorm": "Thunderstorm", "Foggy": "Fog", "HeavyFog": "Heavy fog", "FogWithRain": "Fog with rain", "HeavyFogWithRain": "Heavy fog with rain", "Hazy": "Haze", "Random": "Random"}
+    default: ""
+  HOUR:
+    type: integer
+    label: Time of Day (hour)
+    section: Conditions
+    default: 11
+    min: 0
+    max: 23
+
+  VAC:
+    <<: *switch
+    label: Refuse Banned Players
+    section: Players
+    description: Keeps out players with a ban from Steam's cheat protection
+    default: true
+  WHITELIST:
+    label: Allowed Steam IDs
+    section: Players
+    description: 64-bit Steam IDs separated by commas. Only these players can join. Leave empty to let everyone in
+    placeholder: "76561198000000000"
+  BLACKLIST:
+    label: Banned Steam IDs
+    section: Players
+    description: 64-bit Steam IDs separated by commas

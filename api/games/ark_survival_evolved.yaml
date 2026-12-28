@@ -1,0 +1,524 @@
+# LinuxGSM installs the game (10 GB to download, 23 GB on disk) into /data. The
+# game reads GameUserSettings.ini and Game.ini when it starts and writes the
+# first one again itself, so each setting is put back into it at every start.
+name: "ARK: Survival Evolved"
+category: Survival & Sandbox
+note: The first start downloads about 10 GB and needs 25 GB of disk space. The server then takes some minutes to load its world.
+image: ghcr.io/gameservermanagers/gameserver:ark
+internal_port: 7777
+protocol: udp
+port_env: GAME_PORT
+# The game always uses the port after its own as well.
+ports:
+  - {name: raw, port: 7778, protocol: udp, env: RAW_PORT}
+  - {name: query, port: 27015, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 6Gi
+  memory_limit: 12Gi
+  storage: 50Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    defaultmap="${MAP}"
+    altsavedirectoryname="${MAP}"
+    startparameters="${MAP}?listen?AltSaveDirectoryName=${MAP}?MaxPlayers=${MAX_PLAYERS}?Port=${GAME_PORT}?QueryPort=${QUERY_PORT} -server -log"
+    [ "${BATTLEYE}" = true ] || startparameters="${startparameters} -NoBattlEye"
+    [ "${CROSSPLAY}" != true ] || startparameters="${startparameters} -crossplay -PublicIPForEpic=${publicip}"
+    [ "${KICK_IDLE_SECONDS}" = 0 ] || startparameters="${startparameters} -EnableIdlePlayerKick"
+    [ "${EVENT}" = none ] || startparameters="${startparameters} -ActiveEvent=${EVENT}"
+    [ -z "${MODS}" ] || startparameters="${startparameters} -automanagedmods"
+setup: |
+  config=/data/serverfiles/ShooterGame/Saved/Config/LinuxServer
+  settings=$config/GameUserSettings.ini
+  server() { ph_ini "$settings" ServerSettings "$1" "$2"; }
+  game() { ph_ini "$config/Game.ini" /script/shootergame.shootergamemode "$1" "$2"; }
+  # Without an admin password it gets a random one, so nobody can guess it.
+  [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  ph_ini "$settings" SessionSettings SessionName "$SERVER_NAME"
+  ph_ini "$settings" /Script/Engine.GameSession MaxPlayers "$MAX_PLAYERS"
+  ph_ini "$settings" MessageOfTheDay Message "$MOTD"
+  server ServerPassword "$SERVER_PASSWORD"
+  server ServerAdminPassword "$ADMIN_PASSWORD"
+  server SpectatorPassword "$SPECTATOR_PASSWORD"
+  server ActiveMods "$(printf %s "$MODS" | tr -cd '0-9,')"
+  server 'ServerPVE' "$PVE"
+  server 'ServerHardcore' "$HARDCORE"
+  game 'bDisableFriendlyFire' "$FRIENDLY_FIRE"
+  server 'PreventOfflinePvP' "$OFFLINE_RAID_PROTECTION"
+  game 'MaxNumberOfPlayersInTribe' "$MAX_TRIBE_SIZE"
+  server 'PreventTribeAlliances' "$TRIBE_ALLIANCES"
+  server 'DifficultyOffset' "$DIFFICULTY_OFFSET"
+  if [ -n "$OFFICIAL_DIFFICULTY" ]; then server OverrideOfficialDifficulty "$OFFICIAL_DIFFICULTY"; else sed -i '/^OverrideOfficialDifficulty=/d' "$settings"; fi
+  server 'DayCycleSpeedScale' "$DAY_CYCLE_SPEED"
+  server 'DayTimeSpeedScale' "$DAY_SPEED"
+  server 'NightTimeSpeedScale' "$NIGHT_SPEED"
+  server 'AllowThirdPersonPlayer' "$THIRD_PERSON"
+  server 'ServerCrosshair' "$CROSSHAIR"
+  server 'ShowMapPlayerLocation' "$SHOW_MAP_LOCATION"
+  server 'ShowFloatingDamageText' "$FLOATING_DAMAGE_TEXT"
+  server 'globalVoiceChat' "$GLOBAL_VOICE_CHAT"
+  game 'bAllowUnlimitedRespecs' "$UNLIMITED_RESPECS"
+  server 'PlayerDamageMultiplier' "$PLAYER_DAMAGE"
+  server 'PlayerResistanceMultiplier' "$PLAYER_DAMAGE_TAKEN"
+  server 'PlayerCharacterFoodDrainMultiplier' "$PLAYER_FOOD_DRAIN"
+  server 'PlayerCharacterWaterDrainMultiplier' "$PLAYER_WATER_DRAIN"
+  server 'PlayerCharacterStaminaDrainMultiplier' "$PLAYER_STAMINA_DRAIN"
+  server 'PlayerCharacterHealthRecoveryMultiplier' "$PLAYER_HEALTH_RECOVERY"
+  game 'PerLevelStatsMultiplier_Player[7]' "$PLAYER_WEIGHT_PER_LEVEL"
+  server 'XPMultiplier' "$XP_RATE"
+  game 'KillXPMultiplier' "$KILL_XP_RATE"
+  game 'HarvestXPMultiplier' "$HARVEST_XP_RATE"
+  game 'CraftXPMultiplier' "$CRAFT_XP_RATE"
+  server 'TamingSpeedMultiplier' "$TAMING_SPEED"
+  server 'DinoCountMultiplier' "$DINO_COUNT"
+  server 'DinoDamageMultiplier' "$WILD_DINO_DAMAGE"
+  server 'TamedDinoDamageMultiplier' "$TAMED_DINO_DAMAGE"
+  server 'DinoResistanceMultiplier' "$WILD_DINO_DAMAGE_TAKEN"
+  server 'TamedDinoResistanceMultiplier' "$TAMED_DINO_DAMAGE_TAKEN"
+  game 'PerLevelStatsMultiplier_DinoTamed[7]' "$DINO_WEIGHT_PER_LEVEL"
+  game 'bAllowFlyerSpeedLeveling' "$FLYER_SPEED_LEVELING"
+  server 'AllowFlyerCarryPVE' "$FLYER_CARRY_PVE"
+  server 'MaxTamedDinos' "$MAX_TAMED_DINOS"
+  game 'MatingIntervalMultiplier' "$MATING_INTERVAL"
+  game 'EggHatchSpeedMultiplier' "$EGG_HATCH_SPEED"
+  game 'BabyMatureSpeedMultiplier' "$BABY_MATURE_SPEED"
+  game 'BabyCuddleIntervalMultiplier' "$CUDDLE_INTERVAL"
+  server 'HarvestAmountMultiplier' "$HARVEST_AMOUNT"
+  server 'ResourcesRespawnPeriodMultiplier' "$RESOURCE_RESPAWN"
+  server 'ItemStackSizeMultiplier' "$STACK_SIZE"
+  game 'GlobalSpoilingTimeMultiplier' "$SPOILING_TIME"
+  game 'CropGrowthSpeedMultiplier' "$CROP_GROWTH_SPEED"
+  game 'SupplyCrateLootQualityMultiplier' "$LOOT_QUALITY"
+  server 'AlwaysAllowStructurePickup' "$PICKUP_ALWAYS"
+  server 'StructureDamageMultiplier' "$STRUCTURE_DAMAGE"
+  server 'StructureResistanceMultiplier' "$STRUCTURE_DAMAGE_TAKEN"
+  server 'AllowCaveBuildingPvE' "$CAVE_BUILDING_PVE"
+  server 'DisableStructureDecayPVE' "$STRUCTURE_DECAY_PVE"
+  server 'TheMaxStructuresInRange' "$MAX_STRUCTURES_IN_RANGE"
+  server 'AutoSavePeriodMinutes' "$AUTOSAVE_MINUTES"
+  [ "$KICK_IDLE_SECONDS" = 0 ] || server KickIdlePlayersPeriod "$KICK_IDLE_SECONDS"
+  # The game opens more files than some systems allow by default.
+  ulimit -n "$(ulimit -Hn)" || true
+  chown -R "$UID:$GID" "$config"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub ARK Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: For the enablecheats command in the game's console. Leave empty to have no admins
+  - field: MAX_PLAYERS
+    default: 70
+    max: 200
+fields:
+  SPECTATOR_PASSWORD:
+    type: password
+    section: Server
+    description: For watching without playing
+  MOTD:
+    label: Welcome Message
+    section: Server
+  CROSSPLAY:
+    type: boolean
+    label: Epic Games Players Can Join
+    section: Server
+    default: false
+  BATTLEYE:
+    type: boolean
+    label: BattlEye Anti-Cheat
+    section: Server
+    default: true
+  MODS:
+    label: Steam Workshop Mods
+    section: Server
+    description: Mod IDs with commas between them, the first one has priority
+    placeholder: 731604991,1404697612
+  MAP:
+    section: World
+    description: Each map keeps its own world
+    enum: [TheIsland, TheCenter, ScorchedEarth_P, Ragnarok, Aberration_P, Extinction, Valguero_P, Genesis, CrystalIsles, Gen2, LostIsland, Fjordur, Aquatica]
+    enum_labels: {TheIsland: The Island, TheCenter: The Center, ScorchedEarth_P: Scorched Earth, Aberration_P: Aberration, Valguero_P: Valguero, Genesis: Genesis Part 1, CrystalIsles: Crystal Isles, Gen2: Genesis Part 2, LostIsland: Lost Island}
+    default: TheIsland
+  EVENT:
+    label: Seasonal Event
+    section: World
+    description: Keeps the event's creatures, items and decorations on until you change this
+    enum: [none, vday, Easter, Summer, FearEvolved, TurkeyTrial, WinterWonderland]
+    enum_labels: {none: None, vday: Valentine's Day, Summer: Summer Bash, FearEvolved: Fear Evolved (Halloween), TurkeyTrial: Turkey Trial, WinterWonderland: Winter Wonderland}
+    default: none
+  PVE:
+    type: boolean
+    label: PvE
+    section: Tribes and PvP
+    description: Players can't hurt each other or each other's buildings
+    default: false
+    true_value: "True"
+    false_value: "False"
+  HARDCORE:
+    type: boolean
+    label: Hardcore
+    section: Tribes and PvP
+    description: Players start again at level 1 when they die
+    default: false
+    true_value: "True"
+    false_value: "False"
+  FRIENDLY_FIRE:
+    type: boolean
+    label: Friendly Fire
+    section: Tribes and PvP
+    description: Members of a tribe can hurt each other. For PvP
+    default: true
+    true_value: "False"
+    false_value: "True"
+  OFFLINE_RAID_PROTECTION:
+    type: boolean
+    label: Offline Raid Protection
+    section: Tribes and PvP
+    description: Protects a tribe while none of its members are online
+    default: false
+    true_value: "True"
+    false_value: "False"
+  MAX_TRIBE_SIZE:
+    type: integer
+    label: Max Tribe Size
+    section: Tribes and PvP
+    description: 0 for no limit
+    default: 0
+    min: 0
+  TRIBE_ALLIANCES:
+    type: boolean
+    label: Tribe Alliances
+    section: Tribes and PvP
+    default: true
+    true_value: "False"
+    false_value: "True"
+  DIFFICULTY_OFFSET:
+    type: number
+    label: Difficulty
+    section: World
+    description: From 0 (easiest) to 1 (the full difficulty)
+    default: 1.0
+    min: 0
+    max: 1
+  OFFICIAL_DIFFICULTY:
+    type: number
+    label: Full Difficulty
+    section: World
+    description: Wild dinos go up to 30 times this level, so 5 gives level 150. Leave empty for the map's own
+    min: 0.1
+  DAY_CYCLE_SPEED:
+    type: number
+    label: Day and Night Cycle Speed
+    section: World
+    description: 2 makes days half as long
+    default: 1.0
+    min: 0
+  DAY_SPEED:
+    type: number
+    label: Daytime Speed
+    section: World
+    default: 1.0
+    min: 0
+  NIGHT_SPEED:
+    type: number
+    label: Nighttime Speed
+    section: World
+    description: Higher makes nights shorter
+    default: 1.0
+    min: 0
+  THIRD_PERSON:
+    type: boolean
+    label: Third Person View
+    section: Players
+    default: true
+    true_value: "True"
+    false_value: "False"
+  CROSSHAIR:
+    type: boolean
+    label: Crosshair
+    section: Players
+    default: true
+    true_value: "True"
+    false_value: "False"
+  SHOW_MAP_LOCATION:
+    type: boolean
+    label: Show Players Their Location on the Map
+    section: Players
+    default: true
+    true_value: "True"
+    false_value: "False"
+  FLOATING_DAMAGE_TEXT:
+    type: boolean
+    label: Floating Damage Numbers
+    section: Players
+    default: false
+    true_value: "True"
+    false_value: "False"
+  GLOBAL_VOICE_CHAT:
+    type: boolean
+    label: Global Voice Chat
+    section: Players
+    description: Everyone hears everyone, not only players nearby
+    default: false
+    true_value: "True"
+    false_value: "False"
+  UNLIMITED_RESPECS:
+    type: boolean
+    label: Unlimited Mindwipes
+    section: Players
+    description: Without a waiting time between them
+    default: false
+    true_value: "True"
+    false_value: "False"
+  PLAYER_DAMAGE:
+    type: number
+    label: Damage Dealt by Players
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Players
+    section: Players
+    description: Higher means players take more
+    default: 1.0
+    min: 0
+  PLAYER_FOOD_DRAIN:
+    type: number
+    label: Food Use
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_WATER_DRAIN:
+    type: number
+    label: Water Use
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_STAMINA_DRAIN:
+    type: number
+    label: Stamina Use
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_HEALTH_RECOVERY:
+    type: number
+    label: Health Recovery
+    section: Players
+    default: 1.0
+    min: 0
+  PLAYER_WEIGHT_PER_LEVEL:
+    type: number
+    label: Carry Weight Gained per Level
+    section: Players
+    default: 1.0
+    min: 0
+  XP_RATE:
+    type: number
+    label: XP Rate
+    section: Experience
+    default: 1.0
+    min: 0
+  KILL_XP_RATE:
+    type: number
+    label: XP From Kills
+    section: Experience
+    default: 1.0
+    min: 0
+  HARVEST_XP_RATE:
+    type: number
+    label: XP From Harvesting
+    section: Experience
+    default: 1.0
+    min: 0
+  CRAFT_XP_RATE:
+    type: number
+    label: XP From Crafting
+    section: Experience
+    default: 1.0
+    min: 0
+  TAMING_SPEED:
+    type: number
+    label: Taming Speed
+    section: Dinos
+    default: 1.0
+    min: 0
+  DINO_COUNT:
+    type: number
+    label: Number of Wild Dinos
+    section: Dinos
+    description: More of them need more memory
+    default: 1.0
+    min: 0
+  WILD_DINO_DAMAGE:
+    type: number
+    label: Damage Dealt by Wild Dinos
+    section: Dinos
+    default: 1.0
+    min: 0
+  TAMED_DINO_DAMAGE:
+    type: number
+    label: Damage Dealt by Tamed Dinos
+    section: Dinos
+    default: 1.0
+    min: 0
+  WILD_DINO_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Wild Dinos
+    section: Dinos
+    default: 1.0
+    min: 0
+  TAMED_DINO_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Tamed Dinos
+    section: Dinos
+    default: 1.0
+    min: 0
+  DINO_WEIGHT_PER_LEVEL:
+    type: number
+    label: Carry Weight Tamed Dinos Gain per Level
+    section: Dinos
+    default: 1.0
+    min: 0
+  FLYER_SPEED_LEVELING:
+    type: boolean
+    label: Flyers Can Level Up Speed
+    section: Dinos
+    default: false
+    true_value: "True"
+    false_value: "False"
+  FLYER_CARRY_PVE:
+    type: boolean
+    label: Flyers Can Pick Up Wild Dinos in PvE
+    section: Dinos
+    default: false
+    true_value: "True"
+    false_value: "False"
+  MAX_TAMED_DINOS:
+    type: integer
+    label: Max Tamed Dinos
+    section: Dinos
+    description: On the whole server
+    default: 5000
+    min: 1
+  MATING_INTERVAL:
+    type: number
+    label: Wait Between Matings
+    section: Breeding
+    description: Lower lets dinos mate again sooner
+    default: 1.0
+    min: 0
+  EGG_HATCH_SPEED:
+    type: number
+    label: Egg Hatch Speed
+    section: Breeding
+    default: 1.0
+    min: 0
+  BABY_MATURE_SPEED:
+    type: number
+    label: Baby Growth Speed
+    section: Breeding
+    default: 1.0
+    min: 0
+  CUDDLE_INTERVAL:
+    type: number
+    label: Wait Between Cuddles
+    section: Breeding
+    description: Lower it along with a faster baby growth, so imprinting still fits in
+    default: 1.0
+    min: 0
+  HARVEST_AMOUNT:
+    type: number
+    label: Harvest Amount
+    section: Harvesting and Items
+    default: 1.0
+    min: 0
+  RESOURCE_RESPAWN:
+    type: number
+    label: Resource Respawn Time
+    section: Harvesting and Items
+    description: Lower makes trees and rocks come back sooner
+    default: 1.0
+    min: 0
+  STACK_SIZE:
+    type: number
+    label: Stack Size
+    section: Harvesting and Items
+    default: 1.0
+    min: 0
+  SPOILING_TIME:
+    type: number
+    label: Spoiling Time
+    section: Harvesting and Items
+    description: Higher keeps food longer
+    default: 1.0
+    min: 0
+  CROP_GROWTH_SPEED:
+    type: number
+    label: Crop Growth Speed
+    section: Harvesting and Items
+    default: 1.0
+    min: 0
+  LOOT_QUALITY:
+    type: number
+    label: Supply Crate Loot Quality
+    section: Harvesting and Items
+    default: 1.0
+    min: 0
+  PICKUP_ALWAYS:
+    type: boolean
+    label: Always Allow Picking Up Structures
+    section: Structures
+    description: Otherwise only for 30 seconds after placing them
+    default: false
+    true_value: "True"
+    false_value: "False"
+  STRUCTURE_DAMAGE:
+    type: number
+    label: Damage Dealt by Structures
+    section: Structures
+    description: Such as turrets and spikes
+    default: 1.0
+    min: 0
+  STRUCTURE_DAMAGE_TAKEN:
+    type: number
+    label: Damage Taken by Structures
+    section: Structures
+    default: 1.0
+    min: 0
+  CAVE_BUILDING_PVE:
+    type: boolean
+    label: Building in Caves in PvE
+    section: Structures
+    default: false
+    true_value: "True"
+    false_value: "False"
+  STRUCTURE_DECAY_PVE:
+    type: boolean
+    label: Abandoned Structures Decay in PvE
+    section: Structures
+    default: true
+    true_value: "False"
+    false_value: "True"
+  MAX_STRUCTURES_IN_RANGE:
+    type: integer
+    label: Max Structures in One Area
+    section: Structures
+    default: 10500
+    min: 1
+  AUTOSAVE_MINUTES:
+    type: number
+    label: Autosave Interval (minutes)
+    section: Server
+    default: 15.0
+    min: 0
+  KICK_IDLE_SECONDS:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Server
+    description: 0 to never kick them
+    default: 0
+    min: 0

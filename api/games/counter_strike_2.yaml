@@ -1,0 +1,453 @@
+# The image writes server.cfg from its env vars at every start, but passes their values through sed
+# and eval, so only plain numbers are set that way. The rest is in two files that `setup` writes:
+# playhub_server.cfg, run at the end of server.cfg, and playhub_match.cfg, run after the game mode's own config.
+name: Counter-Strike 2
+category: Shooters
+note: >-
+  The first start downloads about 60 GB and needs about 75 GB of disk space. Players on the internet
+  can only join if the server has a free Steam login token
+image: joedwards32/cs2
+internal_port: 27015
+protocol: udp
+port_env: CS2_PORT
+data_path: /home/steam/cs2-dedicated
+status_query: a2s
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 100Gi
+# The image's own is "bash entry.sh". As the first process, bash would ignore being told to stop; timeout passes it on.
+entrypoint: [timeout, "0", bash, /home/steam/entry.sh]
+setup: |
+  cfg="$STEAMAPPDIR/game/csgo/cfg"
+  mkdir -p "$cfg"
+  # Nothing can escape a double quote in the game's config files.
+  text() { printf %s "$1" | tr '\r\n"' "  '"; }
+  number() { printf %s "$1" | grep -oE '[0-9]{6,}' | head -n 1; }
+
+  # Commands typed over the network are not offered, but an empty password would break the image's start command.
+  export CS2_RCONPW="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  export SRCDS_TOKEN="$(printf %s "$LOGIN_TOKEN" | tr -cd 'A-Za-z0-9')"
+  export CS2_HOST_WORKSHOP_MAP="$(number "$WORKSHOP_MAP")"
+  export CS2_HOST_WORKSHOP_COLLECTION="$(number "$WORKSHOP_COLLECTION")"
+
+  # Type and mode numbers are those in the game's gamemodes.txt.
+  map=de_inferno pool=mg_active
+  case "$GAME_MODE" in
+    casual) mode="0 0" ;;
+    wingman) mode="0 2" ;;
+    retakes) mode="0 5" ;;
+    rush) mode="0 6" map=rush_001 pool=mg_rush_001 ;;
+    armsrace) mode="1 0" map=ar_shoots pool=mg_armsrace ;;
+    deathmatch) mode="1 2" ;;
+    custom) mode="3 0" ;;
+    *) mode="0 1" ;;
+  esac
+  export CS2_GAMETYPE="${mode% *}" CS2_GAMEMODE="${mode#* }"
+  start_map="$(printf %s "$START_MAP" | tr -cd 'A-Za-z0-9_')"
+  export CS2_STARTMAP="${start_map:-$map}" CS2_MAPGROUP="${MAP_POOL:-$pool}"
+
+  {
+    echo "// Written by PlayHub at every start"
+    printf 'hostname "%s"\n' "$(text "$SERVER_NAME")"
+    printf 'sv_password "%s"\n' "$(text "$SERVER_PASSWORD")"
+  } > "$cfg/playhub_server.cfg"
+
+  # An empty setting is left out, so the game mode's own value stays.
+  set_to() { [ -z "$2" ] || printf '%s "%s"\n' "$1" "$(text "$2")"; }
+  {
+    echo "// Written by PlayHub at every start. Your own settings can go in gamemode_<mode>_server.cfg, below the line that runs this file"
+    set_to mp_endmatch_votenextmap "$MAP_VOTE"
+    set_to mp_maxrounds "$MAX_ROUNDS"
+    set_to mp_roundtime "$ROUND_MINUTES"
+    set_to mp_roundtime_defuse "$ROUND_MINUTES"
+    set_to mp_roundtime_hostage "$ROUND_MINUTES"
+    set_to mp_timelimit "$TIME_LIMIT"
+    set_to mp_warmuptime "$WARMUP_SECONDS"
+    set_to mp_freezetime "$FREEZE_SECONDS"
+    set_to mp_c4timer "$BOMB_SECONDS"
+    set_to mp_halftime "$SWITCH_SIDES"
+    set_to mp_match_can_clinch "$END_WHEN_DECIDED"
+    set_to mp_overtime_enable "$OVERTIME"
+    set_to mp_overtime_maxrounds "$OVERTIME_ROUNDS"
+    set_to mp_startmoney "$START_MONEY"
+    set_to mp_maxmoney "$MAX_MONEY"
+    set_to mp_buytime "$BUY_SECONDS"
+    set_to mp_buy_anywhere "$BUY_ANYWHERE"
+    set_to mp_free_armor "$FREE_ARMOR"
+    set_to mp_friendlyfire "$FRIENDLY_FIRE"
+    set_to mp_teammates_are_enemies "$EVERYONE_IS_ENEMY"
+    set_to mp_solid_teammates "$SOLID_TEAMMATES"
+    set_to mp_damage_headshot_only "$HEADSHOT_ONLY"
+    set_to mp_respawn_on_death_ct "$RESPAWN"
+    set_to mp_respawn_on_death_t "$RESPAWN"
+    set_to mp_death_drop_gun "$DROPPED_GUN"
+    set_to mp_drop_knife_enable "$DROP_KNIVES"
+    set_to mp_forcecamera "$SPECTATE_TEAM_ONLY"
+    set_to sv_autobunnyhopping "$BUNNY_HOPPING"
+    set_to sv_enablebunnyhopping "$BUNNY_HOPPING"
+    set_to sv_gravity "$GRAVITY"
+    set_to sv_infinite_ammo "$INFINITE_AMMO"
+    set_to bot_quota "$BOTS"
+    [ -z "$BOTS" ] || echo 'bot_quota_mode "fill"'
+    set_to bot_difficulty "$BOT_DIFFICULTY"
+    set_to bot_chatter "$BOT_CHATTER"
+    set_to mp_teamname_1 "$TEAM_NAME_1"
+    set_to mp_teamname_2 "$TEAM_NAME_2"
+    set_to mp_humanteam "$HUMAN_TEAM"
+    set_to mp_autoteambalance "$TEAM_BALANCE"
+    set_to mp_limitteams "$TEAM_DIFFERENCE"
+    set_to mp_autokick "$AUTO_KICK"
+    set_to sv_allow_votes "$ALLOW_VOTES"
+    set_to sv_kick_ban_duration "$KICK_BAN_MINUTES"
+    set_to sv_full_alltalk "$TALK_TO_ALL"
+    set_to sv_deadtalk "$DEAD_TALK"
+  } > "$cfg/playhub_match.cfg"
+  for name in competitive casual competitive2v2 armsrace deathmatch custom; do
+    ph_line "$cfg/gamemode_${name}_server.cfg" "exec playhub_match.cfg" "exec playhub_match.cfg"
+  done
+
+  # The image runs pre.sh after the game's update and after writing server.cfg. Retakes and Rush
+  # have no config file for the server's owner, so there the line goes in the game's own.
+  cat > "$STEAMAPPDIR/playhub.sh" <<'EOF'
+  # Written by PlayHub at every start
+  for ph_file in server gamemode_retakecasual gamemode_rush; do
+      ph_run="exec playhub_match.cfg"
+      [ "$ph_file" != server ] || ph_run="exec playhub_server.cfg"
+      ph_file="${STEAMAPPDIR}/game/csgo/cfg/$ph_file.cfg"
+      if [ -f "$ph_file" ] && ! grep -qxF "$ph_run" "$ph_file"; then printf '\n%s\n' "$ph_run" >> "$ph_file"; fi
+  done
+  EOF
+  ph_line "$STEAMAPPDIR/pre.sh" 'source "${STEAMAPPDIR}/playhub.sh"' 'source "${STEAMAPPDIR}/playhub.sh"'
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Counter-Strike 2 Server
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Double quotes can't be used
+  - field: MAX_PLAYERS
+    env: CS2_MAXPLAYERS
+    description: Bots count too. Competitive is made for 10 players, Wingman for 4 and Rush for 6
+    default: 10
+    max: 64
+fields:
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Players on the internet can't join without it. Free at steamcommunity.com/dev/managegameservers, for app 730. Use one per server
+
+  GAME_MODE:
+    section: Mode & Maps
+    description: Settings left empty below follow the mode
+    enum: [competitive, casual, wingman, deathmatch, armsrace, retakes, rush, custom]
+    enum_labels:
+      competitive: Competitive
+      casual: Casual
+      wingman: Wingman
+      deathmatch: Deathmatch
+      armsrace: Arms Race
+      retakes: Retakes
+      rush: Rush
+      custom: Custom
+    default: competitive
+  START_MAP:
+    label: First Map
+    section: Mode & Maps
+    description: For example de_dust2, de_mirage, de_nuke or cs_office. Leave empty for one that fits the mode
+    placeholder: de_inferno
+  MAP_POOL:
+    label: Maps to Play
+    section: Mode & Maps
+    description: Leave empty for those that fit the mode
+    enum: [mg_active, mg_casualalpha, mg_casualdelta, mg_casualsigma, mg_hostage, mg_armsrace]
+    enum_labels:
+      mg_active: Inferno, Train, Mirage, Nuke, Dust II, Overpass, Vertigo
+      mg_casualalpha: Inferno, Mirage, Dust II
+      mg_casualdelta: Anubis, Nuke, Cache, Vertigo
+      mg_casualsigma: Ancient at night, Train, Overpass
+      mg_hostage: Office, Italy
+      mg_armsrace: Arms Race maps
+  MAP_VOTE:
+    type: boolean
+    label: Vote for the Next Map
+    section: Mode & Maps
+    true_value: "1"
+    false_value: "0"
+    default: true
+  WORKSHOP_MAP:
+    section: Mode & Maps
+    description: Link or number of a Steam Workshop map. Used instead of the maps above
+    placeholder: "3070284539"
+  WORKSHOP_COLLECTION:
+    section: Mode & Maps
+    description: Link or number of a Steam Workshop collection of maps. Used instead of the maps above
+
+  MAX_ROUNDS:
+    type: integer
+    label: Rounds per Match
+    section: Match
+    description: 0 for no limit. Leave empty for the mode's own, 24 in Competitive
+    min: 0
+    max: 1000
+  ROUND_MINUTES:
+    type: number
+    label: Round Length (minutes)
+    section: Match
+    description: Leave empty for the mode's own, 1.92 in Competitive
+    min: 0.1
+    max: 60
+  TIME_LIMIT:
+    type: integer
+    label: Match Length (minutes)
+    section: Match
+    description: 0 for no limit. Leave empty for the mode's own
+    min: 0
+    max: 1440
+  WARMUP_SECONDS:
+    type: integer
+    label: Warmup (seconds)
+    section: Match
+    description: Leave empty for the mode's own
+    min: 5
+    max: 3600
+  FREEZE_SECONDS:
+    type: integer
+    label: Wait Before Each Round (seconds)
+    section: Match
+    description: Leave empty for the mode's own, 15 in Competitive
+    min: 0
+    max: 60
+  BOMB_SECONDS:
+    type: integer
+    label: Bomb Timer (seconds)
+    section: Match
+    default: 40
+    min: 10
+    max: 600
+  SWITCH_SIDES:
+    label: Switch Sides at Half-Time
+    section: Match
+    description: Leave empty for the mode's own
+    enum: &on_off ["1", "0"]
+    enum_labels: &on_off_labels {"1": "Yes", "0": "No"}
+  END_WHEN_DECIDED:
+    label: End Once a Team Can't Be Caught
+    section: Match
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  OVERTIME:
+    type: boolean
+    label: Overtime After a Tie
+    section: Match
+    true_value: "1"
+    false_value: "0"
+    default: false
+  OVERTIME_ROUNDS:
+    type: integer
+    label: Rounds of Overtime
+    section: Match
+    default: 6
+    min: 1
+    max: 100
+
+  START_MONEY:
+    type: integer
+    label: Starting Money
+    section: Money & Equipment
+    description: Leave empty for the mode's own, 800 in Competitive
+    min: 0
+    max: 65535
+  MAX_MONEY:
+    type: integer
+    label: Most Money
+    section: Money & Equipment
+    description: Leave empty for the mode's own, 16000 in Competitive
+    min: 0
+    max: 65535
+  BUY_SECONDS:
+    type: integer
+    label: Time to Buy (seconds)
+    section: Money & Equipment
+    description: Leave empty for the mode's own, 20 in Competitive
+    min: 0
+    max: 3600
+  BUY_ANYWHERE:
+    label: Buy Anywhere on the Map
+    section: Money & Equipment
+    description: Leave empty for the mode's own
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": "No", "1": Both teams, "2": Only Terrorists, "3": Only Counter-Terrorists}
+  FREE_ARMOR:
+    section: Money & Equipment
+    description: Leave empty for the mode's own
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": None, "1": Kevlar, "2": Kevlar and helmet}
+
+  FRIENDLY_FIRE:
+    section: Rules
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  EVERYONE_IS_ENEMY:
+    label: Everyone Against Everyone
+    section: Rules
+    description: Teammates count as enemies. Leave empty for the mode's own, yes in Deathmatch
+    enum: *on_off
+    enum_labels: *on_off_labels
+  SOLID_TEAMMATES:
+    label: Teammates Block Each Other
+    section: Rules
+    description: Leave empty for the mode's own
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": "No", "1": "Yes", "2": Only when standing on top}
+  HEADSHOT_ONLY:
+    type: boolean
+    label: Only Headshots Count
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  RESPAWN:
+    label: Respawn During the Round
+    section: Rules
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  DROPPED_GUN:
+    label: Gun Dropped on Death
+    section: Rules
+    description: Leave empty for the mode's own
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": None, "1": The best, "2": The one in hand, "3": Both}
+  DROP_KNIVES:
+    type: boolean
+    label: Players Can Drop Knives
+    section: Rules
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SPECTATE_TEAM_ONLY:
+    label: Dead Players Only Watch Their Team
+    section: Rules
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  BUNNY_HOPPING:
+    type: boolean
+    label: Automatic Bunny Hopping
+    section: Rules
+    description: Hold the jump key to keep jumping and gain speed
+    true_value: "1"
+    false_value: "0"
+    default: false
+  GRAVITY:
+    type: integer
+    section: Rules
+    default: 800
+    min: 1
+    max: 10000
+  CHEATS:
+    type: boolean
+    env: CS2_CHEATS
+    label: Allow Cheats
+    section: Rules
+    description: For practice. Every player can use cheat commands
+    true_value: "1"
+    false_value: "0"
+    default: false
+  INFINITE_AMMO:
+    section: Rules
+    description: May only work with cheats allowed. Leave empty for the mode's own
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": "No", "1": Never reload, "2": Reload as usual}
+
+  BOTS:
+    type: integer
+    label: Fill With Bots Up To
+    section: Bots
+    description: Bots leave as players join. 0 for no bots. Leave empty for the mode's own
+    min: 0
+    max: 64
+  BOT_DIFFICULTY:
+    label: Skill of Bots
+    section: Bots
+    description: Leave empty for the mode's own
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": Easy, "1": Normal, "2": Hard, "3": Expert}
+  BOT_CHATTER:
+    label: Bots Talk
+    section: Bots
+    description: Leave empty for the mode's own
+    enum: ["off", radio, minimal, normal]
+    enum_labels: {"off": Never, radio: Only radio messages, minimal: A little, normal: Normal}
+
+  TEAM_NAME_1:
+    label: Name of the First Team
+    section: Teams & Players
+  TEAM_NAME_2:
+    label: Name of the Second Team
+    section: Teams & Players
+  HUMAN_TEAM:
+    label: Team for Players
+    section: Teams & Players
+    description: Choose one side to play together against bots
+    enum: [any, CT, T]
+    enum_labels: {any: Players choose, CT: Counter-Terrorists, T: Terrorists}
+    default: any
+  TEAM_BALANCE:
+    label: Balance Teams Automatically
+    section: Teams & Players
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  TEAM_DIFFERENCE:
+    type: integer
+    label: Largest Difference Between Teams
+    section: Teams & Players
+    description: How many more players one team can have. 0 for no limit. Leave empty for the mode's own
+    min: 0
+    max: 30
+  AUTO_KICK:
+    type: boolean
+    label: Kick Idle Players and Team Killers
+    section: Teams & Players
+    true_value: "1"
+    false_value: "0"
+    default: true
+  ALLOW_VOTES:
+    label: Players Can Start Votes
+    section: Teams & Players
+    description: For example to kick a player. Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  KICK_BAN_MINUTES:
+    type: integer
+    label: Kicked Players Stay Out (minutes)
+    section: Teams & Players
+    default: 15
+    min: 0
+    max: 10080
+  TALK_TO_ALL:
+    type: boolean
+    label: Everyone Hears Everyone
+    section: Teams & Players
+    description: Voice chat also between teams and with spectators
+    true_value: "1"
+    false_value: "0"
+    default: false
+  DEAD_TALK:
+    label: The Dead Can Talk to the Living
+    section: Teams & Players
+    description: Leave empty for the mode's own
+    enum: *on_off
+    enum_labels: *on_off_labels
+  SLEEP_WHEN_EMPTY:
+    type: boolean
+    env: CS2_SERVER_HIBERNATE
+    label: Sleep When Empty
+    section: Teams & Players
+    description: Uses much less processor time while nobody plays, but has made some servers crash
+    true_value: "1"
+    false_value: "0"
+    default: false

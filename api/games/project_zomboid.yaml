@@ -1,0 +1,458 @@
+# The image installs the game into /project-zomboid at every start, which leaves
+# other files there alone, so the world and settings can live in the same volume.
+# SERVER_NAME is the image's name for the world's files, not what players see.
+# The game reads <name>.ini and <name>_SandboxVars.lua, then writes both back complete.
+name: Project Zomboid
+category: Survival & Sandbox
+note: The first start downloads about 2 GB (7.5 GB installed). Every start checks the game's files and updates them
+image: indifferentbroccoli/projectzomboid-server-docker
+internal_port: 16261
+protocol: udp
+port_env: DEFAULT_PORT
+ports:
+  - {name: direct, port: 16262, protocol: udp, env: UDP_PORT}
+data_path: /project-zomboid
+status_query: a2s
+env:
+  PUID: "1000"
+  PGID: "1000"
+  CONFIG_DIR: /project-zomboid/playhub-config
+  SERVER_NAME: playhub
+  # Java's heap. The game's native code and Java itself need the rest of memory_limit.
+  MEMORY_XMX_GB: "6"
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 10Gi
+  storage: 20Gi
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  random() { head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+  # The image's stop script saves the world over RCON, which is off without a password.
+  export RCON_PASSWORD="$(random)"
+  export ADMIN_PASSWORD="${OWNER_PASSWORD:-$(random)}"
+
+  cfg="$CONFIG_DIR/Server/$SERVER_NAME.ini"
+  ini() { ph_line "$cfg" "$1" "$1=$(printf %s "$2" | tr '\r\n' '  ')"; }
+  ini UPnP false
+  ini PublicName "$PUBLIC_NAME"
+  ini PublicDescription "$SERVER_DESCRIPTION"
+  ini Password "$SERVER_PASSWORD"
+  ini Public "$PUBLIC"
+  ini Open "$OPEN"
+  [ -z "$WELCOME_MESSAGE" ] || ini ServerWelcomeMessage "$WELCOME_MESSAGE"
+  ini PauseEmpty "$PAUSE_EMPTY"
+  ini VoiceEnable "$VOICE_CHAT"
+  ini AnnounceDeath "$ANNOUNCE_DEATH"
+  ini MapRemotePlayerVisibility "$PLAYERS_ON_MAP"
+  ini PVP "$PVP"
+  ini SafetySystem "$PVP_SAFETY"
+  ini NoFire "$NO_FIRE"
+  ini SleepAllowed "$SLEEP_ALLOWED"
+  ini SleepNeeded "$SLEEP_NEEDED"
+  ini PlayerSafehouse "$PLAYER_SAFEHOUSES"
+  ini SafehouseAllowRespawn "$SAFEHOUSE_RESPAWN"
+  ini SafeHouseRemovalTime "$SAFEHOUSE_REMOVAL_HOURS"
+  ini SpawnItems "$SPAWN_ITEMS"
+  ini WorkshopItems "$WORKSHOP_ITEMS"
+  ini Mods "$MODS"
+  ini Map "$MAP"
+  [ -z "$WORLD_SEED" ] || ini Seed "$WORLD_SEED"
+
+  # The population and respawn numbers belong to each choice in the game's own settings screen.
+  case "$ZOMBIE_COUNT" in
+    1) population=2.5 ;; 2) population=1.6 ;; 3) population=1.2 ;; 4) population=0.65 ;; 5) population=0.15 ;; *) population=0.0 ;;
+  esac
+  case "$ZOMBIE_RESPAWN" in
+    1) hours=16.0 unseen=6.0 share=0.5 ;; 2) hours=72.0 unseen=16.0 share=0.1 ;;
+    3) hours=216.0 unseen=48.0 share=0.05 ;; *) hours=0.0 unseen=0.0 share=0.0 ;;
+  esac
+  # The file is a Lua script, so lines at its end change the table above them.
+  lua="$CONFIG_DIR/Server/${SERVER_NAME}_SandboxVars.lua"
+  [ -s "$lua" ] || echo 'SandboxVars = { VERSION = 6 }' > "$lua"
+  sed -i '/^-- PlayHub: start$/,/^-- PlayHub: end$/d' "$lua"
+  cat >> "$lua" <<EOF
+  -- PlayHub: start
+  local s = SandboxVars
+  s.Map = s.Map or {}
+  s.ZombieLore = s.ZombieLore or {}
+  s.ZombieConfig = s.ZombieConfig or {}
+  s.MultiplierConfig = s.MultiplierConfig or {}
+  s.DayLength = $DAY_LENGTH
+  s.StartMonth = $START_MONTH
+  s.StartTime = $START_TIME
+  s.TimeSinceApo = $MONTHS_SINCE_APOCALYPSE
+  s.WaterShutModifier = $WATER_SHUTOFF_DAYS
+  s.ElecShutModifier = $POWER_SHUTOFF_DAYS
+  s.Temperature = $TEMPERATURE
+  s.Rain = $RAIN
+  s.Helicopter = $HELICOPTER
+  s.Map.AllowMiniMap = $MINIMAP
+  s.Zombies = $ZOMBIE_COUNT
+  s.ZombieConfig.PopulationMultiplier = $population
+  s.ZombieRespawn = $ZOMBIE_RESPAWN
+  s.ZombieConfig.RespawnHours = $hours
+  s.ZombieConfig.RespawnUnseenHours = $unseen
+  s.ZombieConfig.RespawnMultiplier = $share
+  s.Distribution = $ZOMBIE_DISTRIBUTION
+  s.ZombieLore.Speed = $ZOMBIE_SPEED
+  s.ZombieLore.SprinterPercentage = $ZOMBIE_SPRINTERS
+  s.ZombieLore.Strength = $ZOMBIE_STRENGTH
+  s.ZombieLore.Toughness = $ZOMBIE_TOUGHNESS
+  s.ZombieLore.Transmission = $INFECTION
+  s.FoodLootNew = $LOOT_FOOD
+  s.CannedFoodLootNew = $LOOT_CANNED_FOOD
+  s.WeaponLootNew = $LOOT_MELEE
+  s.RangedWeaponLootNew = $LOOT_GUNS
+  s.AmmoLootNew = $LOOT_AMMO
+  s.MedicalLootNew = $LOOT_MEDICAL
+  s.ToolLootNew = $LOOT_TOOLS
+  s.HoursForLootRespawn = $LOOT_RESPAWN_HOURS
+  s.CarSpawnRate = $VEHICLES
+  s.FuelStationGasInfinite = $INFINITE_GAS
+  s.MultiplierConfig.Global = $XP_RATE
+  s.MultiplierConfig.GlobalToggle = true
+  s.CharacterFreePoints = $FREE_TRAIT_POINTS
+  s.StarterKit = $STARTER_KIT
+  s.StatsDecrease = $STATS_DECREASE
+  s.FarmingSpeedNew = $FARMING_SPEED
+  -- PlayHub: end
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    env: PUBLIC_NAME
+    default: PlayHub Zomboid Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    env: OWNER_PASSWORD
+    description: Log in to the server as user "admin" with it. Leave empty for a random one
+  - field: MAX_PLAYERS
+    description: More than 32 needs a strong machine
+    default: 32
+    max: 100
+fields:
+  PUBLIC:
+    type: boolean
+    label: Show in Server Browser
+    section: Access & Chat
+    default: false
+  WHITELIST:
+    type: boolean
+    label: Whitelist Only
+    section: Access & Chat
+    description: Only players an admin made an account for can join
+    env: OPEN
+    true_value: "false"
+    false_value: "true"
+    default: false
+  WELCOME_MESSAGE:
+    section: Access & Chat
+    description: Shown in the chat on joining. <LINE> starts a new line. Leave empty to keep the current one
+  VOICE_CHAT:
+    type: boolean
+    section: Access & Chat
+    default: true
+  ANNOUNCE_DEATH:
+    type: boolean
+    label: Announce Deaths
+    section: Access & Chat
+    default: false
+  PLAYERS_ON_MAP:
+    type: integer
+    label: Show Other Players on the Map
+    section: Access & Chat
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Nobody, 2: Friends, 3: Friends and nearby players, 4: Everyone}
+    default: 1
+  PVP:
+    type: boolean
+    label: PvP
+    section: Rules
+    default: true
+  PVP_SAFETY:
+    type: boolean
+    label: PvP Is Opt-In
+    section: Rules
+    description: Players turn PvP on for themselves. When off, everyone can always hurt each other
+    default: true
+  PAUSE_EMPTY:
+    type: boolean
+    label: Pause When Empty
+    section: Rules
+    default: true
+  SLEEP_ALLOWED:
+    type: boolean
+    label: Allow Sleeping
+    section: Rules
+    default: false
+  SLEEP_NEEDED:
+    type: boolean
+    label: Players Need Sleep
+    section: Rules
+    description: Only with sleeping allowed
+    default: false
+  NO_FIRE:
+    type: boolean
+    label: Disable Fire
+    section: Rules
+    description: Campfires still work
+    default: false
+  PLAYER_SAFEHOUSES:
+    type: boolean
+    label: Players Can Claim Safehouses
+    section: Rules
+    default: false
+  SAFEHOUSE_RESPAWN:
+    type: boolean
+    label: Respawn in Safehouse
+    section: Rules
+    default: false
+  SAFEHOUSE_REMOVAL_HOURS:
+    type: integer
+    label: Lose Unvisited Safehouse After (real hours)
+    section: Rules
+    default: 144
+    min: 0
+    max: 100000
+  DAY_LENGTH:
+    type: integer
+    section: World
+    description: Real time one day in the game takes
+    enum: [1, 2, 3, 4, 5, 6, 7, 9, 11, 15, 27]
+    enum_labels: {1: 15 minutes, 2: 30 minutes, 3: 1 hour, 4: 1.5 hours, 5: 2 hours, 6: 3 hours, 7: 4 hours, 9: 6 hours, 11: 8 hours, 15: 12 hours, 27: Real time}
+    default: 4
+  START_MONTH:
+    type: integer
+    section: World
+    description: Only for a new world
+    enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    enum_labels: {1: January, 2: February, 3: March, 4: April, 5: May, 6: June, 7: July, 8: August, 9: September, 10: October, 11: November, 12: December}
+    default: 7
+  START_TIME:
+    type: integer
+    section: World
+    description: Only for a new world
+    enum: [9, 1, 2, 3, 4, 5, 6, 7, 8]
+    enum_labels: {1: 7 AM, 2: 9 AM, 3: 12 PM, 4: 2 PM, 5: 5 PM, 6: 9 PM, 7: 12 AM, 8: 2 AM, 9: 5 AM}
+    default: 2
+  MONTHS_SINCE_APOCALYPSE:
+    type: integer
+    section: World
+    description: How overgrown the world is and how much food has spoiled at the start
+    enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    enum_labels: {1: "0", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "10", 12: "11", 13: "12"}
+    default: 1
+  WATER_SHUTOFF_DAYS:
+    type: integer
+    label: Water Stops After (days)
+    section: World
+    description: "-1 for right away, 2147483647 for never"
+    default: 14
+    min: -1
+    max: 2147483647
+  POWER_SHUTOFF_DAYS:
+    type: integer
+    label: Power Stops After (days)
+    section: World
+    description: "-1 for right away, 2147483647 for never"
+    default: 14
+    min: -1
+    max: 2147483647
+  TEMPERATURE:
+    type: integer
+    section: World
+    enum: [1, 2, 3, 4, 5]
+    enum_labels: {1: Very cold, 2: Cold, 3: Normal, 4: Hot, 5: Very hot}
+    default: 3
+  RAIN:
+    type: integer
+    section: World
+    enum: [1, 2, 3, 4, 5]
+    enum_labels: {1: Very dry, 2: Dry, 3: Normal, 4: Rainy, 5: Very rainy}
+    default: 3
+  HELICOPTER:
+    type: integer
+    label: Helicopter Event
+    section: World
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Never, 2: Once, 3: Sometimes, 4: Often}
+    default: 2
+  MINIMAP:
+    type: boolean
+    label: Allow Mini-Map
+    section: World
+    default: false
+  WORLD_SEED:
+    section: World
+    description: Only for a new world. Leave empty for a random one
+  ZOMBIE_COUNT:
+    type: integer
+    section: Zombies
+    enum: [6, 5, 4, 3, 2, 1]
+    enum_labels: {1: Insane, 2: Very high, 3: High, 4: Normal, 5: Low, 6: None}
+    default: 4
+  ZOMBIE_RESPAWN:
+    type: integer
+    section: Zombies
+    enum: [4, 3, 2, 1]
+    enum_labels: {1: High, 2: Normal, 3: Low, 4: None}
+    default: 4
+  ZOMBIE_DISTRIBUTION:
+    type: integer
+    section: Zombies
+    enum: [1, 2]
+    enum_labels: {1: Mostly in towns, 2: Uniform}
+    default: 1
+  ZOMBIE_SPEED:
+    type: integer
+    section: Zombies
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Sprinters, 2: Fast shamblers, 3: Shamblers, 4: Random}
+    default: 4
+  ZOMBIE_SPRINTERS:
+    type: integer
+    label: Sprinters (%)
+    section: Zombies
+    description: How many zombies sprint when the speed is random
+    default: 0
+    min: 0
+    max: 100
+  ZOMBIE_STRENGTH:
+    type: integer
+    section: Zombies
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Superhuman, 2: Normal, 3: Weak, 4: Random}
+    default: 2
+  ZOMBIE_TOUGHNESS:
+    type: integer
+    section: Zombies
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Tough, 2: Normal, 3: Fragile, 4: Random}
+    default: 4
+  INFECTION:
+    type: integer
+    label: Infection Spreads By
+    section: Zombies
+    enum: [1, 2, 3, 4]
+    enum_labels: {1: Blood and saliva, 2: Saliva only, 3: Everyone is infected, 4: No infection}
+    default: 1
+  LOOT_FOOD:
+    type: number
+    label: Fresh Food
+    section: Loot & Vehicles
+    description: "Amount of loot: 0 is none, 1 normal, 4 the most"
+    default: 0.8
+    min: 0
+    max: 4
+  LOOT_CANNED_FOOD:
+    type: number
+    label: Canned Food
+    section: Loot & Vehicles
+    default: 0.6
+    min: 0
+    max: 4
+  LOOT_MELEE:
+    type: number
+    label: Melee Weapons
+    section: Loot & Vehicles
+    default: 0.6
+    min: 0
+    max: 4
+  LOOT_GUNS:
+    type: number
+    label: Guns
+    section: Loot & Vehicles
+    default: 1.2
+    min: 0
+    max: 4
+  LOOT_AMMO:
+    type: number
+    label: Ammo
+    section: Loot & Vehicles
+    default: 0.6
+    min: 0
+    max: 4
+  LOOT_MEDICAL:
+    type: number
+    label: Medical Supplies
+    section: Loot & Vehicles
+    default: 0.6
+    min: 0
+    max: 4
+  LOOT_TOOLS:
+    type: number
+    label: Tools
+    section: Loot & Vehicles
+    default: 0.6
+    min: 0
+    max: 4
+  LOOT_RESPAWN_HOURS:
+    type: integer
+    label: Loot Respawns After (game hours)
+    section: Loot & Vehicles
+    description: 0 for never
+    default: 0
+    min: 0
+    max: 100000
+  VEHICLES:
+    type: integer
+    section: Loot & Vehicles
+    enum: [1, 2, 3, 4, 5]
+    enum_labels: {1: None, 2: Very few, 3: Few, 4: Normal, 5: Many}
+    default: 3
+  INFINITE_GAS:
+    type: boolean
+    label: Gas Pumps Never Run Out
+    section: Loot & Vehicles
+    default: false
+  XP_RATE:
+    type: number
+    label: XP Multiplier
+    section: Characters
+    default: 1.0
+    min: 0
+    max: 1000
+  FREE_TRAIT_POINTS:
+    type: integer
+    section: Characters
+    default: 0
+    min: -100
+    max: 100
+  STARTER_KIT:
+    type: boolean
+    section: Characters
+    description: New characters get chips, water, a small backpack, a baseball bat and a hammer
+    default: false
+  SPAWN_ITEMS:
+    label: Extra Starting Items
+    section: Characters
+    description: Item types separated by commas
+    placeholder: Base.Axe,Base.Bag_BigHikingBag
+  STATS_DECREASE:
+    type: integer
+    label: Hunger, Thirst and Tiredness
+    section: Characters
+    enum: [1, 2, 3, 4, 5]
+    enum_labels: {1: Very fast, 2: Fast, 3: Normal, 4: Slow, 5: Very slow}
+    default: 3
+  FARMING_SPEED:
+    type: number
+    section: Characters
+    default: 1.0
+    min: 0.1
+    max: 100
+  WORKSHOP_ITEMS:
+    label: Workshop Item IDs
+    section: Mods
+    description: Steam Workshop items to download, separated by semicolons
+    placeholder: 514427485;513111049
+  MODS:
+    label: Mod IDs
+    section: Mods
+    description: The mods in them to load, separated by semicolons. Each Workshop page lists its Mod ID
+  MAP:
+    label: Map Folders
+    section: Mods
+    description: For map mods, put their map folder first, separated by semicolons
+    default: Muldraugh, KY

@@ -1,0 +1,220 @@
+# LinuxGSM installs the game into /data. fof/cfg/fofserver.cfg is run at every map start; it gets one line that
+# runs playhub.cfg, which is written again at every start. A setting left empty isn't in there, so the game decides.
+# The game has no way to write a " inside a value, so those are removed. The names of the settings are from the
+# game's own server library.
+name: "Fistful of Frags"
+category: Shooters
+note: The first start downloads about 1.3 GB
+image: ghcr.io/gameservermanagers/gameserver:fof
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 512Mi
+  memory_limit: 2Gi
+  storage: 10Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^A-Za-z0-9_-]/}"
+    case "${GAME_MODE}" in
+        2) ph_map="${ph_map:-tp_yosemite}" ;;
+        5) ph_map="${ph_map:-vs_desert}" ;;
+        6) ph_map="${ph_map:-cm_forest}" ;;
+    esac
+    defaultmap="${ph_map:-fof_depot}"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  game=/data/serverfiles/fof
+  dir=$game/cfg
+  # LinuxGSM's file has "maxplayers 16", which would undo the start option.
+  [ ! -f "$dir/fofserver.cfg" ] || sed -i '/^maxplayers /d' "$dir/fofserver.cfg"
+  ph_line "$dir/fofserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  fof() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # Only if it was filled in.
+  own() { [ -z "$2" ] || fof "$1" "$2"; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_-')
+  # The game comes with a list of maps for most modes. Break Bad and Elimination use those of Shootout.
+  case "$GAME_MODE" in 2) list=mapcycle_tp.txt ;; 5) list=mapcycle_vs.txt ;; 6) list=mapcycle_cm.txt ;; *) list=mapcycle.txt ;; esac
+  [ -n "$maps" ] || maps=$(tr -d '\r' < "$game/$list" | grep -v '^//' | sed '/^ *$/d')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$game/mapcycle_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in fofserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      fof rcon_password ""
+      if [ -n "$maps" ]; then fof mapcyclefile mapcycle_playhub.txt; else fof mapcyclefile mapcycle.txt; fi
+      fof hostname "$SERVER_NAME"
+      fof sv_password "$SERVER_PASSWORD"
+      fof sv_contact "$CONTACT"
+      fof fof_sv_currentmode "$GAME_MODE"
+      fof mp_teamplay "$TEAMS"
+      fof fof_sv_maxteams "$TEAM_COUNT"
+      fof mp_friendlyfire "$FRIENDLY_FIRE"
+      fof fof_sv_classic_shootout "$CLASSIC_SHOOTOUT"
+      fof fof_sv_headshots_only "$HEADSHOTS_ONLY"
+      fof fof_sv_ghost_town "$GHOST_TOWN"
+      fof fof_sv_bot_dynamicjoin "$BOTS"
+      fof fof_sv_bot_slotpct "$BOTS_SHARE"
+      fof fof_bot_skill "$BOT_SKILL"
+      fof mp_timelimit "$TIME_LIMIT"
+      fof sv_voiceenable "$VOICE_CHAT"
+      fof sv_alltalk "$ALL_TALK"
+      fof mp_forcecamera "$SPECTATE"
+      fof fof_sv_votekickallowed "$VOTE_KICK"
+      own fof_sv_maxidle_secs "$IDLE_SECONDS"
+      own fof_sv_max_ping "$MAX_PING"
+      fof sv_cheats "$CHEATS"
+      fof sv_allowdownload "$ALLOW_DOWNLOAD"
+      fof sv_downloadurl "$DOWNLOAD_URL"
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Fistful of Frags Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 20
+    max: 24
+fields:
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Shootout maps begin with fof_, Teamplay with tp_, Versus with vs_ and Co-op with cm_. Leave empty for a map that fits the mode
+    placeholder: fof_depot
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas. Leave empty for the usual maps of the mode
+  GAME_MODE:
+    label: Game Mode
+    section: Game
+    enum: ["1", "2", "3", "4", "5", "6"]
+    enum_labels: {"1": Shootout, "2": Teamplay, "3": Break Bad, "4": Elimination, "5": Versus, "6": Co-op}
+    default: "1"
+  TEAMS: &switch
+    type: boolean
+    label: Teams
+    section: Game
+    description: Off means everyone for themselves in Shootout
+    true_value: "1"
+    false_value: "0"
+    default: false
+  TEAM_COUNT:
+    label: Number of Teams
+    section: Game
+    description: Only for Shootout with teams
+    enum: ["2", "3", "4"]
+    enum_labels: {"2": 2, "3": 3, "4": 4}
+    default: "4"
+  FRIENDLY_FIRE:
+    <<: *switch
+    label: Friendly Fire
+    section: Game
+    description: Players can hurt their teammates
+    default: false
+  CLASSIC_SHOOTOUT:
+    <<: *switch
+    label: Classic Shootout
+    section: Game
+    description: The game's older rules
+    default: false
+  HEADSHOTS_ONLY:
+    <<: *switch
+    label: Only Headshots Count
+    section: Game
+    description: Other hits do nothing
+    default: false
+  GHOST_TOWN:
+    <<: *switch
+    label: Ghost Town
+    section: Game
+    description: The game's Halloween mode
+    default: false
+  BOTS:
+    <<: *switch
+    label: Bots
+    section: Bots
+    description: They join when there are few players, and leave when people come
+    default: false
+  BOTS_SHARE:
+    type: number
+    label: Slots Filled with Bots
+    section: Bots
+    description: Share of all slots, from 0 to 1
+    default: 0.2
+    min: 0
+    max: 1
+  BOT_SKILL:
+    label: Bot Skill
+    section: Bots
+    enum: ["5", "0", "1", "2", "3", "4"]
+    enum_labels: {"5": Mixed, "0": Very easy, "1": Easy, "2": Normal, "3": Hard, "4": Very hard}
+    default: "5"
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: 0 for no limit
+    default: 15
+    min: 0
+    max: 10000
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    description: Players can talk to each other
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear Everyone
+    section: Players
+    description: Otherwise only your own team
+    default: false
+  SPECTATE:
+    label: Dead Players Can Watch
+    section: Players
+    enum: ["0", "1", "2"]
+    enum_labels: {"0": Everyone, "1": Only the own team, "2": Nobody}
+    default: "0"
+  VOTE_KICK:
+    <<: *switch
+    label: Vote to Kick
+    section: Players
+    description: Players can vote someone out
+    default: true
+  IDLE_SECONDS:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Players
+    description: Leave empty for the game's own
+    min: 0
+    max: 86400
+  MAX_PING:
+    type: integer
+    label: Highest Ping
+    section: Players
+    description: Players with a slower connection are kicked. Leave empty for the game's own
+    min: 0
+    max: 10000
+  CHEATS:
+    <<: *switch
+    label: Allow Cheats
+    section: Players
+    description: Lets everyone use cheat commands
+    default: false
+  ALLOW_DOWNLOAD:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the fof folder, for faster downloads of custom maps
+    placeholder: http://example.com/fof/

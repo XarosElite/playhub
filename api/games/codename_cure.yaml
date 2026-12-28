@@ -1,0 +1,198 @@
+# LinuxGSM installs the game into /data. cure/cfg/ccserver.cfg is run at every map start; it gets one line that
+# runs playhub.cfg, which is written again at every start. A setting left empty isn't in there, so the game decides.
+# The game has no way to write a " inside a value, so those are removed. The names of the settings are from the
+# game's own server library.
+name: "Codename CURE"
+category: Shooters
+note: The first start downloads about 3.5 GB
+image: ghcr.io/gameservermanagers/gameserver:cc
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 768Mi
+  memory_limit: 3Gi
+  storage: 15Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    ph_map="${START_MAP//[^A-Za-z0-9_-]/}"
+    defaultmap="${ph_map:-cbe_bunker}"
+    maxplayers="${MAX_PLAYERS}"
+setup: |
+  game=/data/serverfiles/cure
+  dir=$game/cfg
+  ph_line "$dir/ccserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  cure() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # Only if it was filled in.
+  own() { [ -z "$2" ] || cure "$1" "$2"; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_-')
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$game/mapcycle_playhub.txt"
+  # The file has the part of a Steam ID that comes after U:1:.
+  { echo "//Written by PlayHub at every start."; for id in $(names "$ADMINS" 0-9); do
+      [ "${#id}" -lt 17 ] || id=$((id - 76561197960265728)); echo "$id"; done; } > "$dir/adminlist.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in ccserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      cure rcon_password ""
+      if [ -n "$maps" ]; then cure mapcyclefile mapcycle_playhub.txt; else cure mapcyclefile mapcycle.txt; fi
+      cure hostname "$SERVER_NAME"
+      cure sv_password "$SERVER_PASSWORD"
+      cure sv_contact "$CONTACT"
+      cure sv_difficulty "$DIFFICULTY"
+      cure mp_friendlyfire "$FRIENDLY_FIRE"
+      cure bot_quota "$BOTS"
+      cure bot_fillslots "$BOTS_FILL"
+      own mp_timelimit "$TIME_LIMIT"
+      own sv_map_retries "$MAP_RETRIES"
+      own sv_map_retries_surv "$SURVIVAL_RETRIES"
+      cure sv_voiceenable "$VOICE_CHAT"
+      cure sv_alltalk "$ALL_TALK"
+      cure sv_allowvotekick "$VOTE_KICK"
+      cure sv_allowvotemap "$VOTE_MAP"
+      cure sv_allowvotediff "$VOTE_DIFFICULTY"
+      cure sv_kickbantime "$KICK_BAN_MINUTES"
+      cure sv_autokick_strikes "$TEAM_HITS"
+      cure sv_cheats "$CHEATS"
+      cure sv_allowdownload "$ALLOW_DOWNLOAD"
+      cure sv_downloadurl "$DOWNLOAD_URL"
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Codename CURE Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 6
+    max: 6
+fields:
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  ADMINS:
+    label: Admin Steam IDs
+    description: 64-bit Steam IDs separated by commas
+    placeholder: "76561198000000000"
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Bomb Escape maps begin with cbe_, Survival with csv_ and player against player with cpvp_, for example cbe_bunker or csv_house
+    placeholder: cbe_bunker
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas. Leave empty for the game's own rotation
+  DIFFICULTY:
+    section: Game
+    enum: ["0", "1", "2", "3"]
+    enum_labels: {"0": Casual, "1": Normal, "2": Hard, "3": Insane}
+    default: "1"
+  FRIENDLY_FIRE: &switch
+    type: boolean
+    label: Friendly Fire
+    section: Game
+    description: Players can hurt their teammates
+    true_value: "1"
+    false_value: "0"
+    default: false
+  BOTS:
+    type: integer
+    label: Bots
+    section: Bots
+    description: How many bots help the players
+    default: 3
+    min: 0
+    max: 5
+  BOTS_FILL:
+    <<: *switch
+    label: Fill All Slots with Bots
+    section: Bots
+    description: Bots take every place that is free
+    default: false
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    description: Leave empty for the game's own, 0 for no limit
+    min: 0
+    max: 10000
+  MAP_RETRIES:
+    type: integer
+    label: Tries per Map
+    section: Maps
+    description: How often a lost map starts again before the next one. Leave empty for the game's own
+    min: 0
+    max: 1000
+  SURVIVAL_RETRIES:
+    type: integer
+    label: Tries per Survival Map
+    section: Maps
+    description: The same for survival maps. Leave empty for the game's own
+    min: 0
+    max: 1000
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    description: Players can talk to each other
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear Everyone
+    section: Players
+    description: Otherwise only your own team
+    default: true
+  VOTE_KICK:
+    <<: *switch
+    label: Vote to Kick
+    section: Players
+    description: Players can vote someone out
+    default: true
+  VOTE_MAP:
+    <<: *switch
+    label: Vote for a Map
+    section: Players
+    description: Players can vote to change the map
+    default: true
+  VOTE_DIFFICULTY:
+    <<: *switch
+    label: Vote for the Difficulty
+    section: Players
+    description: Players can vote to change it
+    default: true
+  KICK_BAN_MINUTES:
+    type: integer
+    label: Ban After a Kick Vote (minutes)
+    section: Players
+    description: -1 for no ban, 0 for a ban without end
+    default: 5
+    min: -1
+    max: 100000
+  TEAM_HITS:
+    type: integer
+    label: Friendly Hits Before a Kick
+    section: Players
+    description: With friendly fire, players who hit teammates this often are kicked
+    default: 10
+    min: 5
+    max: 30
+  CHEATS:
+    <<: *switch
+    label: Allow Cheats
+    section: Players
+    description: Lets everyone use cheat commands
+    default: false
+  ALLOW_DOWNLOAD:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the cure folder, for faster downloads of custom maps
+    placeholder: http://example.com/cure/

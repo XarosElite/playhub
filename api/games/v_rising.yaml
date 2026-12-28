@@ -1,0 +1,521 @@
+# The server only exists for Windows; the image runs it with Wine. The game loads
+# its own defaults first and then the files in data/Settings, which only need the
+# settings that differ. All settings, by the developers:
+# https://github.com/StunlockStudios/vrising-dedicated-server-instructions
+name: V Rising
+category: Survival & Sandbox
+note: Needs 4 GB of memory or more. The first start installs about 2 GB and takes several minutes.
+image: indifferentbroccoli/vrising-server-docker:latest
+internal_port: 9876
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 9877, protocol: udp, env: QUERY_PORT}
+data_path: /data/server-files
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 10Gi
+  storage: 10Gi
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  settings="$SERVER_DIR/data/Settings"
+  mkdir -p "$settings"
+  # The image keeps the log of every start.
+  ls -t "$SERVER_DIR"/logs/VRisingServer-*.log 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f "$old"; done
+
+  # The image stops the game with a countdown of a minute, longer than it gets before it is killed.
+  # Ctrl+C makes the game save and quit at once. The image looks for rcon-cli in PATH.
+  mkdir -p /tmp/playhub-bin
+  cat > /tmp/playhub-bin/rcon-cli <<'EOF'
+  #!/bin/sh
+  case "$*" in *shutdown*) ;; *) exec /usr/bin/rcon-cli "$@" ;; esac
+  echo "PlayHub: saving the world and stopping"
+  pkill -INT '^VRisingServer' || exit 1
+  for i in $(seq 45); do
+      pgrep '^VRisingServer' > /dev/null || exit 0
+      sleep 1
+  done
+  exit 1
+  EOF
+  chmod +x /tmp/playhub-bin/rcon-cli
+  export PATH="/tmp/playhub-bin:$PATH"
+
+  # It is a directory name.
+  SAVE_NAME="$(printf %s "$SAVE_NAME" | tr -cd 'A-Za-z0-9_ -' | sed 's/^[ -]*//; s/ *$//')"
+  export SAVE_NAME="${SAVE_NAME:-world1}"
+
+  # merge FILE FILTER: adds what the jq FILTER gives to FILE, and keeps everything else in it.
+  merge() {
+      jq -e 'type == "object"' "$1" > /dev/null 2>&1 || {
+          [ ! -s "$1" ] || { echo "PlayHub: $1 is not valid JSON, keeping it as $1.invalid"; mv "$1" "$1.invalid"; }
+          echo '{}' > "$1"
+      }
+      jq "def n(\$k): env[\$k] | tonumber; def b(\$k): env[\$k] == \"true\"; . * ($2)" "$1" > "$1.playhub" && mv "$1.playhub" "$1"
+  }
+  # The image itself sets the ports, the number of players and a random RCON password.
+  merge "$settings/ServerHostSettings.json" '{
+    Name: env.SERVER_NAME,
+    Description: (env.SERVER_DESCRIPTION // ""),
+    Password: (env.SERVER_PASSWORD // ""),
+    SaveName: env.SAVE_NAME,
+    ListOnSteam: b("LIST_SERVER"),
+    ListOnEOS: b("LIST_SERVER"),
+    Secure: b("VAC_ENABLED"),
+    ServerFps: n("SERVER_FPS"),
+    AutoSaveInterval: n("AUTOSAVE_INTERVAL"),
+    AutoSaveCount: n("AUTOSAVE_COUNT"),
+    ResetDaysInterval: n("RESET_DAYS"),
+    Rcon: {BindAddress: "127.0.0.1"}
+  }'
+  # The numbers per difficulty are from the game's GameDifficultyPresets. Loading such a preset
+  # could replace the multipliers chosen here, so they are multiplied instead.
+  merge "$settings/ServerGameSettings.json" '
+    def x($k; $factor): n($k) * $factor * 1000 | round / 1000;
+    def hours: {StartHour: n("RAID_START_HOUR"), StartMinute: 0, EndHour: n("RAID_END_HOUR"), EndMinute: 0};
+    def weekend: {StartHour: n("WEEKEND_RAID_START_HOUR"), StartMinute: 0, EndHour: n("WEEKEND_RAID_END_HOUR"), EndMinute: 0};
+    {
+      Relaxed: {id: 0, sun: 0.75, drain: 0.75, power: 0.7, boss_health: 0.8, boss_power: 0.6, boss_level: 0, loot: 1, wear: 1},
+      Normal: {id: 1, sun: 1, drain: 1, power: 1, boss_health: 1, boss_power: 1, boss_level: 0, loot: 1, wear: 1},
+      Brutal: {id: 2, sun: 1, drain: 1, power: 1.4, boss_health: 1.25, boss_power: 1.7, boss_level: 3, loot: 1.25, wear: 0.5}
+    }[env.DIFFICULTY] as $d | {
+      GameModeType: env.GAME_MODE,
+      GameDifficulty: $d.id,
+      ClanSize: n("CLAN_SIZE"),
+      AllowGlobalChat: b("GLOBAL_CHAT"),
+      TeleportBoundItems: b("TELEPORT_ITEMS"),
+      AllWaypointsUnlocked: b("ALL_WAYPOINTS"),
+      GameTimeModifiers: {
+        DayDurationInSeconds: n("DAY_LENGTH"),
+        DayStartHour: n("DAY_START_HOUR"),
+        DayEndHour: n("DAY_END_HOUR")
+      },
+      PlayerDamageMode: env.PLAYER_DAMAGE,
+      CastleDamageMode: env.CASTLE_DAMAGE,
+      CastleHeartDamageMode: env.CASTLE_HEART_DAMAGE,
+      SiegeWeaponHealth: env.SIEGE_HEALTH,
+      PvPProtectionMode: env.PVP_PROTECTION,
+      DeathContainerPermission: env.DEATH_LOOT,
+      CanLootEnemyContainers: b("LOOT_ENEMY_CONTAINERS"),
+      RelicSpawnType: env.SOUL_SHARDS,
+      PlayerInteractionSettings: {
+        TimeZone: env.RAID_TIME_ZONE,
+        VSPlayerWeekdayTime: hours,
+        VSPlayerWeekendTime: weekend,
+        VSCastleWeekdayTime: hours,
+        VSCastleWeekendTime: weekend
+      },
+      MaterialYieldModifier_Global: n("YIELD_RATE"),
+      DropTableModifier_General: x("LOOT_RATE"; $d.loot),
+      BloodEssenceYieldModifier: n("BLOOD_ESSENCE_RATE"),
+      InventoryStacksModifier: n("STACK_SIZE"),
+      BuildCostModifier: n("BUILD_COST"),
+      RecipeCostModifier: n("RECIPE_COST"),
+      CraftRateModifier: n("CRAFT_SPEED"),
+      RefinementCostModifier: n("REFINEMENT_COST"),
+      RefinementRateModifier: n("REFINEMENT_SPEED"),
+      ServantConvertRateModifier: n("SERVANT_SPEED"),
+      DurabilityDrainModifier: x("DURABILITY_LOSS"; $d.wear),
+      BloodDrainModifier: x("BLOOD_DRAIN"; $d.drain),
+      SunDamageModifier: x("SUN_DAMAGE"; $d.sun),
+      VampireStatModifiers: {
+        MaxHealthModifier: n("PLAYER_HEALTH"),
+        PhysicalPowerModifier: n("PLAYER_PHYSICAL_POWER"),
+        SpellPowerModifier: n("PLAYER_SPELL_POWER")
+      },
+      UnitStatModifiers_Global: {
+        MaxHealthModifier: n("ENEMY_HEALTH"),
+        PowerModifier: x("ENEMY_POWER"; $d.power)
+      },
+      UnitStatModifiers_VBlood: {
+        MaxHealthModifier: x("BOSS_HEALTH"; $d.boss_health),
+        PowerModifier: x("BOSS_POWER"; $d.boss_power),
+        LevelIncrease: $d.boss_level
+      },
+      CastleStatModifiers_Global: {
+        CastleLimit: n("CASTLE_LIMIT")
+      },
+      CastleDecayRateModifier: n("CASTLE_DECAY"),
+      CastleBloodEssenceDrainModifier: n("CASTLE_ESSENCE_DRAIN"),
+      CastleRelocationEnabled: b("CASTLE_RELOCATION")
+    }'
+  {
+    echo "# Written by PlayHub at every start. One SteamID64 per line."
+    printf '%s\n' "${ADMIN_IDS:-}" | grep -oE '[0-9]{17}'
+  } > "$settings/adminlist.txt"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub V Rising Server
+  - field: SERVER_DESCRIPTION
+    description: Shown in the server list and in the chat when someone joins
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 40
+    max: 128
+fields:
+  ADMIN_IDS:
+    label: Admins
+    description: SteamID64 numbers (17 digits), separated by commas. They become admin with adminauth in the game's console
+  LIST_SERVER:
+    type: boolean
+    label: Show in Server List
+    section: Server
+    description: Turned off, players can only join by address
+    default: true
+  VAC_ENABLED:
+    type: boolean
+    label: Steam Anti-Cheat (VAC)
+    section: Server
+    default: true
+  SERVER_FPS:
+    type: integer
+    label: Server Frame Rate
+    section: Server
+    description: Higher reacts faster but needs more CPU
+    default: 30
+    min: 10
+    max: 60
+  AUTOSAVE_INTERVAL:
+    type: integer
+    label: Autosave Interval (seconds)
+    section: Server
+    default: 120
+    min: 30
+    max: 3600
+  AUTOSAVE_COUNT:
+    type: integer
+    label: Autosaves to Keep
+    section: Server
+    default: 20
+    min: 1
+    max: 200
+  SAVE_NAME:
+    label: World Name
+    section: World
+    description: Letters, numbers, spaces, - and _. A new name starts a new world. The others are kept
+    default: world1
+  RESET_DAYS:
+    type: integer
+    label: Start Over Every (days)
+    section: World
+    description: Starts a new world after this many days, at the next start of the server. 0 for never
+    default: 0
+    min: 0
+    max: 365
+  GAME_MODE:
+    label: Game Mode
+    section: World
+    description: In PvE players can't hurt each other
+    enum: [PvP, PvE]
+    default: PvP
+  DIFFICULTY:
+    label: Difficulty
+    section: World
+    description: Changes the strength of enemies and bosses. The multipliers below come on top
+    enum: [Relaxed, Normal, Brutal]
+    default: Normal
+  CLAN_SIZE:
+    type: integer
+    label: Max Clan Size
+    section: World
+    default: 4
+    min: 1
+    max: 10
+  GLOBAL_CHAT:
+    type: boolean
+    label: Global Chat
+    section: World
+    default: true
+  TELEPORT_ITEMS:
+    type: boolean
+    label: Block Teleporting With Resources
+    section: World
+    description: Waygates can't be used while carrying resources
+    default: true
+  ALL_WAYPOINTS:
+    type: boolean
+    label: All Waygates Unlocked
+    section: World
+    default: false
+  DAY_LENGTH:
+    type: integer
+    label: Day Length (seconds)
+    section: World
+    description: Real time for a whole day and night
+    default: 1080
+    min: 60
+    max: 86400
+  DAY_START_HOUR:
+    type: integer
+    label: Sunrise (hour)
+    section: World
+    description: In game time
+    default: 9
+    min: 0
+    max: 23
+  DAY_END_HOUR:
+    type: integer
+    label: Sunset (hour)
+    section: World
+    description: In game time
+    default: 17
+    min: 0
+    max: 23
+  PLAYER_DAMAGE:
+    label: Players Can Be Attacked
+    section: Player vs Player
+    description: For PvP
+    enum: [Always, TimeRestricted]
+    enum_labels: {TimeRestricted: During raid hours}
+    default: Always
+  CASTLE_DAMAGE:
+    label: Castles Can Be Attacked
+    section: Player vs Player
+    description: For PvP
+    enum: [Never, Always, TimeRestricted]
+    enum_labels: {TimeRestricted: During raid hours}
+    default: Never
+  CASTLE_HEART_DAMAGE:
+    label: Castle Hearts
+    section: Player vs Player
+    enum: [CanBeDestroyedOnlyWhenDecaying, CanBeDestroyedByPlayers, CanBeSeizedOrDestroyedByPlayers]
+    enum_labels: {CanBeDestroyedOnlyWhenDecaying: Can be destroyed when decaying, CanBeDestroyedByPlayers: Can be destroyed, CanBeSeizedOrDestroyedByPlayers: Can be destroyed or taken over}
+    default: CanBeDestroyedByPlayers
+  SIEGE_HEALTH:
+    label: Siege Golem Health
+    section: Player vs Player
+    enum: [VeryLow, Low, Normal, High, VeryHigh]
+    enum_labels: {VeryLow: Very low, VeryHigh: Very high}
+    default: Normal
+  PVP_PROTECTION:
+    label: Protection of New Players
+    section: Player vs Player
+    description: How long new players can't be attacked
+    enum: [Disabled, VeryShort, Short, Medium, Long]
+    enum_labels: {VeryShort: Very short}
+    default: Medium
+  DEATH_LOOT:
+    label: Who Can Loot the Dead
+    section: Player vs Player
+    enum: [Anyone, ClanMembers, OnlySelf]
+    enum_labels: {ClanMembers: Their clan, OnlySelf: Only themselves}
+    default: Anyone
+  LOOT_ENEMY_CONTAINERS:
+    type: boolean
+    label: Loot Containers of Other Clans
+    section: Player vs Player
+    default: true
+  SOUL_SHARDS:
+    label: Soul Shards
+    section: Player vs Player
+    enum: [Unique, Plentiful]
+    enum_labels: {Unique: One of each, Plentiful: Several of each}
+    default: Unique
+  RAID_TIME_ZONE:
+    label: Time Zone of Raid Hours
+    section: Player vs Player
+    enum: [UTC, PST, EST, CET, CST]
+    default: UTC
+  RAID_START_HOUR:
+    type: integer
+    label: Raid Hours Start
+    section: Player vs Player
+    default: 20
+    min: 0
+    max: 23
+  RAID_END_HOUR:
+    type: integer
+    label: Raid Hours End
+    section: Player vs Player
+    default: 22
+    min: 0
+    max: 23
+  WEEKEND_RAID_START_HOUR:
+    type: integer
+    label: Weekend Raid Hours Start
+    section: Player vs Player
+    default: 20
+    min: 0
+    max: 23
+  WEEKEND_RAID_END_HOUR:
+    type: integer
+    label: Weekend Raid Hours End
+    section: Player vs Player
+    default: 22
+    min: 0
+    max: 23
+  YIELD_RATE:
+    type: number
+    label: Gathering
+    section: Multipliers
+    description: Resources from trees, rocks and plants
+    default: 1
+    min: 0.25
+    max: 5
+  LOOT_RATE:
+    type: number
+    label: Loot
+    section: Multipliers
+    description: Items dropped by enemies
+    default: 1
+    min: 0.25
+    max: 5
+  BLOOD_ESSENCE_RATE:
+    type: number
+    label: Blood Essence
+    section: Multipliers
+    description: Blood essence from enemies
+    default: 1
+    min: 0.25
+    max: 5
+  STACK_SIZE:
+    type: number
+    label: Stack Size
+    section: Multipliers
+    default: 1
+    min: 0.5
+    max: 5
+  BUILD_COST:
+    type: number
+    label: Building Cost
+    section: Multipliers
+    default: 1
+    min: 0
+    max: 5
+  RECIPE_COST:
+    type: number
+    label: Crafting Cost
+    section: Multipliers
+    default: 1
+    min: 0
+    max: 5
+  CRAFT_SPEED:
+    type: number
+    label: Crafting Speed
+    section: Multipliers
+    default: 1
+    min: 0.25
+    max: 100
+  REFINEMENT_COST:
+    type: number
+    label: Refining Cost
+    section: Multipliers
+    default: 1
+    min: 0
+    max: 5
+  REFINEMENT_SPEED:
+    type: number
+    label: Refining Speed
+    section: Multipliers
+    default: 1
+    min: 0.25
+    max: 100
+  SERVANT_SPEED:
+    type: number
+    label: Servant Conversion Speed
+    section: Multipliers
+    default: 1
+    min: 0.25
+    max: 100
+  DURABILITY_LOSS:
+    type: number
+    label: Wear of Equipment
+    section: Multipliers
+    default: 1
+    min: 0
+    max: 5
+  BLOOD_DRAIN:
+    type: number
+    label: Blood Consumption
+    section: Multipliers
+    description: How fast vampires use up their blood
+    default: 1
+    min: 0
+    max: 5
+  SUN_DAMAGE:
+    type: number
+    label: Sun Damage
+    section: Multipliers
+    default: 1
+    min: 0
+    max: 5
+  PLAYER_HEALTH:
+    type: number
+    label: Vampire Health
+    section: Vampires and Enemies
+    default: 1
+    min: 0.25
+    max: 5
+  PLAYER_PHYSICAL_POWER:
+    type: number
+    label: Vampire Physical Power
+    section: Vampires and Enemies
+    default: 1
+    min: 0.25
+    max: 5
+  PLAYER_SPELL_POWER:
+    type: number
+    label: Vampire Spell Power
+    section: Vampires and Enemies
+    default: 1
+    min: 0.25
+    max: 5
+  ENEMY_HEALTH:
+    type: number
+    label: Enemy Health
+    section: Vampires and Enemies
+    default: 1
+    min: 0.25
+    max: 5
+  ENEMY_POWER:
+    type: number
+    label: Enemy Power
+    section: Vampires and Enemies
+    default: 1
+    min: 0.25
+    max: 5
+  BOSS_HEALTH:
+    type: number
+    label: Boss Health
+    section: Vampires and Enemies
+    description: V Blood carriers
+    default: 1
+    min: 0.25
+    max: 5
+  BOSS_POWER:
+    type: number
+    label: Boss Power
+    section: Vampires and Enemies
+    description: V Blood carriers
+    default: 1
+    min: 0.25
+    max: 5
+  CASTLE_LIMIT:
+    type: integer
+    label: Castles per Player
+    section: Castles
+    default: 2
+    min: 1
+    max: 5
+  CASTLE_DECAY:
+    type: number
+    label: Castle Decay Speed
+    section: Castles
+    description: 0 for no decay
+    default: 1
+    min: 0
+    max: 5
+  CASTLE_ESSENCE_DRAIN:
+    type: number
+    label: Castle Blood Essence Consumption
+    section: Castles
+    default: 1
+    min: 0
+    max: 5
+  CASTLE_RELOCATION:
+    type: boolean
+    label: Castles Can Be Moved
+    section: Castles
+    default: true

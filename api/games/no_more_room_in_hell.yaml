@@ -1,0 +1,258 @@
+# LinuxGSM installs the game into /data. nmrih/cfg/nmrihserver.cfg is run at every map start; it gets one line that
+# runs playhub.cfg, which is written again at every start. A setting left empty isn't in there, so the game or its
+# difficulty decides. The game has no way to write a " inside a value, so those are removed. The names of the
+# settings are from the game's own server library: many guides name some that no longer exist, like mp_maxrounds.
+name: No More Room in Hell
+category: Shooters
+note: The first start downloads about 3.5 GB. This is the first game, not No More Room in Hell 2
+image: ghcr.io/gameservermanagers/gameserver:nmrih
+internal_port: 27015
+protocol: udp
+port_env: GAME_PORT
+status_query: a2s
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 3Gi
+  storage: 15Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    defaultmap="${START_MAP//[^A-Za-z0-9_\/.-]/}"
+    maxplayers="${MAX_PLAYERS}"
+    gslt="${LOGIN_TOKEN//[^A-Za-z0-9]/}"
+setup: |
+  dir=/data/serverfiles/nmrih/cfg
+  ph_line "$dir/nmrihserver.cfg" "exec playhub.cfg" "exec playhub.cfg"
+  nm() { printf '%s "%s"\n' "$1" "$(printf %s "$2" | tr -d '"\r\n')"; }
+  # Only if it was filled in.
+  own() { [ -z "$2" ] || nm "$1" "$2"; }
+  names() { printf '%s\n' "$1" | tr -s ', \t\r\n' '\n' | tr -cd "\n$2" | sed '/^$/d'; }
+  maps=$(names "$MAP_CYCLE" 'A-Za-z0-9_/.-')
+  if [ -z "$maps" ] && [ "$MAP_TYPE" != all ]; then
+      maps=$(tr -d '\r' < "$dir/mapcycle_default.txt" | grep "^${MAP_TYPE}_")
+  fi
+  [ -z "$maps" ] || printf '%s\n' "$maps" > "$dir/mapcycle_playhub.txt"
+  # The game ignores messages over 2048 bytes.
+  [ -z "$MOTD" ] || printf '%s\n' "$MOTD" | head -c 2000 > "$dir/motd_playhub.txt"
+  {
+      echo "// Written by PlayHub at every start. Put your own settings in nmrihserver.cfg, below its exec line."
+      # LinuxGSM makes one up, but remote commands need a TCP port that isn't open. Empty turns them off.
+      nm rcon_password ""
+      # A missing mapcycle.txt means the game's own mapcycle_default.txt.
+      if [ -n "$maps" ]; then nm mapcyclefile mapcycle_playhub.txt; else nm mapcyclefile mapcycle.txt; fi
+      if [ -n "$MOTD" ]; then
+          nm motdfile motd_playhub.txt
+          nm motdfile_text motd_playhub.txt
+      else
+          nm motdfile motd.txt
+          nm motdfile_text motd_text.txt
+      fi
+      nm hostname "$SERVER_NAME"
+      nm sv_password "$SERVER_PASSWORD"
+      nm sv_contact "$CONTACT"
+      nm sv_difficulty "$DIFFICULTY"
+      nm sv_realism "$REALISM"
+      nm sv_hardcore_survival "$HARDCORE_SURVIVAL"
+      nm mp_friendlyfire "$FRIENDLY_FIRE"
+      own sv_friendly_fire_factor "$FRIENDLY_FIRE_DAMAGE"
+      nm sv_infinite_ammo "$INFINITE_AMMO"
+      nm mp_timelimit "$TIME_LIMIT"
+      own sv_max_runner_chance "$RUNNER_CHANCE"
+      own sv_zombie_health "$ZOMBIE_HEALTH"
+      own sv_infection_chance "$INFECTION_CHANCE"
+      own sv_barricade_health "$BARRICADE_HEALTH"
+      own sv_respawn_initial_token_count_objective "$RESPAWNS_OBJECTIVE"
+      own sv_respawn_initial_token_count_survival "$RESPAWNS_SURVIVAL"
+      own sv_wave_cooldown "$WAVE_PAUSE"
+      nm sv_alltalk "$ALL_TALK"
+      nm sv_voiceenable "$VOICE_CHAT"
+      nm sv_idle_autokick_enabled "$IDLE_KICK"
+      own sv_idle_autokick_time "$IDLE_SECONDS"
+      nm sv_vote_issue_kick_allowed "$VOTE_KICK"
+      nm sv_vote_issue_changelevel_allowed "$VOTE_MAP"
+      nm sv_vote_issue_changedifficulty_allowed "$VOTE_DIFFICULTY"
+      nm sv_cheats "$CHEATS"
+      nm sv_allowdownload "$ALLOW_DOWNLOAD"
+      nm sv_downloadurl "$DOWNLOAD_URL"
+      names "$WORKSHOP_MAPS" 0-9 | sed 's/^/workshop_download /'
+  } > "$dir/playhub.cfg"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub No More Room in Hell Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 8
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join, up to 2000 characters. Leave empty for the game's own
+  CONTACT:
+    label: Contact Address
+    description: Shown to players who ask the server for its details
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional, from steamcommunity.com/dev/managegameservers with app ID 224260. Keeps the server in favorites when its address changes
+
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: Objective maps begin with nmo_ and survival maps with nms_, for example nmo_broadway, nmo_chinatown, nms_flooded or nms_midwest
+    default: nmo_broadway
+  MAP_TYPE:
+    label: Maps to Play
+    section: Maps
+    enum: [all, nmo, nms]
+    enum_labels: {all: All, nmo: Objective maps, nms: Survival maps}
+    default: all
+  MAP_CYCLE:
+    label: Map Rotation
+    section: Maps
+    description: Map names separated by commas, instead of the choice above
+  WORKSHOP_MAPS:
+    label: Workshop Maps to Download
+    section: Maps
+    description: Steam Workshop numbers separated by commas
+  TIME_LIMIT:
+    type: integer
+    label: Time per Map (minutes)
+    section: Maps
+    default: 45
+    min: 1
+    max: 10000
+
+  DIFFICULTY:
+    section: Difficulty
+    enum: [casual, classic, nightmare]
+    enum_labels: {casual: Casual, classic: Classic, nightmare: Nightmare}
+    default: classic
+  REALISM: &switch
+    type: boolean
+    label: Realism
+    section: Difficulty
+    description: Only headshots hurt zombies, but they always kill
+    true_value: "1"
+    false_value: "0"
+    default: false
+  HARDCORE_SURVIVAL:
+    <<: *switch
+    label: Hardcore Survival
+    description: A harder version of survival maps
+  FRIENDLY_FIRE:
+    <<: *switch
+    label: Friendly Fire
+    description: Players can hurt each other
+  FRIENDLY_FIRE_DAMAGE: &share
+    type: number
+    label: Friendly Fire Damage
+    section: Difficulty
+    description: Share of the normal damage, from 0 to 1. Leave empty for the game's own
+    min: 0
+    max: 1
+  INFINITE_AMMO:
+    <<: *switch
+    label: Endless Ammo
+    description: Players never run out
+  RUNNER_CHANCE:
+    <<: *share
+    label: Most Runners
+    description: Highest share of zombies that run, from 0 to 1. Leave empty for the game's own
+  ZOMBIE_HEALTH:
+    type: integer
+    label: Zombie Health
+    section: Difficulty
+    description: Leave empty for the game's own
+    min: 1
+    max: 100000
+  INFECTION_CHANCE:
+    <<: *share
+    label: Infection Chance
+    description: How likely a bite infects a player, from 0 to 1. Leave empty for the game's own
+  BARRICADE_HEALTH:
+    type: integer
+    label: Barricade Strength
+    section: Difficulty
+    description: Health of boards nailed to doors and windows. Leave empty for the game's own
+    min: 1
+    max: 100000
+  RESPAWNS_OBJECTIVE:
+    type: integer
+    label: Respawns at the Start on Objective Maps
+    section: Difficulty
+    description: How often each player can come back. Leave empty for the game's own
+    min: 0
+    max: 1000
+  RESPAWNS_SURVIVAL:
+    type: integer
+    label: Respawns at the Start on Survival Maps
+    section: Difficulty
+    description: How often each player can come back. Leave empty for the game's own
+    min: 0
+    max: 1000
+  WAVE_PAUSE:
+    type: integer
+    label: Pause Between Waves (seconds)
+    section: Difficulty
+    description: On survival maps. Leave empty for the game's own
+    min: 0
+    max: 3600
+
+  VOICE_CHAT:
+    <<: *switch
+    label: Voice Chat
+    section: Players
+    description: Players can talk to each other
+    default: true
+  ALL_TALK:
+    <<: *switch
+    label: Hear Everyone Everywhere
+    section: Players
+    description: Otherwise only players nearby
+  IDLE_KICK:
+    <<: *switch
+    label: Kick Idle Players
+    section: Players
+    description: Makes room for others
+  IDLE_SECONDS:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Players
+    description: Leave empty for the game's own
+    min: 30
+    max: 86400
+  VOTE_KICK:
+    <<: *switch
+    label: Vote to Kick
+    section: Players
+    description: Players can vote someone out
+    default: true
+  VOTE_MAP:
+    <<: *switch
+    label: Vote for a Map
+    section: Players
+    description: Players can vote to change the map
+    default: true
+  VOTE_DIFFICULTY:
+    <<: *switch
+    label: Vote for the Difficulty
+    section: Players
+    description: Players can vote to change it
+    default: true
+  CHEATS:
+    <<: *switch
+    label: Allow Cheats
+    section: Players
+    description: Turns off achievements
+  ALLOW_DOWNLOAD:
+    <<: *switch
+    label: Send Custom Maps to Players
+    section: Players
+    description: If they don't have them
+    default: true
+  DOWNLOAD_URL:
+    label: Fast Download Address
+    section: Players
+    description: Web address of a copy of the nmrih folder, for faster downloads of custom maps
+    placeholder: http://example.com/nmrih/

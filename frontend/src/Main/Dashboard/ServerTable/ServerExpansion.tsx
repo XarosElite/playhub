@@ -9,6 +9,7 @@ import CopyAddress from "../../../Shared/Components/CopyAddress";
 import RelativeTime from "../../../Shared/Components/RelativeTime";
 import AnimatedNumber from "../../../Shared/Components/AnimatedNumber";
 import { formatMemory, hasUsage, serverAddress, serverPath } from "../../Server/serverUtils";
+import { protocolLabel } from "../../../Shared/Util";
 import { isBusy, isRunning, useServerActions } from "../../Server/useServerActions";
 
 import classes from './ServerTable.module.scss';
@@ -40,7 +41,7 @@ const ServerExpansion: React.FC<{ server: TopLevelServerType; host: string }> = 
                 </Alert>
             )}
             <SimpleGrid cols={{ base: 2, sm: 3, xl: 6 }} spacing="lg">
-                <Detail label={`Address · ${server.Protocol.toUpperCase()}`}>
+                <Detail label={`Address · ${protocolLabel(server.Protocol)}`}>
                     <CopyAddress address={serverAddress(server, host)} />
                 </Detail>
                 <Detail label="Players">

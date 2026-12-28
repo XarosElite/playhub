@@ -9,6 +9,7 @@ and keeps its data in /data, like the real games). Only touches containers and
 volumes named playhub-itest-*, and removes them afterwards.
 """
 import os
+import time
 import uuid
 
 import docker
@@ -58,7 +59,17 @@ def name(real_docker, monkeypatch, add_server):
         pass
 
 
+def wait_until_up(container):
+    """A process still starting up misses the signal to stop, and Docker then waits out the whole stop timeout."""
+    for _ in range(120):
+        if container.exec_run(["redis-cli", "ping"])[0] == 0:
+            return
+        time.sleep(0.5)
+    pytest.fail("the stand-in game server didn't come up")
+
+
 def write_marker(container, content="world-save-1"):
+    wait_until_up(container)
     exit_code, _ = container.exec_run(["sh", "-c", f"echo {content} > /data/marker"])
     assert exit_code == 0
 
@@ -115,10 +126,12 @@ def test_full_lifecycle_keeps_the_world(real_docker, name, server_row):
     assert container.status == "running"
     assert read_marker(container) == "world-save-1"
 
+    wait_until_up(container)
     jobs.restart_server(SID, name)
     container.reload()
     assert container.status == "running"
 
+    wait_until_up(container)
     jobs.recreate_server(SID, name, spec({"PLAYHUB": "2"}))
     new = real_docker.containers.get(name)
     assert new.id != container.id

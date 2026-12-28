@@ -45,7 +45,7 @@ export function filterServers(servers: TopLevelServerType[], filters: ServerFilt
         if (filters.games.length && !filters.games.includes(server.GameType)) return false;
         if (filters.status !== 'all' && STATUS_GROUP[server.State] !== filters.status) return false;
         if (query) {
-            const haystack = [server.Name, server.GameType, server.Owner.name, server.Owner.email, String(server.Ports.primary_port)];
+            const haystack = [server.Name, server.GameType, server.GameName, server.Owner.name, server.Owner.email, String(server.Ports.primary_port)];
             if (!haystack.some(text => text?.toLowerCase().includes(query))) return false;
         }
         return true;
@@ -60,7 +60,7 @@ export type SortKey = 'Name' | 'GameType' | 'State' | 'Players' | 'Resources' | 
 
 const SORT_VALUE: Record<SortKey, (s: TopLevelServerType) => string | number> = {
     Name: s => s.Name.toLowerCase(),
-    GameType: s => s.GameType,
+    GameType: s => s.GameName.toLowerCase(),
     State: s => STATE_ORDER[s.State] ?? 9,
     Players: s => s.Live?.players?.online ?? -1,
     // By CPU; servers without CPU numbers come after those, by memory.

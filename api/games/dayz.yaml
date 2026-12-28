@@ -1,0 +1,477 @@
+# The server (app 223350) refuses an anonymous Steam login. An account without DayZ gets the server, but not
+# its mpmissions folder or Workshop mods. The missions are then taken from Bohemia's own GitHub repository.
+# Settings are in cfg/dayzserver.server.cfg and in the files of the chosen map's mission.
+name: DayZ
+category: Survival & Sandbox
+note: Needs the login of a Steam account with Steam Guard turned off. For Workshop mods that account must own DayZ. Better use a second account than your own. Check the login before you create the server, as Steam blocks repeated failed logins. Downloads about 2.5 GB at the first start
+image: ghcr.io/gameservermanagers/gameserver:dayz
+internal_port: 2302
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 2303, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 8Gi
+  storage: 25Gi
+env:
+  UPDATE_ON_START: "false"  # setup does it, as an update can replace the mission files that hold settings
+  UPDATE_CHECK: "0"  # no Steam login every hour
+linuxgsm:
+  config: |
+    steamuser="${STEAM_USER}"
+    steampass="${STEAM_PASSWORD}"
+    port="${GAME_PORT}"
+    workshopmods="${WORKSHOP_MODS}"
+    extraparams="-profiles=profiles"
+setup: |
+  if [ ! -f /data/serverfiles/DayZServer ]; then
+      rm -f /data/.playhub-installed
+      echo "PlayHub: Steam sent no server files. Trying again in 15 minutes."
+      sleep 900
+      exit 1
+  fi
+  # Also installs and removes the Workshop mods.
+  /bin/bash /app/entrypoint.sh update || echo "PlayHub: the update failed, see above. Starting what is installed"
+
+  case "$MAP" in
+      dayzOffline.chernarusplus) light=0 ;;
+      dayzOffline.sakhal) light=2 ;;
+      dayzOffline.nasdara) light=3 ;;
+      *) light=0 ;;
+  esac
+  [ "$NIGHTS" = map ] || light=$NIGHTS
+  mission=/data/serverfiles/mpmissions/$MAP
+  state=/data/playhub-missions
+  mkdir -p "$state" /data/serverfiles/profiles
+
+  # Mission files from GitHub, renewed with each release. The world, in storage_1, is not part of them.
+  if [ ! -f "$mission/init.c" ] || [ -f "$state/$MAP.release" ]; then
+      repo=BohemiaInteractive/DayZ-Central-Economy
+      release=$(curl -fsSL --max-time 30 "https://api.github.com/repos/$repo/releases/latest" | jq -r '.tag_name // empty')
+      if [ -n "$release" ] && [ "$release" != "$(cat "$state/$MAP.release" 2> /dev/null)" ]; then
+          echo "PlayHub: getting the mission files of $release for $MAP from github.com/$repo"
+          rm -rf "$state/new" && mkdir -p "$state/new" "$mission"
+          curl -fsSL --max-time 1800 -o "$state/new.tar.gz" "https://github.com/$repo/archive/refs/tags/$release.tar.gz" \
+              && tar -xzf "$state/new.tar.gz" -C "$state/new" --strip-components=2 --wildcards "*/$MAP/*" \
+              && cp -R "$state/new/." "$mission/" && echo "$release" > "$state/$MAP.release"
+          rm -rf "$state/new" "$state/new.tar.gz"
+      fi
+      if [ ! -f "$mission/init.c" ]; then
+          echo "PlayHub: the mission files of this map are missing and could not be downloaded. Trying again in 5 minutes."
+          sleep 300
+          exit 1
+      fi
+  fi
+
+  cfg=/data/serverfiles/cfg/dayzserver.server.cfg
+  mkdir -p "${cfg%/*}" && touch "$cfg"
+  # The welcome message can span lines, which ph_line doesn't know.
+  awk '/^[ \t]*motd\[\]/ { skip = 1 } !skip { print } skip && /}[ \t\r]*;/ { skip = 0 }' "$cfg" > "$cfg.new" \
+      && cat "$cfg.new" > "$cfg"
+  rm -f "$cfg.new"
+  # How the game wants a " inside a text is not documented, so it becomes a '.
+  text() { printf %s "$1" | tr '\n\r"' "  '"; }
+  dz() { ph_line "$cfg" "$1" "$1 = $2;"; }
+  flag() { [ "$1" = true ] && echo 1 || echo 0; }
+  not() { [ "$1" = true ] && echo 0 || echo 1; }
+  dz hostname "\"$(text "$SERVER_NAME")\""
+  dz description "\"$(text "$SERVER_DESCRIPTION")\""
+  dz password "\"$(text "$SERVER_PASSWORD")\""
+  dz passwordAdmin "\"$(text "${ADMIN_PASSWORD:-$(cat /proc/sys/kernel/random/uuid)}")\""
+  dz maxPlayers "$MAX_PLAYERS"
+  dz steamQueryPort "$QUERY_PORT"
+  dz maxPing "$MAX_PING"
+  dz disableVoN "$(not "$VOICE_CHAT")"
+  dz disable3rdPerson "$(not "$THIRD_PERSON")"
+  dz disableCrosshair "$(not "$CROSSHAIR")"
+  dz disablePersonalLight "$(not "$PERSONAL_LIGHT")"
+  dz lightingConfig "$light"
+  dz respawnTime "$RESPAWN_TIME"
+  dz enableDebugMonitor "$(flag "$DEBUG_MONITOR")"
+  dz disableBaseDamage "$(not "$BASE_DAMAGE")"
+  dz disableContainerDamage "$(not "$CONTAINER_DAMAGE")"
+  dz serverTimeAcceleration "$TIME_SPEED"
+  dz serverNightTimeAcceleration "$NIGHT_SPEED"
+  dz serverTimePersistent "$(flag "$KEEP_TIME")"
+  # The mission itself moves the date to its own season, so only the hour matters.
+  case "$START_TIME" in
+      real) dz serverTime '"SystemTime"' ;;
+      *) dz serverTime "\"2026/9/20/$START_TIME/0\"" ;;
+  esac
+  motd=$(text "$MOTD" | sed 's/^[ |]*//; s/[ |]*$//; s/ *|[ |]*/", "/g')
+  ph_line "$cfg" 'motd[]' "motd[] = { ${motd:+\"$motd\" }};"
+  dz motdInterval "$MOTD_INTERVAL"
+  grep -q '^[[:space:]]*class Missions' "$cfg" \
+      || printf 'class Missions\n{\n\tclass DayZ\n\t{\n\t\ttemplate = "";\n\t};\n};\n' >> "$cfg"
+  dz template "\"$MAP\""
+
+  # Who may join, and who may not: PlayHub's part of the file is between two marks.
+  people() {
+      touch "$1"
+      {
+          tr -d '\r' < "$1" | sed '/^\/\/ PlayHub start/,/^\/\/ PlayHub end/d'
+          echo '// PlayHub start'
+          printf '%s' "$2" | tr -s ' ,;\n\r\t' '\n' | grep -E '^[A-Za-z0-9_=+/-]+$'
+          echo '// PlayHub end'
+      } > "$1.new"
+      cat "$1.new" > "$1" && rm -f "$1.new"
+  }
+  people /data/serverfiles/whitelist.txt "$WHITELIST"
+  people /data/serverfiles/ban.txt "$BANNED_PLAYERS"
+  [ -n "$(printf %s "$WHITELIST" | tr -d ' ,;\n\r\t')" ] && dz enableWhitelist 1 || dz enableWhitelist 0
+
+  # More rules are in the mission's cfggameplay.json, which also repeats some of the above.
+  rules=$mission/cfggameplay.json
+  if [ -f "$rules" ] && PH_LIGHT=$light jq '
+      def on($name): env[$name] == "true";
+      def number($name): env[$name] | tonumber;
+      .GeneralData.disableBaseDamage = (on("BASE_DAMAGE") | not)
+      | .GeneralData.disableContainerDamage = (on("CONTAINER_DAMAGE") | not)
+      | .GeneralData.disableRespawnDialog = (on("CHOOSE_CHARACTER") | not)
+      | .GeneralData.disableRespawnInUnconsciousness = (on("RESPAWN_UNCONSCIOUS") | not)
+      | .PlayerData.disablePersonalLight = (on("PERSONAL_LIGHT") | not)
+      | .PlayerData.StaminaData.staminaMax = number("STAMINA")
+      | .PlayerData.StaminaData.staminaWeightLimitThreshold = number("FREE_WEIGHT") * 1000
+      | .PlayerData.StaminaData.staminaKgToStaminaPercentPenalty = number("WEIGHT_PENALTY")
+      | .WorldsData.lightingConfig = number("PH_LIGHT")
+      | .UIData.use3DMap = on("PAPER_MAP")
+      | .MapData.ignoreMapOwnership = on("MAP_WITHOUT_ITEM")
+      | .MapData.ignoreNavItemsOwnership = on("MAP_WITHOUT_ITEM")
+      | .MapData.displayPlayerPosition = on("SHOW_POSITION")
+      | reduce ("IsCollidingBBoxCheck", "IsCollidingPlayerCheck", "IsClippingRoofCheck", "IsBaseViableCheck",
+          "IsCollidingGPlotCheck", "IsCollidingAngleCheck", "IsPlacementPermittedCheck", "HeightPlacementCheck",
+          "IsUnderwaterCheck", "IsInTerrainCheck") as $check
+          (.; .BaseBuildingData.HologramData["disable" + $check] = on("FREE_BUILDING"))
+      | reduce ("PerformRoofCheck", "IsCollidingCheck", "DistanceCheck") as $check
+          (.; .BaseBuildingData.ConstructionData["disable" + $check] = on("FREE_BUILDING"))
+  ' "$rules" > "$rules.new" && [ -s "$rules.new" ]; then
+      cat "$rules.new" > "$rules"
+      dz enableCfgGameplayFile 1
+  else
+      echo "PlayHub: $rules can't be read, so some rules keep the game's own values"
+      dz enableCfgGameplayFile 0
+  fi
+  rm -f "$rules.new"
+
+  world() { sed -i -E "s|(<var name=\"$1\" type=\"[0-9]\" value=\")[^\"]*\"|\1$2\"|" "$mission/db/globals.xml"; }
+  world ZombieMaxCount "$MAX_INFECTED"
+  world AnimalMaxCount "$MAX_ANIMALS"
+  world FoodDecay "$(flag "$FOOD_DECAY")"
+  world TimeLogin "$LOGIN_TIME"
+  world TimeLogout "$LOGOUT_TIME"
+  world CleanupLifetimeDeadPlayer "$((BODY_MINUTES * 60))"
+  world FlagRefreshMaxDuration "$((FLAG_DAYS * 86400))"
+
+  # Loot: always counted from the original list. A list that isn't the one written here last is a new original.
+  loot=$mission/db/types.xml
+  if [ -f "$loot" ]; then
+      [ "$(sha256sum < "$loot")" = "$(cat "$state/$MAP.loot-sum" 2> /dev/null)" ] && [ -f "$state/$MAP.loot.xml" ] \
+          || cp "$loot" "$state/$MAP.loot.xml"
+      awk '
+          match($0, /<(nominal|min)>[0-9]+</) {
+              tag = substr($0, RSTART, RLENGTH - 1); n = tag; sub(/.*>/, "", n); sub(/>.*/, ">", tag)
+              m = int(n * ENVIRON["LOOT_AMOUNT"] + 0.5); if (n > 0 && m < 1) m = 1
+              $0 = substr($0, 1, RSTART - 1) tag m substr($0, RSTART + RLENGTH - 1)
+          }
+          { print }' "$state/$MAP.loot.xml" > "$loot.new" && cat "$loot.new" > "$loot"
+      rm -f "$loot.new"
+      sha256sum < "$loot" > "$state/$MAP.loot-sum"
+  fi
+
+  # Restarts: the game counts down in the chat and quits. It is started again within about a minute.
+  messages=$mission/db/messages.xml
+  grep -q '</messages>' "$messages" 2> /dev/null \
+      || printf '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<messages>\n</messages>\n' > "$messages"
+  sed -i '/<!-- PlayHub start -->/,/<!-- PlayHub end -->/d' "$messages"
+  if [ "$RESTART_HOURS" != 0 ]; then
+      block="    <!-- PlayHub start -->
+      <message>
+          <deadline>$((RESTART_HOURS * 60))</deadline>
+          <shutdown>1</shutdown>
+          <text>The server restarts in #tmin minutes.</text>
+      </message>
+      <!-- PlayHub end -->"
+      PH_BLOCK="$block" awk '/<\/messages>/ { print ENVIRON["PH_BLOCK"] } { print }' "$messages" > "$messages.new" \
+          && cat "$messages.new" > "$messages"
+      rm -f "$messages.new"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub DayZ Server
+  - SERVER_DESCRIPTION
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Double quotes are not possible
+  - field: ADMIN_PASSWORD
+    description: Type "#login" and this password in the chat to become admin. Leave empty for a random one. Double quotes are not possible
+  - field: MAX_PLAYERS
+    default: 20
+    max: 60
+fields:
+  STEAM_USER:
+    label: Steam Account Name
+    section: Steam Login
+    description: The login name, not the email address or profile name. The account must own DayZ if you want Workshop mods
+    required: true
+  STEAM_PASSWORD:
+    type: password
+    label: Steam Password
+    section: Steam Login
+    description: Stored with the server's settings and files. Steam Guard must be off for this account
+    required: true
+
+  MAP:
+    section: World
+    description: Players need the expansion for Sakhal and Badlands. Each map keeps its own world and characters
+    enum: [dayzOffline.chernarusplus, dayzOffline.enoch, dayzOffline.sakhal, dayzOffline.nasdara]
+    enum_labels:
+      dayzOffline.chernarusplus: Chernarus
+      dayzOffline.enoch: Livonia
+      dayzOffline.sakhal: Sakhal (Frostline expansion)
+      dayzOffline.nasdara: Nasdara (Badlands expansion)
+    default: dayzOffline.chernarusplus
+  LOOT_AMOUNT:
+    type: number
+    label: Loot Amount
+    section: World
+    description: 2 is twice as many items in the world. A lot of loot makes the server slower
+    default: 1
+    min: 0.1
+    max: 10
+  MAX_INFECTED:
+    type: integer
+    label: Most Infected
+    section: World
+    description: In the whole world at once
+    default: 1000
+    min: 0
+    max: 3000
+  MAX_ANIMALS:
+    type: integer
+    label: Most Animals
+    section: World
+    description: In the whole world at once
+    default: 200
+    min: 0
+    max: 1000
+  FOOD_DECAY:
+    type: boolean
+    label: Food Goes Bad
+    section: World
+    default: true
+  BODY_MINUTES:
+    type: integer
+    label: Dead Players Stay (minutes)
+    section: World
+    description: How long a body and what it carried can be found
+    default: 60
+    min: 1
+    max: 1440
+  RESTART_HOURS:
+    type: integer
+    label: Restart Every (hours)
+    section: World
+    description: Players see a countdown in the chat. 0 for never. Long running servers get slower
+    default: 0
+    min: 0
+    max: 24
+
+  START_TIME:
+    label: Time at Start
+    section: Time
+    description: Used at each start of the server, unless the time is kept
+    enum: [real, "6", "8", "10", "12", "14", "16", "18", "20", "22", "0"]
+    enum_labels: {real: Real time (UTC), "6": "06:00", "8": "08:00", "10": "10:00", "12": "12:00", "14": "14:00", "16": "16:00", "18": "18:00", "20": "20:00", "22": "22:00", "0": "00:00"}
+    default: real
+  KEEP_TIME:
+    type: boolean
+    label: Keep Time After Restarts
+    section: Time
+    default: false
+  TIME_SPEED:
+    type: number
+    label: Speed of Time
+    section: Time
+    description: 1 is real time. With 12 a day and night take two hours
+    default: 12
+    min: 0.1
+    max: 64
+  NIGHT_SPEED:
+    type: number
+    label: Extra Speed at Night
+    section: Time
+    description: On top of the speed above. With 4, nights pass four times as fast as days
+    default: 1
+    min: 0.1
+    max: 64
+  NIGHTS:
+    label: Night Light
+    section: Time
+    enum: [map, "0", "1"]
+    enum_labels: {map: As the map has it, "0": Brighter nights, "1": Darker nights}
+    default: map
+  PERSONAL_LIGHT:
+    type: boolean
+    label: Faint Light Around Players at Night
+    section: Time
+    default: false
+
+  THIRD_PERSON:
+    type: boolean
+    label: Allow Third Person View
+    section: Rules
+    default: true
+  CROSSHAIR:
+    type: boolean
+    label: Show Crosshair
+    section: Rules
+    default: true
+  VOICE_CHAT:
+    type: boolean
+    label: Voice Chat
+    section: Rules
+    default: true
+  RESPAWN_TIME:
+    type: integer
+    label: Respawn Delay (seconds)
+    section: Rules
+    default: 5
+    min: 0
+    max: 3600
+  CHOOSE_CHARACTER:
+    type: boolean
+    label: Choose Character After Death
+    section: Rules
+    description: If off, the new character is always random
+    default: true
+  RESPAWN_UNCONSCIOUS:
+    type: boolean
+    label: Allow Respawn While Unconscious
+    section: Rules
+    default: true
+  STAMINA:
+    type: integer
+    section: Rules
+    description: 100 is normal
+    default: 100
+    min: 10
+    max: 10000
+  FREE_WEIGHT:
+    type: number
+    label: Weight Without Penalty (kg)
+    section: Rules
+    description: What a character can carry before it costs stamina
+    default: 6
+    min: 0
+    max: 1000
+  WEIGHT_PENALTY:
+    type: number
+    label: Stamina Lost per Extra Kilogram (%)
+    section: Rules
+    description: 0 for no penalty
+    default: 1.75
+    min: 0
+    max: 20
+  LOGIN_TIME:
+    type: integer
+    label: Time to Log In (seconds)
+    section: Rules
+    default: 15
+    min: 0
+    max: 600
+  LOGOUT_TIME:
+    type: integer
+    label: Time to Log Out (seconds)
+    section: Rules
+    description: The character stays in the world this long
+    default: 15
+    min: 0
+    max: 600
+
+  SHOW_POSITION:
+    type: boolean
+    label: Show Own Position on Map
+    section: Map in the Game
+    default: false
+  MAP_WITHOUT_ITEM:
+    type: boolean
+    label: Map Without the Item
+    section: Map in the Game
+    description: Players can open the map and use compass and GPS on it without having found them
+    default: false
+  PAPER_MAP:
+    type: boolean
+    label: Map Only as an Item in Hand
+    section: Map in the Game
+    description: Shows the map as paper in the hands instead of full screen
+    default: false
+
+  BASE_DAMAGE:
+    type: boolean
+    label: Bases Can Be Damaged
+    section: Bases
+    description: Fences and watchtowers
+    default: true
+  CONTAINER_DAMAGE:
+    type: boolean
+    label: Tents and Containers Can Be Damaged
+    section: Bases
+    description: Tents, barrels, crates and sea chests
+    default: true
+  FREE_BUILDING:
+    type: boolean
+    label: Build Anywhere
+    section: Bases
+    description: Turns off most checks of where something can be placed and built
+    default: false
+  FLAG_DAYS:
+    type: integer
+    label: Raised Flag Lasts (days)
+    section: Bases
+    description: A raised territory flag keeps a base from disappearing for this long
+    default: 40
+    min: 1
+    max: 365
+
+  WORKSHOP_MODS:
+    label: Workshop Mods
+    section: Mods
+    description: Numbers of Steam Workshop mods or collections, separated by commas, in the order to load them. Players need the same mods. The world can break when a mod is removed
+    placeholder: "1559212036,1564026768"
+
+  MOTD:
+    label: Chat Messages
+    section: Players
+    description: Shown in the chat one after another. Separate them with |
+  MOTD_INTERVAL:
+    type: integer
+    label: Time Between Chat Messages (seconds)
+    section: Players
+    default: 60
+    min: 1
+    max: 86400
+  WHITELIST:
+    label: Only Let These Players Join
+    section: Players
+    description: DayZ player IDs of 44 characters, separated by commas. They are in the server's .ADM log. Leave empty to let everyone join
+  BANNED_PLAYERS:
+    label: Banned Players
+    section: Players
+    description: DayZ player IDs, separated by commas
+  MAX_PING:
+    type: integer
+    label: Highest Ping (ms)
+    section: Players
+    description: Players with a slower connection are kicked
+    default: 200
+    min: 50
+    max: 2000
+  DEBUG_MONITOR:
+    type: boolean
+    label: Show Character Values
+    section: Players
+    description: Shows each player health, blood and position in a corner of the screen
+    default: false

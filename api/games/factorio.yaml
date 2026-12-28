@@ -1,0 +1,449 @@
+# The game is in the image. /factorio holds its settings (config), mods and
+# worlds. The image always loads the newest file in /factorio/saves, autosaves
+# included, so that is a link to the folder of the world chosen in the form.
+name: Factorio
+category: Building & Simulation
+image: factoriotools/factorio:stable
+note: >-
+  If you turn on Space Age, only players who own that expansion can join.
+internal_port: 34197
+protocol: udp
+port_env: PORT
+data_path: /factorio
+status_query: none
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 4Gi
+  storage: 5Gi
+env:
+  # Part of the game, but missing from the image's own list of mods not to look for online.
+  UPDATE_IGNORE: recycler
+entrypoint: [/docker-entrypoint.sh]
+setup: |
+  config=/factorio/config data=/opt/factorio/data
+  mkdir -p "$config" /factorio/mods
+
+  # edit FILE START FILTER: runs FILTER on the JSON in FILE, or on START if there is none yet.
+  edit() {
+    if jq -e . "$1" > /dev/null 2>&1; then from="$1"; else from="$2"; fi
+    jq "$3" "$from" > "$1.playhub" && cat "$1.playhub" > "$1" || echo "PlayHub: could not write $1"
+    rm -f "$1.playhub"
+  }
+  echo '[]' > "$config/.playhub-empty"
+
+  world="$(printf %s "$WORLD_NAME" | LC_ALL=C tr -c A-Za-z0-9_- _)"
+  if [ -d /factorio/saves ] && [ ! -L /factorio/saves ]; then  # put there by hand
+    mkdir -p /factorio/worlds && mv /factorio/saves "/factorio/worlds/found-$(date +%s)"
+  fi
+  mkdir -p "/factorio/worlds/$world" && ln -sfn "worlds/$world" /factorio/saves
+  export SAVE_NAME="$world"
+
+  if [ "$PUBLIC" = true ] && { [ -z "$USERNAME" ] || [ -z "$TOKEN" ]; }; then
+    echo "PlayHub: the server is not listed publicly, as that needs a Factorio username and token."
+    PUBLIC=false
+  fi
+  export PUBLIC
+  edit "$config/server-settings.json" "$data/server-settings.example.json" '
+    def text(name): env[name] // "";
+    def number(name): env[name] | tonumber;
+    def flag(name): env[name] == "true";
+    .name = text("SERVER_NAME")
+    | .description = text("SERVER_DESCRIPTION")
+    | .tags = (text("TAGS") | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))
+    | .max_players = number("MAX_PLAYERS")
+    | .visibility = {public: flag("PUBLIC"), lan: false}
+    | .username = text("USERNAME") | .token = text("TOKEN") | .password = ""
+    | .game_password = text("SERVER_PASSWORD")
+    | .require_user_verification = flag("VERIFY_USERS")
+    | .max_upload_in_kilobytes_per_second = number("MAX_UPLOAD")
+    | .max_upload_slots = number("MAX_UPLOAD_SLOTS")
+    | .minimum_latency_in_ticks = number("MIN_LATENCY")
+    | .ignore_player_limit_for_returning_players = flag("RETURNING_PLAYERS")
+    | .allow_commands = text("ALLOW_COMMANDS")  # "true" and "false" must be text too
+    | .autosave_interval = number("AUTOSAVE_INTERVAL")
+    | .autosave_slots = number("AUTOSAVE_SLOTS")
+    | .afk_autokick_interval = number("AFK_KICK")
+    | .auto_pause = flag("AUTO_PAUSE")
+    | .auto_pause_when_players_connect = flag("PAUSE_ON_CONNECT")
+    | .only_admins_can_pause_the_game = flag("ONLY_ADMINS_PAUSE")
+    | .autosave_only_on_server = flag("AUTOSAVE_ONLY_ON_SERVER")'
+
+  # names FILE LIST: puts the names from the form in FILE and takes out those that were in the form
+  # before. Names added in the game stay.
+  names() {
+    form="$config/.playhub-$1"
+    export PH_LIST="$2"
+    export PH_OLD="$(jq -c . "$form" 2>/dev/null || echo '[]')"
+    jq -n 'env.PH_LIST | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")) | unique' > "$form"
+    export PH_NEW="$(jq -c . "$form")"
+  }
+  names server-adminlist.json "$ADMINS"
+  edit "$config/server-adminlist.json" "$config/.playhub-empty" '. - (env.PH_OLD | fromjson) - (env.PH_NEW | fromjson) + (env.PH_NEW | fromjson)'
+  names server-whitelist.json "$WHITELIST"
+  edit "$config/server-whitelist.json" "$config/.playhub-empty" '. - (env.PH_OLD | fromjson) - (env.PH_NEW | fromjson) + (env.PH_NEW | fromjson)'
+  # Without the file there is no whitelist.
+  [ "$(jq length "$config/server-whitelist.json")" != 0 ] || rm -f "$config/server-whitelist.json"
+
+  # The game turns on every mod it has a file of, so mods taken out of the form are turned off instead.
+  names mod-list.json "$MODS_LIST"
+  echo '{"mods":[{"name":"base","enabled":true}]}' > "$config/.playhub-mods"
+  edit /factorio/mods/mod-list.json "$config/.playhub-mods" '
+    ["base", "space-age", "quality", "elevated-rails", "recycler"] as $own
+    | ((env.PH_NEW | fromjson) - $own) as $new
+    | ((env.PH_OLD | fromjson) - $own - $new) as $gone
+    | .mods |= (map(select(.name as $n | $new | index([$n]) | not)
+                    | if (.name as $n | $gone | index([$n])) then {name, enabled: false} else . end)
+                + ($new | map({name: ., enabled: true})))'
+  if [ -n "$MODS_LIST" ]; then
+    if [ -n "$USERNAME" ] && [ -n "$TOKEN" ]; then
+      export UPDATE_MODS_ON_START=true
+    else
+      echo "PlayHub: mods can't be downloaded without a Factorio username and token."
+    fi
+  fi
+
+  # The next two files are only used to create a world. The presets are those of the game, from
+  # data/base/prototypes/map-gen-presets.lua, so that the other settings can be combined with them.
+  rm -f "$config/map-gen-settings.json" "$config/map-settings.json"
+  edit "$config/map-gen-settings.json" "$data/map-gen-settings.example.json" '
+    def set(name; path): if (env[name] // "") == "" then . else path = (env[name] | tonumber) end;
+    def ores: ["coal", "stone", "copper-ore", "iron-ore", "uranium-ore", "crude-oil"][];
+    def old_terrain(elevation):
+      .property_expression_names += {elevation: elevation, moisture: "moisture_basic", aux: "aux_basic",
+        cliffiness: "cliffiness_basic", cliff_elevation: "cliff_elevation_from_elevation", trees_forest_path_cutout: "1"}
+      | .cliff_settings.cliff_smoothing = 1
+      | .autoplace_controls.trees.size = 0.5;
+    env.MAP_PRESET as $preset
+    | if $preset == "rich-resources" then .autoplace_controls[ores].richness = 2
+      elif $preset == "death-world" or $preset == "death-world-marathon" then
+        .autoplace_controls["enemy-base"] = {frequency: 2, size: 2} | .starting_area = 0.7071
+      elif $preset == "rail-world" then
+        .autoplace_controls[ores] = {frequency: 0.33333333333, size: 3, richness: 1}
+        | .autoplace_controls.water = {frequency: 0.5, size: 1.5}
+      elif $preset == "ribbon-world" then
+        .property_expression_names += {elevation: "elevation_lakes", trees_forest_path_cutout: "1"}
+        | .autoplace_controls[ores] = {frequency: 3, size: 0.5, richness: 2}
+        | .autoplace_controls.water = {frequency: 4, size: 0.25}
+        | .autoplace_controls.nauvis_cliff = {frequency: 0.25, size: 0.75}
+        | .starting_area = 3 | .height = 128
+      elif $preset == "lakes" then old_terrain("elevation_lakes")
+      elif $preset == "island" then old_terrain("elevation_island")
+      else . end
+    | set("SEED"; .seed)
+    | set("MAP_WIDTH"; .width)
+    | set("MAP_HEIGHT"; .height)
+    | set("STARTING_AREA"; .starting_area)
+    | set("RESOURCE_FREQUENCY"; .autoplace_controls[ores].frequency)
+    | set("RESOURCE_SIZE"; .autoplace_controls[ores].size)
+    | set("RESOURCE_RICHNESS"; .autoplace_controls[ores].richness)
+    | set("WATER_SIZE"; .autoplace_controls.water.size)
+    | set("TREES_SIZE"; .autoplace_controls.trees.size)
+    | set("CLIFFS"; .cliff_settings.richness)
+    | set("ENEMY_BASE_FREQUENCY"; .autoplace_controls["enemy-base"].frequency)
+    | set("ENEMY_BASE_SIZE"; .autoplace_controls["enemy-base"].size)
+    | .peaceful_mode = (env.PEACEFUL_MODE == "true")'
+  edit "$config/map-settings.json" "$data/map-settings.example.json" '
+    def set(name; path): if (env[name] // "") == "" then . else path = (env[name] | tonumber) end;
+    env.MAP_PRESET as $preset
+    | if $preset == "marathon" or $preset == "death-world-marathon" then
+        .difficulty_settings.technology_price_multiplier = 4 else . end
+    | if $preset == "death-world" then
+        .enemy_evolution.time_factor = 0.00002 | .enemy_evolution.pollution_factor = 0.0000012
+        | .pollution.enemy_attack_pollution_consumption_modifier = 0.5
+      elif $preset == "death-world-marathon" then
+        .enemy_evolution.time_factor = 0.000015 | .enemy_evolution.pollution_factor = 0.000001
+        | .pollution.enemy_attack_pollution_consumption_modifier = 0.8
+      elif $preset == "rail-world" then
+        .enemy_evolution.time_factor = 0.000002 | .enemy_expansion.enabled = false
+      else . end
+    | if $preset == "death-world" or $preset == "death-world-marathon" then
+        .pollution.ageing = 0.5 | .enemy_expansion.build_base_unit_dispatch_cooldown = 600 else . end
+    | set("TECHNOLOGY_PRICE"; .difficulty_settings.technology_price_multiplier)
+    | set("SPOIL_TIME"; .difficulty_settings.spoil_time_modifier)
+    | set("ASTEROID_RATE"; .asteroids.spawning_rate)
+    | .pollution.enabled = (env.POLLUTION == "true")
+    | .enemy_evolution.enabled = (env.ENEMY_EVOLUTION == "true")
+    | .enemy_expansion.enabled = (.enemy_expansion.enabled and env.ENEMY_EXPANSION == "true")'
+  rm -f "$config/.playhub-empty" "$config/.playhub-mods"
+  unset PH_LIST PH_OLD PH_NEW
+common_fields:
+  - field: SERVER_NAME
+    description: Name shown in the public server list
+    default: PlayHub Factorio Server
+  - SERVER_DESCRIPTION
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    description: 0 for no limit. Admins can always join
+    default: 0
+    min: 0
+    max: 1000
+fields:
+  DLC_SPACE_AGE:
+    type: boolean
+    label: Space Age Expansion
+    description: >-
+      Everyone who joins must own it if this is on. Turning it off later removes its content from the world
+    default: false
+  ADMINS:
+    label: Admins
+    description: Factorio usernames, separated by commas. Upper and lower case matter
+  WHITELIST:
+    label: Allowed Players
+    description: Factorio usernames, separated by commas. Leave empty to let everyone in
+
+  PUBLIC:
+    type: boolean
+    label: Show in the Public Server List
+    section: Factorio Account
+    description: Needs the username and token below. Without it, players connect with the address
+    default: false
+  TAGS:
+    label: Tags in the Public List
+    section: Factorio Account
+    description: Separated by commas
+  USERNAME:
+    label: Factorio Username
+    section: Factorio Account
+    description: Only needed for the public server list and for mods
+  TOKEN:
+    type: password
+    label: Factorio Token
+    section: Factorio Account
+    description: Shown on your profile page at factorio.com. This is not your password
+
+  MODS_LIST:
+    label: Mods
+    section: Mods
+    description: >-
+      Names from the address of their mods.factorio.com page, separated by commas. Also list the mods they
+      need. Updated at every start. Needs the Factorio username and token
+    placeholder: flib, RateCalculator
+
+  WORLD_NAME:
+    section: World
+    description: Another name starts another world. The old one is kept. Letters, numbers, - and _ only
+    default: PlayHub
+    required: true
+  MAP_PRESET:
+    label: Map Preset
+    section: World
+    description: Like all settings of this section and the next, only for a new world
+    enum: [default, rich-resources, marathon, death-world, death-world-marathon, rail-world, ribbon-world, lakes, island]
+    enum_labels:
+      default: Default
+      rich-resources: Rich resources
+      marathon: Marathon (expensive technologies)
+      death-world: Death world (dangerous enemies)
+      death-world-marathon: Death world marathon
+      rail-world: Rail world (resources far apart)
+      ribbon-world: Ribbon world (128 tiles high)
+      lakes: Lakes
+      island: Island
+    default: default
+  SEED:
+    type: integer
+    label: Map Seed
+    section: World
+    description: For a new world. Leave empty for a random one
+    min: 0
+    max: 4294967295
+  MAP_WIDTH:
+    type: integer
+    label: Map Width (tiles)
+    section: World
+    description: 0 for no limit. Leave this and the settings below empty for the values of the preset
+    min: 0
+    max: 2000000
+  MAP_HEIGHT:
+    type: integer
+    label: Map Height (tiles)
+    section: World
+    description: 0 for no limit
+    min: 0
+    max: 2000000
+  STARTING_AREA:
+    type: number
+    label: Starting Area Size
+    section: World
+    description: Multiplier for the area without enemies. Normally 1
+    min: 0.17
+    max: 6
+  RESOURCE_FREQUENCY:
+    type: number
+    section: World
+    description: How close together ore and oil are. Normally 1
+    min: 0.17
+    max: 6
+  RESOURCE_SIZE:
+    type: number
+    section: World
+    description: How large ore and oil fields are. Normally 1
+    min: 0.17
+    max: 6
+  RESOURCE_RICHNESS:
+    type: number
+    section: World
+    description: How much is in ore and oil fields. Normally 1
+    min: 0.17
+    max: 6
+  WATER_SIZE:
+    type: number
+    label: Amount of Water
+    section: World
+    description: Normally 1. 0 for none
+    min: 0
+    max: 6
+  TREES_SIZE:
+    type: number
+    label: Amount of Trees
+    section: World
+    description: Normally 1. 0 for none
+    min: 0
+    max: 6
+  CLIFFS:
+    type: number
+    label: Amount of Cliffs
+    section: World
+    description: Normally 1. 0 for none
+    min: 0
+    max: 10
+
+  PEACEFUL_MODE:
+    type: boolean
+    section: New World Difficulty
+    description: Enemies only attack when attacked first
+    default: false
+  ENEMY_BASE_FREQUENCY:
+    type: number
+    section: New World Difficulty
+    description: Leave empty for the value of the preset. Normally 1
+    min: 0.17
+    max: 6
+  ENEMY_BASE_SIZE:
+    type: number
+    section: New World Difficulty
+    description: Leave empty for the value of the preset. Normally 1. 0 for no enemy bases
+    min: 0
+    max: 6
+  ENEMY_EXPANSION:
+    type: boolean
+    label: Enemies Build New Bases
+    section: New World Difficulty
+    description: Always off with the rail world preset
+    default: true
+  ENEMY_EVOLUTION:
+    type: boolean
+    label: Enemies Get Stronger Over Time
+    section: New World Difficulty
+    default: true
+  POLLUTION:
+    type: boolean
+    section: New World Difficulty
+    description: Pollution from the factory attracts enemies
+    default: true
+  TECHNOLOGY_PRICE:
+    type: number
+    label: Technology Price Multiplier
+    section: New World Difficulty
+    description: Leave empty for the value of the preset, 4 for the marathon ones and 1 otherwise
+    min: 0.001
+    max: 1000
+  SPOIL_TIME:
+    type: number
+    label: Spoil Time Multiplier
+    section: New World Difficulty
+    description: For Space Age. Higher keeps items fresh for longer
+    default: 1
+    min: 0.01
+    max: 100
+  ASTEROID_RATE:
+    type: number
+    label: Asteroid Multiplier
+    section: New World Difficulty
+    description: For Space Age. Higher brings more asteroids
+    default: 1
+    min: 0.01
+    max: 100
+
+  AUTO_PAUSE:
+    type: boolean
+    label: Pause While Nobody Is Online
+    section: Rules
+    default: true
+  PAUSE_ON_CONNECT:
+    type: boolean
+    label: Pause While Someone Is Connecting
+    section: Rules
+    default: false
+  ONLY_ADMINS_PAUSE:
+    type: boolean
+    label: Only Admins Can Pause
+    section: Rules
+    default: true
+  ALLOW_COMMANDS:
+    label: Who Can Use Lua Commands
+    section: Rules
+    description: Using one turns off achievements for the world
+    enum: ["admins-only", "true", "false"]
+    enum_labels: {"admins-only": Admins, "true": Everyone, "false": Nobody}
+    default: admins-only
+  AFK_KICK:
+    type: integer
+    label: Kick Inactive Players After (minutes)
+    section: Rules
+    description: 0 for never
+    default: 0
+    min: 0
+  RETURNING_PLAYERS:
+    type: boolean
+    label: Let Returning Players Join a Full Server
+    section: Rules
+    default: false
+  VERIFY_USERS:
+    type: boolean
+    label: Check Factorio Accounts
+    section: Rules
+    description: Only players with a valid factorio.com account can join. If off, anyone can use any name, also an admin's
+    default: true
+
+  AUTOSAVE_INTERVAL:
+    type: integer
+    label: Autosave Every (minutes)
+    section: Saving and Network
+    default: 10
+    min: 1
+  AUTOSAVE_SLOTS:
+    type: integer
+    label: Autosaves to Keep
+    section: Saving and Network
+    default: 5
+    min: 1
+    max: 100
+  AUTOSAVE_ONLY_ON_SERVER:
+    type: boolean
+    label: Autosave Only on the Server
+    section: Saving and Network
+    description: If off, players' computers save too
+    default: true
+  MAX_UPLOAD:
+    type: integer
+    label: Upload Limit (KB per second)
+    section: Saving and Network
+    description: For sending the map to joining players. 0 for no limit
+    default: 0
+    min: 0
+  MAX_UPLOAD_SLOTS:
+    type: integer
+    label: Map Downloads at the Same Time
+    section: Saving and Network
+    description: 0 for no limit
+    default: 5
+    min: 0
+  MIN_LATENCY:
+    type: integer
+    label: Minimum Latency (ticks)
+    section: Saving and Network
+    description: One tick is 16 ms. 0 for no minimum
+    default: 0
+    min: 0

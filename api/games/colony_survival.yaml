@@ -1,0 +1,362 @@
+# The game reads gamedata/settings/colserver.json (server and new world). Its rules are in server.json and
+# serverperclient.json, which come with the game: an update may replace them, so PlayHub's values go in right
+# before every start of the game, also those by LinuxGSM. The RCON port is the game port, so RCON stays off.
+name: Colony Survival
+category: Building & Simulation
+note: Players join through Steam or with the server's address. Workshop mods need a Steam account that owns the game, so they can't be set here
+image: ghcr.io/gameservermanagers/gameserver:col
+internal_port: 27005
+protocol: tcp
+port_env: GAME_PORT
+status_query: none
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 4Gi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    preexecutable="/bin/bash /data/playhub/run.sh"
+    startparameters="-batchmode -nographics -logfile - +server.config /data/serverfiles/gamedata/settings/colserver.json"
+setup: |
+  game=/data/serverfiles/gamedata
+  saves=$game/savegames
+  mkdir -p /data/playhub "$game/settings" "$saves"
+
+  # update FILE FILTER [jq options]: changes a JSON file, keeping it as it is if that fails.
+  update() {
+      ph_file=$1 ph_filter=$2; shift 2
+      [ -s "$ph_file" ] || echo '{}' > "$ph_file"
+      if jq "$@" "$ph_filter" "$ph_file" > "$ph_file.playhub" && [ -s "$ph_file.playhub" ]; then
+          cat "$ph_file.playhub" > "$ph_file"
+      else
+          echo "PlayHub: could not change $ph_file"
+      fi
+      rm -f "$ph_file.playhub"
+  }
+  ids() { printf '%s' "$1" | grep -oE '[0-9]{17}' | sort -u; }
+
+  # The world is a folder below savegames.
+  world=$(jq -nr 'env.WORLD_NAME // "" | gsub("[^\\p{L}\\p{N} _-]"; "-") | gsub("^ +| +$"; "") | .[:60] | if . == "" then "World" else . end')
+  [ -n "$SEED" ] || SEED=$(od -An -N4 -tu4 /dev/urandom | awk '{ print $1 % 2000000000 }')
+  export SEED
+  update "$game/settings/colserver.json" '
+      def text: gsub("[[:cntrl:]]"; " ");
+      del(.LoadOptions, .ServerSettings.ServerSteamPort)
+      | .NewOptions += {
+          WorldName: $world, DisplayName: $world, Seed: (env.SEED | text), DifficultyKey: env.DIFFICULTY, WorldType: 2
+      }
+      | .ServerSettings += {
+          ServerName: (env.SERVER_NAME // "" | text),
+          ServerPassword: (env.SERVER_PASSWORD // ""),
+          ServerIP: "0.0.0.0",
+          ServerGamePort: (env.GAME_PORT | tonumber),
+          MaxPlayerCount: (env.MAX_PLAYERS | tonumber),
+          MaxDrawDistance: (env.MAX_DRAW_DISTANCE | tonumber),
+          NetworkType: "SteamOnline",
+          UseVAC: (env.VAC == "true"),
+          ServerListPublicly: (env.PUBLIC_LISTING == "true"),
+          ServerListFriends: (env.FRIENDS_CAN_JOIN == "true"),
+          ServerListLAN: false,
+          RCONPassword: ""
+      }' --arg world "$world"
+
+  # Players can also be added in the game, so only those that came from PlayHub are taken off a list again.
+  list() {  # list NAME IDS
+      touch "$saves/$1.txt" "/data/playhub/$1.txt"
+      ids "$2" > "/data/playhub/$1.new"
+      tr -d '\r' < "$saves/$1.txt" | grep -vxFf "/data/playhub/$1.txt" | grep -vxFf "/data/playhub/$1.new" > "/data/playhub/$1.own"
+      cat "/data/playhub/$1.own" "/data/playhub/$1.new" > "$saves/$1.txt"
+      mv -f "/data/playhub/$1.new" "/data/playhub/$1.txt"
+      rm -f "/data/playhub/$1.own"
+  }
+  list whitelist "$WHITELIST_STEAM_IDS"
+  list blacklist "$BLACKLIST_STEAM_IDS"
+
+  # Admins belong to one world.
+  users=$saves/$world/permissionusers.json
+  known=$saves/$world/playhub-admins.txt
+  mkdir -p "$saves/$world"
+  touch "$known"
+  update "$users" '
+      ($old | split("\n") | map(select(. != ""))) as $old | ($new | split("\n") | map(select(. != ""))) as $new
+      | reduce ($old - $new)[] as $id (.; if .[$id] then .[$id].includes = ((.[$id].includes // []) - ["god"]) else . end)
+      | reduce $new[] as $id (.; .[$id].includes = ((.[$id].includes // ["peasant"]) - ["god"] + ["god"]))
+      ' --arg old "$(cat "$known")" --arg new "$(ids "$ADMIN_STEAM_IDS")"
+  ids "$ADMIN_STEAM_IDS" > "$known"
+
+  jq -n '
+      def number(name): env[name] | tonumber;
+      {
+          monsters: number("MONSTER_RATE"),
+          safe_colonists: number("COLONISTS_WITHOUT_MONSTERS"),
+          server: {
+              Banner: {SafeRadiusMinimum: number("SAFE_RADIUS")},
+              Colony: {
+                  ColonistCapStart: number("COLONIST_LIMIT"),
+                  BuilderLimitStart: number("BUILDER_AREA_LIMIT"),
+                  DiggerLimitStart: number("DIGGER_AREA_LIMIT"),
+                  HealthMaxStart: number("PLAYER_HEALTH"),
+                  HealthRegenMaxStart: number("HEALTH_REGEN_MAX"),
+                  HealthRegenSpeedStart: number("HEALTH_REGEN_SPEED")
+              },
+              NPCs: {
+                  FreeNPCs: number("FREE_COLONISTS"),
+                  RecruitmentCost: number("RECRUITMENT_COST"),
+                  BuilderCooldownMultiplierSeconds: (1 / number("BUILDER_SPEED")),
+                  DiggerCooldownMultiplierSeconds: (1 / number("DIGGER_SPEED"))
+              },
+              Saving: {SecondsBetweenMiscAutoSaving: (number("AUTOSAVE_MINUTES") * 60)},
+              Time: {
+                  GameTimeScale: (1440 / number("DAY_LENGTH_MINUTES") | round),
+                  UseServerPausing: (env.PAUSE_WHEN_EMPTY == "true")
+              }
+          },
+          client: {
+              FallDamageBaseDamage: (15 * number("FALL_DAMAGE")),
+              FallDamagePerUnit: (5 * number("FALL_DAMAGE")),
+              MovePower: (5 * number("PLAYER_SPEED")),
+              MovePowerCrouch: (2 * number("PLAYER_SPEED")),
+              MovePowerSprint: (7 * number("PLAYER_SPEED")),
+              JumpPower: number("JUMP_POWER"),
+              BuildDistance: number("BUILD_DISTANCE")
+          }
+      }' > /data/playhub/rules.json
+
+  cat > /data/playhub/run.sh <<'EOF'
+  #!/bin/bash
+  # Written by PlayHub at every start. Puts the rules in the game's settings, then runs the game.
+  cd /data/serverfiles || exit 1
+  update() {
+      if jq --slurpfile rules /data/playhub/rules.json "$2" "$1" > "$1.playhub" && [ -s "$1.playhub" ]; then
+          cat "$1.playhub" > "$1"
+      else
+          echo "PlayHub: could not change $1"
+      fi
+      rm -f "$1.playhub"
+  }
+  # Preset 0 is the peaceful one.
+  update gamedata/settings/server.json '
+      $rules[0] as $r | {"1": 0.65, "2": 1, "3": 1.4, "4": 2} as $scaling
+      | . * $r.server
+      | .DifficultyOptions.Presets |= map(if $scaling[.Key] then
+          .MonsterScaling = $scaling[.Key] * $r.monsters | .NoThreatColonists = $r.safe_colonists
+        else . end)'
+  update gamedata/settings/serverperclient.json '. * $rules[0].client'
+  exec "$@"
+  EOF
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Colony Survival Server
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 10
+fields:
+  PUBLIC_LISTING:
+    type: boolean
+    label: Show in Server Browser
+    section: Players
+    description: When off, players join with the server's address or through a friend
+    default: true
+  FRIENDS_CAN_JOIN:
+    type: boolean
+    label: Join Through Steam Friends
+    section: Players
+    description: Steam friends of a player on the server can join them
+    default: true
+  ADMIN_STEAM_IDS:
+    label: Admin Steam IDs
+    section: Players
+    description: SteamID64 numbers with commas in between. Admins can use every chat command
+    placeholder: "76561198000000000"
+  WHITELIST_STEAM_IDS:
+    label: Whitelist Steam IDs
+    section: Players
+    description: If set, only these players can join. Players added with /whitelist in the game stay on the list
+    placeholder: "76561198000000000"
+  BLACKLIST_STEAM_IDS:
+    label: Banned Steam IDs
+    section: Players
+    placeholder: "76561198000000000"
+  VAC:
+    type: boolean
+    label: Valve Anti-Cheat
+    section: Players
+    default: false
+  MAX_DRAW_DISTANCE:
+    type: integer
+    label: Max View Distance (blocks)
+    section: Players
+    description: Lower values save memory and bandwidth
+    default: 1024
+    min: 64
+    max: 1024
+
+  WORLD_NAME:
+    section: World
+    description: Another name starts another world, the old one is kept
+    default: World
+  SEED:
+    label: World Seed
+    section: World
+    description: Text or a number, only for new worlds. Leave empty for a random one
+  DIFFICULTY:
+    label: Monster Difficulty
+    section: World
+    description: Only for new worlds. Players can change it for their own colony in the game
+    enum: ["0", "1", "2", "3", "4"]
+    enum_labels: {"0": Peaceful, "1": Low, "2": Normal, "3": High, "4": Very High}
+    default: "2"
+  DAY_LENGTH_MINUTES:
+    type: integer
+    label: Length of a Day (minutes)
+    section: World
+    description: Day and night together
+    default: 12
+    min: 2
+    max: 240
+  PAUSE_WHEN_EMPTY:
+    type: boolean
+    section: World
+    description: Stop time while nobody is on the server
+    default: true
+  AUTOSAVE_MINUTES:
+    type: integer
+    label: Autosave Interval (minutes)
+    section: World
+    description: For colonies and players. Changed blocks are saved within 5 minutes
+    default: 5
+    min: 1
+    max: 60
+
+  MONSTER_RATE:
+    type: number
+    label: Monster Multiplier
+    section: Monsters
+    description: On top of the difficulty. 0 for no monsters
+    default: 1
+    min: 0
+    max: 10
+  COLONISTS_WITHOUT_MONSTERS:
+    type: integer
+    label: Colonists Before Monsters Come
+    section: Monsters
+    description: More colonists than this attract monsters
+    default: 25
+    min: 0
+    max: 10000
+  SAFE_RADIUS:
+    type: integer
+    label: Safe Zone Around Banners (blocks)
+    section: Monsters
+    description: At the start, colonies can upgrade it
+    default: 30
+    min: 5
+    max: 100
+
+  COLONIST_LIMIT:
+    type: integer
+    label: Colonist Limit
+    section: Colonies
+    description: At the start, colonies can upgrade it
+    default: 100
+    min: 1
+    max: 10000
+  FREE_COLONISTS:
+    type: integer
+    label: Free Colonists
+    section: Colonies
+    description: The first colonists cost no meals
+    default: 10
+    min: 0
+    max: 1000
+  RECRUITMENT_COST:
+    type: integer
+    label: Meals per New Colonist
+    section: Colonies
+    default: 4
+    min: 0
+    max: 1000
+  BUILDER_SPEED:
+    type: number
+    label: Builder Speed
+    section: Colonies
+    description: 2 is twice as fast
+    default: 1
+    min: 0.1
+    max: 20
+  DIGGER_SPEED:
+    type: number
+    label: Digger Speed
+    section: Colonies
+    description: 2 is twice as fast
+    default: 1
+    min: 0.1
+    max: 20
+  BUILDER_AREA_LIMIT:
+    type: integer
+    label: Builder Area Limit (blocks)
+    section: Colonies
+    description: At the start, colonies can upgrade it
+    default: 1000
+    min: 1
+    max: 10000000
+  DIGGER_AREA_LIMIT:
+    type: integer
+    label: Digger Area Limit (blocks)
+    section: Colonies
+    description: At the start, colonies can upgrade it
+    default: 1000
+    min: 1
+    max: 10000000
+
+  PLAYER_HEALTH:
+    type: integer
+    label: Player Health
+    section: Player Abilities
+    default: 100
+    min: 1
+    max: 10000
+  HEALTH_REGEN_MAX:
+    type: integer
+    label: Health Regenerates Up To
+    section: Player Abilities
+    default: 30
+    min: 0
+    max: 10000
+  HEALTH_REGEN_SPEED:
+    type: number
+    label: Health Regeneration Speed
+    section: Player Abilities
+    default: 1
+    min: 0
+    max: 100
+  FALL_DAMAGE:
+    type: number
+    label: Fall Damage Multiplier
+    section: Player Abilities
+    description: 0 for none
+    default: 1
+    min: 0
+    max: 10
+  PLAYER_SPEED:
+    type: number
+    label: Movement Speed Multiplier
+    section: Player Abilities
+    default: 1
+    min: 0.1
+    max: 5
+  JUMP_POWER:
+    type: number
+    section: Player Abilities
+    default: 6.5
+    min: 1
+    max: 30
+  BUILD_DISTANCE:
+    type: integer
+    label: Building Reach (blocks)
+    section: Player Abilities
+    default: 5
+    min: 1
+    max: 50

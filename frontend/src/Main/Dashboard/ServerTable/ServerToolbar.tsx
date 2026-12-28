@@ -2,13 +2,14 @@ import { forwardRef } from "react";
 import { Button, Chip, CloseButton, Group, Kbd, SegmentedControl, Select, TextInput, Tooltip } from "@mantine/core";
 import { IconPlus, IconSearch } from "@tabler/icons-react";
 
-import { gameIconFact } from "../../../Shared/Util";
+import { gameIcon } from "../../../Shared/Util";
 import { DEFAULT_FILTERS, ScopeFilter, ServerFilters, StatusFilter, isFiltered } from "../../Server/serverUtils";
 
 interface ServerToolbarProps {
     filters: ServerFilters;
     onChange: (filters: ServerFilters) => void;
-    gameTypes: string[];
+    // The [type, name] of each game there are servers of.
+    games: [string, string][];
     hasShared: boolean;
     onAdd: () => void;
 }
@@ -22,7 +23,7 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
 ];
 
 /** Search, filters and the Add Server button above the servers table. */
-const ServerToolbar = forwardRef<HTMLInputElement, ServerToolbarProps>(({ filters, onChange, gameTypes, hasShared, onAdd }, searchRef) => {
+const ServerToolbar = forwardRef<HTMLInputElement, ServerToolbarProps>(({ filters, onChange, games, hasShared, onAdd }, searchRef) => {
     const set = (changes: Partial<ServerFilters>) => onChange({ ...filters, ...changes });
 
     return (
@@ -55,12 +56,12 @@ const ServerToolbar = forwardRef<HTMLInputElement, ServerToolbarProps>(({ filter
                         ]}
                     />
                 )}
-                {gameTypes.length > 1 && (
-                    <Chip.Group multiple value={filters.games} onChange={games => set({ games })}>
+                {games.length > 1 && (
+                    <Chip.Group multiple value={filters.games} onChange={chosen => set({ games: chosen })}>
                         <Group gap={6}>
-                            {gameTypes.map(game => (
-                                <Chip key={game} value={game} size="xs" variant="light" icon={gameIconFact('0.9rem').get(game)}>
-                                    {game}
+                            {games.map(([type, name]) => (
+                                <Chip key={type} value={type} size="xs" variant="light" icon={gameIcon(type, '0.9rem')}>
+                                    {name}
                                 </Chip>
                             ))}
                         </Group>

@@ -1,0 +1,567 @@
+# The server uses Epic's online services. It opens a Steam query port (27015) but never
+# answers on it, so there is no status query. Everything but the port is set in HumanitZServer/GameServerSettings.ini. The game
+# comes with a REF_GameServerSettings.ini that explains every key and has the defaults.
+name: HumanitZ
+category: Survival & Sandbox
+note: The first start downloads about 1.2 GB. The server uses about 4 GB of memory, also when nobody is playing.
+image: indifferentbroccoli/humanitz-server-docker:latest
+internal_port: 7777
+protocol: udp
+port_env: PORT
+data_path: /home/steam/server-files
+status_query: none
+env:
+  PUID: "1000"
+  PGID: "1000"
+resources:
+  cpu_request: "1"
+  memory_request: 5Gi
+  memory_limit: 10Gi
+  storage: 8Gi
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  # Install here rather than in the image's entrypoint, so that the settings can start
+  # from the defaults of the installed version, and new ones are never missing.
+  bash -c '. /home/steam/server/functions.sh; install'
+  export UPDATE_ON_START=false
+  dir=/home/steam/server-files/HumanitZServer
+  cfg=$dir/GameServerSettings.ini
+  mkdir -p "$dir"
+  tr -d '\r' < "$dir/REF_GameServerSettings.ini" > "$cfg"
+
+  plain() { printf %s "$1" | tr -d '\000-\037\177'; }
+  host() { ph_ini "$cfg" "Host Settings" "$1" "$2"; }
+  world() { ph_ini "$cfg" "World Settings" "$1" "$2"; }
+  text() { host "$1" "\"$(ph_escape_quotes "$(plain "$2")")\""; }
+  name=$(plain "$SERVER_NAME" | tr -d '\\' | tr '"' "'")
+  text ServerName "$name"
+  text Password "$SERVER_PASSWORD"
+  # Without a password, a random one, so that nobody can become admin with an empty one.
+  text AdminPass "${ADMIN_PASSWORD:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')}"
+  world_name=$(printf %s "$WORLD_NAME" | tr -cd 'A-Za-z0-9_-')
+  text SaveName "${world_name:-DedicatedSaveMP}"
+  text SearchID "$SEARCH_ID"
+  host RCONEnabled false
+  host MaxPlayers "$MAX_PLAYERS"
+  host ReserveSlots "$RESERVED_SLOTS"
+  host NoDeathFeedback "$ANNOUNCE_DEATHS"
+  host NoJoinFeedback "$ANNOUNCE_JOINS"
+  host UseGlobalBanList "$USE_GLOBAL_BAN_LIST"
+  host AllowFamilySharing "$ALLOW_FAMILY_SHARING"
+  world Voip "$VOICE_CHAT"
+  world SaveIntervalSec "$SAVE_INTERVAL"
+  world StartingSeason "$STARTING_SEASON"
+  world DaysPerSeason "$DAYS_PER_SEASON"
+  world DayDur "$DAY_LENGTH"
+  world NightDur "$NIGHT_LENGTH"
+  world FreezeTime "$FREEZE_TIME_WHEN_EMPTY"
+  world AirDrop "$AIR_DROPS"
+  world AirDropInterval "$AIR_DROP_INTERVAL"
+  world AIEvent "$AI_EVENTS"
+  world PVP "$PVP"
+  world LogoutTimer "$LOGOUT_TIMER"
+  world PermaDeath "$PERMADEATH"
+  world OnDeath "$ON_DEATH"
+  world RespawnTimer "$RESPAWN_TIMER"
+  host LimitedSpawns "$LIMITED_SPAWNS"
+  world XpMultiplier "$XP_MULTIPLIER"
+  world VitalDrain "$VITAL_DRAIN"
+  world Sleep "$SLEEP_DEPRIVATION"
+  world MultiplayerSleep "$MULTIPLAYER_SLEEP"
+  world WeaponBreak "$WEAPON_BREAK"
+  world WeaponDurabilityMulti "$WEAPON_WEAR"
+  world ZombieAmountMulti "$ZOMBIE_AMOUNT"
+  world ZombieDiffHealth "$ZOMBIE_HEALTH"
+  world ZombieDiffSpeed "$ZOMBIE_SPEED"
+  world ZombieDiffDamage "$ZOMBIE_DAMAGE"
+  world ZombieRespawnTimer "$ZOMBIE_RESPAWN"
+  world ZombieDogMulti "$ZOMBIE_DOG_AMOUNT"
+  world HeadshotOnlyMode "$HEADSHOT_ONLY"
+  world HumanAmountMulti "$BANDIT_AMOUNT"
+  world HumanHealth "$BANDIT_HEALTH"
+  world HumanSpeed "$BANDIT_SPEED"
+  world HumanDamage "$BANDIT_DAMAGE"
+  world HumanRespawnTimer "$BANDIT_RESPAWN"
+  world AnimalMulti "$ANIMAL_AMOUNT"
+  world AnimalRespawnTimer "$ANIMAL_RESPAWN"
+  world DogEnabled "$DOGS_ENABLED"
+  world DogNum "$DOG_AMOUNT"
+  world CompanionHealth "$DOG_HEALTH"
+  world CompanionDmg "$DOG_DAMAGE"
+  world LootRespawn "$LOOT_RESPAWN"
+  world LootRespawnTimer "$LOOT_RESPAWN_TIME"
+  world PickupRespawnTimer "$PICKUP_RESPAWN_TIME"
+  world RarityFood "$LOOT_FOOD"
+  world RarityDrink "$LOOT_DRINK"
+  world RarityMelee "$LOOT_MELEE"
+  world RarityRanged "$LOOT_RANGED"
+  world RarityAmmo "$LOOT_AMMO"
+  world RarityArmor "$LOOT_ARMOR"
+  world RarityResources "$LOOT_RESOURCES"
+  world RarityOther "$LOOT_OTHER"
+  world FoodDecay "$FOOD_DECAY"
+  world BuildingHealth "$BUILDING_HEALTH"
+  world AllowDismantle "$ALLOW_DISMANTLE"
+  world AllowHouseDismantle "$ALLOW_HOUSE_DISMANTLE"
+  world Territory "$TERRITORY"
+  world NoBuildZone "$NO_BUILD_ZONES"
+  world Decay "$SPAWN_POINT_DECAY"
+  world BuildingDecay "$BUILDING_DECAY"
+  world GenFuel "$GENERATOR_FUEL"
+  world MaxOwnedCars "$MAX_OWNED_CARS"
+  world RecycleCar "$RECYCLE_CAR"
+  ids() { printf '%s\n' "$1" | tr ',; ' '\n\n\n' | grep . || true; }
+  ids "$ADMIN_IDS" > "$dir/AdminList.txt"
+  ids "$RESERVED_IDS" > "$dir/F_ReservedSlots.txt"
+  if [ -n "$WELCOME_MESSAGE" ]; then
+    printf '%s\n' "$WELCOME_MESSAGE" | sed 's/\\n/\n/g' > "$dir/WelcomeMessage.txt"
+  else
+    rm -f "$dir/WelcomeMessage.txt"
+  fi
+common_fields:
+  - field: SERVER_NAME
+    description: Name shown in the server browser. Avoid the word "Official", or the server may not start
+    default: PlayHub HumanitZ Server
+  - SERVER_PASSWORD
+  - field: ADMIN_PASSWORD
+    description: Type /adminaccess and this password in the game's chat to become admin. Leave empty to turn that off
+  - field: MAX_PLAYERS
+    default: 16
+    max: 24
+fields:
+  WELCOME_MESSAGE:
+    section: Server
+    description: Shown to players who join. \n starts a new line
+  WORLD_NAME:
+    section: World
+    description: A new name starts a new world and keeps the old one. Letters, numbers, - and _ only
+    default: DedicatedSaveMP
+  ADMIN_IDS:
+    label: Admins
+    section: Server
+    description: SteamID64 numbers of players who are always admin, separated by commas
+  SEARCH_ID:
+    label: Search ID
+    section: Server
+    description: Change it to hide the server from the normal list. Players then find it by entering this ID
+    default: HumanitZ_Dedicated
+  RESERVED_SLOTS:
+    type: integer
+    section: Server
+    description: Slots kept free for the players below. The same number as Max Players makes it a whitelist
+    min: 0
+    max: 24
+    default: 0
+  RESERVED_IDS:
+    label: Players With a Reserved Slot
+    section: Server
+    description: SteamID64 numbers, separated by commas
+  ANNOUNCE_DEATHS:
+    type: boolean
+    section: Server
+    description: Tell everyone when a player dies
+    true_value: "false"
+    false_value: "true"
+    default: false
+  ANNOUNCE_JOINS:
+    type: boolean
+    label: Announce Joining and Leaving
+    section: Server
+    true_value: "false"
+    false_value: "true"
+    default: false
+  USE_GLOBAL_BAN_LIST:
+    type: boolean
+    label: Use the Official Ban List
+    section: Server
+    description: Refuse players who are banned on the official servers
+    default: true
+  ALLOW_FAMILY_SHARING:
+    type: boolean
+    label: Allow Steam Family Sharing
+    section: Server
+    default: true
+  VOICE_CHAT:
+    type: boolean
+    section: Server
+    default: true
+  SAVE_INTERVAL:
+    type: integer
+    label: Autosave Interval (seconds)
+    section: World
+    min: 60
+    max: 3600
+    default: 300
+  STARTING_SEASON:
+    type: integer
+    section: World
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Summer, 1: Autumn, 2: Winter, 3: Spring}
+    default: 1
+  DAYS_PER_SEASON:
+    type: integer
+    section: World
+    description: In game days
+    min: 1
+    default: 5
+  DAY_LENGTH:
+    type: integer
+    label: Length of the Day (minutes)
+    section: World
+    min: 1
+    default: 40
+  NIGHT_LENGTH:
+    type: integer
+    label: Length of the Night (minutes)
+    section: World
+    min: 1
+    default: 20
+  FREEZE_TIME_WHEN_EMPTY:
+    type: boolean
+    label: Stop Time Without Players
+    section: World
+    default: true
+  AIR_DROPS:
+    type: boolean
+    section: World
+    default: true
+  AIR_DROP_INTERVAL:
+    type: integer
+    label: Days Between Air Drops
+    section: World
+    description: In game days
+    min: 1
+    default: 1
+  AI_EVENTS:
+    type: integer
+    label: Attacks on Players
+    section: World
+    description: How often zombies or bandits raid the place where players are
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: {0: Never, 1: Rarely, 2: Normal, 3: Often, 4: Insane}
+    default: 2
+  PVP:
+    type: boolean
+    label: PvP
+    section: Players
+    description: "Also decides whether players can use each other's cars and containers"
+    default: true
+  LOGOUT_TIMER:
+    type: integer
+    label: Logout Delay (seconds)
+    section: Players
+    description: Only with PvP. 0 for none
+    min: 0
+    default: 30
+  PERMADEATH:
+    type: boolean
+    label: Permanent Death
+    section: Players
+    description: Players who die lose their character
+    default: false
+  ON_DEATH:
+    type: integer
+    label: Lost on Death
+    section: Players
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Nothing, 1: Backpack and weapon in hand, 2: Also pockets, 3: Everything}
+    default: 2
+  RESPAWN_TIMER:
+    type: integer
+    label: Respawn Delay (seconds)
+    section: Players
+    min: 0
+    default: 15
+  LIMITED_SPAWNS:
+    type: boolean
+    section: Players
+    description: Players can only start at a random coast or at their own spawn point
+    default: false
+  XP_MULTIPLIER:
+    type: number
+    label: Experience Multiplier
+    section: Players
+    min: 0
+    default: 1
+  VITAL_DRAIN:
+    type: integer
+    label: Hunger and Thirst
+    section: Players
+    description: How fast vitals drain
+    enum: [0, 1, 2]
+    enum_labels: {0: Slow, 1: Normal, 2: Fast}
+    default: 1
+  SLEEP_DEPRIVATION:
+    type: boolean
+    label: Players Get Tired
+    section: Players
+    default: true
+  MULTIPLAYER_SLEEP:
+    type: boolean
+    label: Sleep to Pass Time
+    section: Players
+    description: When everyone uses the sleep emote at the same time
+    default: false
+  WEAPON_BREAK:
+    type: boolean
+    label: Weapons Break
+    section: Players
+    default: true
+  WEAPON_WEAR:
+    type: number
+    label: Weapon Wear Multiplier
+    section: Players
+    min: 0
+    default: 1
+  ZOMBIE_AMOUNT:
+    type: number
+    label: Zombie Amount Multiplier
+    section: Zombies and Bandits
+    description: High values need a faster server
+    min: 0
+    default: 1
+  ZOMBIE_HEALTH:
+    type: integer
+    section: Zombies and Bandits
+    enum: &difficulty [0, 1, 2, 3, 4, 5]
+    enum_labels: &difficulty_labels {0: Very Easy, 1: Easy, 2: Normal, 3: Hard, 4: Very Hard, 5: Nightmare}
+    default: 1
+  ZOMBIE_SPEED:
+    type: integer
+    section: Zombies and Bandits
+    enum: *difficulty
+    enum_labels: *difficulty_labels
+    default: 2
+  ZOMBIE_DAMAGE:
+    type: integer
+    section: Zombies and Bandits
+    enum: *difficulty
+    enum_labels: *difficulty_labels
+    default: 3
+  ZOMBIE_RESPAWN:
+    type: integer
+    label: Zombie Respawn Time (minutes)
+    section: Zombies and Bandits
+    description: 0 for never
+    min: 0
+    default: 90
+  ZOMBIE_DOG_AMOUNT:
+    type: number
+    label: Zombie Dog Amount Multiplier
+    section: Zombies and Bandits
+    min: 0
+    default: 1
+  HEADSHOT_ONLY:
+    type: boolean
+    label: Headshot Only Mode
+    section: Zombies and Bandits
+    default: false
+  BANDIT_AMOUNT:
+    type: number
+    label: Bandit Amount Multiplier
+    section: Zombies and Bandits
+    min: 0
+    default: 1
+  BANDIT_HEALTH:
+    type: integer
+    section: Zombies and Bandits
+    enum: *difficulty
+    enum_labels: *difficulty_labels
+    default: 2
+  BANDIT_SPEED:
+    type: integer
+    section: Zombies and Bandits
+    enum: *difficulty
+    enum_labels: *difficulty_labels
+    default: 2
+  BANDIT_DAMAGE:
+    type: integer
+    section: Zombies and Bandits
+    enum: *difficulty
+    enum_labels: *difficulty_labels
+    default: 2
+  BANDIT_RESPAWN:
+    type: integer
+    label: Bandit Respawn Time (minutes)
+    section: Zombies and Bandits
+    description: 0 for never
+    min: 0
+    default: 90
+  ANIMAL_AMOUNT:
+    type: number
+    label: Animal Amount Multiplier
+    section: Animals
+    min: 0
+    default: 1
+  ANIMAL_RESPAWN:
+    type: integer
+    label: Animal Respawn Time (minutes)
+    section: Animals
+    description: 0 for never
+    min: 0
+    default: 90
+  DOGS_ENABLED:
+    type: boolean
+    label: Dog Companions
+    section: Animals
+    default: true
+  DOG_AMOUNT:
+    type: integer
+    label: Dogs in the World
+    section: Animals
+    min: 0
+    default: 8
+  DOG_HEALTH:
+    type: integer
+    section: Animals
+    enum: &level [0, 1, 2]
+    enum_labels: &level_labels {0: Low, 1: Normal, 2: High}
+    default: 1
+  DOG_DAMAGE:
+    type: integer
+    section: Animals
+    enum: *level
+    enum_labels: *level_labels
+    default: 1
+  LOOT_RESPAWN:
+    type: boolean
+    label: Loot Respawns
+    section: Loot
+    default: true
+  LOOT_RESPAWN_TIME:
+    type: integer
+    label: Container Respawn Time (minutes)
+    section: Loot
+    min: 1
+    default: 60
+  PICKUP_RESPAWN_TIME:
+    type: integer
+    label: Item Respawn Time (minutes)
+    section: Loot
+    description: For items lying around
+    min: 1
+    default: 90
+  LOOT_FOOD:
+    type: integer
+    label: Food
+    section: Loot
+    enum: &amount [0, 1, 2, 3, 4]
+    enum_labels: &amount_labels {0: Scarce, 1: Low, 2: Normal, 3: Plentiful, 4: Abundant}
+    default: 2
+  LOOT_DRINK:
+    type: integer
+    label: Drinks
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_MELEE:
+    type: integer
+    label: Melee Weapons
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_RANGED:
+    type: integer
+    label: Guns and Bows
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_AMMO:
+    type: integer
+    label: Ammunition
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_ARMOR:
+    type: integer
+    label: Armor
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_RESOURCES:
+    type: integer
+    label: Resources
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  LOOT_OTHER:
+    type: integer
+    label: Other Items
+    section: Loot
+    enum: *amount
+    enum_labels: *amount_labels
+    default: 2
+  FOOD_DECAY:
+    type: number
+    label: Food Decay Multiplier
+    section: Loot
+    description: 0 for none
+    min: 0
+    default: 1
+  BUILDING_HEALTH:
+    type: number
+    label: Building Health Multiplier
+    section: Building and Vehicles
+    min: 0
+    default: 1
+  ALLOW_DISMANTLE:
+    type: boolean
+    label: Dismantle Own Buildings
+    section: Building and Vehicles
+    default: true
+  ALLOW_HOUSE_DISMANTLE:
+    type: boolean
+    label: Dismantle Things in Houses
+    section: Building and Vehicles
+    default: true
+  TERRITORY:
+    type: boolean
+    label: Protect Spawn Points
+    section: Building and Vehicles
+    description: "Others can't build near a player's or clan's spawn point"
+    default: true
+  NO_BUILD_ZONES:
+    type: boolean
+    section: Building and Vehicles
+    description: Forbid building in certain areas
+    default: true
+  SPAWN_POINT_DECAY:
+    type: integer
+    label: Spawn Point Decay (real days)
+    section: Building and Vehicles
+    description: How long a spawn point lasts. Buildings near it decay after that
+    min: 1
+    default: 7
+  BUILDING_DECAY:
+    type: integer
+    label: Building Decay (real days)
+    section: Building and Vehicles
+    description: For buildings no spawn point protects. 0 for none
+    min: 0
+    default: 7
+  GENERATOR_FUEL:
+    type: number
+    label: Generator Fuel Multiplier
+    section: Building and Vehicles
+    min: 0.01
+    max: 4
+    default: 1
+  MAX_OWNED_CARS:
+    type: integer
+    label: Cars per Player
+    section: Building and Vehicles
+    min: 0
+    default: 2
+  RECYCLE_CAR:
+    type: integer
+    label: Unused Cars Are Freed After (real days)
+    section: Building and Vehicles
+    description: "Counted from the owner's last login. 0 for never"
+    min: 0
+    default: 14

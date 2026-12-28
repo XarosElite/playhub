@@ -1,0 +1,598 @@
+# The image only sets ports, the player count, network limits and mods. The name, the passwords, the
+# world and all other settings exist only behind the game's own HTTPS API, on the game port. So `setup`
+# writes a script that uses it, and stays on as the parent of the game, to save the world before a stop.
+# API: https://satisfactory.wiki.gg/wiki/Dedicated_servers/HTTPS_API
+name: Satisfactory
+category: Building & Simulation
+image: indifferentbroccoli/satisfactory-server-docker:latest
+note: >-
+  Downloads about 1.5 GB on the first start. Players add the server by address and port in the game's Server Manager.
+  It needs a lot of memory, 8 GB or more for large factories
+internal_port: 7777
+protocol: both
+# The game can't be reached through a different port than the one it listens on.
+port_env: GAME_PORT
+ports:
+  - {name: messaging, port: 7778, protocol: tcp, env: RELIABLE_PORT}
+data_path: /satisfactory
+status_query: none
+resources:
+  cpu_request: "1"
+  memory_request: 4Gi
+  memory_limit: 12Gi
+  storage: 15Gi
+env:
+  UPDATE_ON_START: "false"  # setup does it, so that the game still starts when Steam can't be reached
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  dir=/satisfactory
+  own="$dir/.playhub"
+  if ! mkdir -p "$own" "$dir/saves"; then
+    echo "PlayHub: user $(id -u) can't write to the volume, so the game can't be installed."
+    sleep 60
+    exit 1
+  fi
+  chmod 700 "$own"
+  if [ "$SERVER_PASSWORD" = "$ADMIN_PASSWORD" ]; then
+    echo "PlayHub: the server password and the admin password must be different. Change one of them."
+    sleep 60
+    exit 1
+  fi
+
+  # The game keeps its saves in the home directory, outside the volume.
+  mkdir -p "$HOME/.config"
+  [ -L "$HOME/.config/Epic" ] || rm -rf "$HOME/.config/Epic"
+  ln -sfn "$dir/saves" "$HOME/.config/Epic"
+  # The name, passwords and certificate are in a file named after the port.
+  settings="$dir/saves/FactoryGame/Saved/SaveGames"
+  if [ ! -e "$settings/ServerSettings.$GAME_PORT.sav" ]; then
+    old="$(ls -t "$settings"/ServerSettings.*.sav 2>/dev/null | head -n 1)"
+    [ -z "$old" ] || mv "$old" "$settings/ServerSettings.$GAME_PORT.sav"
+  fi
+
+  export MODS="$(printf %s "$MODS" | tr -cd 'A-Za-z0-9_,-')"
+  net="-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]"
+  EXTRA_ARGS="-ini:Engine:[/Script/FactoryGame.FGSaveSession]:mNumRotatingAutosaves=$AUTOSAVES_KEPT"
+  EXTRA_ARGS="$EXTRA_ARGS $net:NetServerMaxTickRate=$TICK_RATE $net:LanServerMaxTickRate=$TICK_RATE"
+  [ "$SEASONAL_EVENTS" = true ] || EXTRA_ARGS="$EXTRA_ARGS -DisableSeasonalEvents"
+  [ "$SEND_CRASH_REPORTS" = true ] || EXTRA_ARGS="$EXTRA_ARGS -ini:Engine:[CrashReportClient]:bImplicitSend=False"
+  export EXTRA_ARGS
+
+  cat > /tmp/playhub-api.pl <<'PERL'
+  use strict;
+  use warnings;
+  use IPC::Open2;
+  $| = 1;
+  $SIG{PIPE} = "IGNORE";
+  my $own = "/satisfactory/.playhub";
+  our $token = "";
+
+  sub say_it { print "PlayHub: $_[0]\n" }
+  sub setting { defined $ENV{$_[0]} ? $ENV{$_[0]} : "" }
+  sub on { setting($_[0]) eq "true" }
+  sub flag { on($_[0]) ? "True" : "False" }
+  sub load { open(my $h, "<", "$own/$_[0]") or return ""; local $/; my $t = <$h>; defined $t ? $t : "" }
+  sub store {
+    umask 077;
+    open(my $h, ">", "$own/$_[0].new") or return say_it("could not write $own/$_[0]: $!");
+    print $h $_[1];
+    close($h) && rename("$own/$_[0].new", "$own/$_[0]");
+  }
+
+  # JSON, as the image has no module or program for it. \1 and \0 are true and false.
+  sub quote {
+    my $s = shift;
+    $s =~ s/([\\"])/\\$1/g;
+    $s =~ s/([\x00-\x1f])/sprintf("\\u%04x", ord $1)/ge;
+    return "\"$s\"";
+  }
+  sub json {
+    my $v = shift;
+    return "{" . join(",", map { quote($_) . ":" . json($v->{$_}) } sort keys %$v) . "}" if ref $v eq "HASH";
+    return $$v ? "true" : "false" if ref $v;
+    return quote($v);
+  }
+  sub utf8_char { my $c = chr shift; utf8::encode($c); $c }
+  sub unquote {
+    my $s = shift;
+    my %plain = (b => "\b", f => "\f", n => "\n", r => "\r", t => "\t");
+    $s =~ s{\\(?:u([dD][89abAB]..)\\u([dD][c-fC-F]..)|u(....)|(.))}{
+      defined $1 ? utf8_char(0x10000 + ((hex($1) & 0x3ff) << 10) + (hex($2) & 0x3ff))
+      : defined $3 ? utf8_char(hex $3) : exists $plain{$4} ? $plain{$4} : $4 }ges;
+    return $s;
+  }
+  sub parse {  # reads one value at pos($_[0])
+    $_[0] =~ /\G\s*/gc;
+    if ($_[0] =~ /\G\{\s*/gc) {
+      my %h;
+      while ($_[0] !~ /\G\s*\}/gc) {
+        $_[0] =~ /\G\s*,?\s*"((?:[^"\\]|\\.)*)"\s*:/gcs or die "bad JSON\n";
+        my $key = unquote($1);
+        $h{$key} = parse($_[0]);
+      }
+      return \%h;
+    }
+    if ($_[0] =~ /\G\[\s*/gc) {
+      my @a;
+      while ($_[0] !~ /\G\s*\]/gc) { $_[0] =~ /\G\s*,/gc; push @a, parse($_[0]) }
+      return \@a;
+    }
+    return unquote($1) if $_[0] =~ /\G"((?:[^"\\]|\\.)*)"/gcs;
+    return $1 eq "true" ? 1 : $1 =~ /^(false|null)$/ ? "" : $1 if $_[0] =~ /\G([-+.\w]+)/gc;
+    die "bad JSON\n";
+  }
+
+  # Calls the server once. The request goes through curl's input, as other users can see arguments.
+  # Returns the HTTP status (0 without an answer), the data and the error code.
+  sub once {
+    my ($function, $data, $seconds) = @_;
+    my $body = json({function => $function, data => $data});
+    $body =~ s/([\\"])/\\$1/g;
+    my $pid = open2(my $out, my $in, "curl", "-sk", "-K", "-", "--max-time", $seconds);
+    print $in "url = \"https://127.0.0.1:$ENV{GAME_PORT}/api/v1\"\nheader = \"Content-Type: application/json\"\n",
+      ($token ne "" ? "header = \"Authorization: Bearer $token\"\n" : ""),
+      "data-binary = \"$body\"\nwrite-out = \"\\n%{http_code}\"\n";
+    close $in;
+    my $text = do { local $/; <$out> };
+    close $out;
+    waitpid($pid, 0);
+    $text = "" if !defined $text;
+    my $status = $text =~ s/\n(\d{3})\z// ? $1 + 0 : 0;
+    my $answer = $text =~ /\S/ ? eval { pos($text) = 0; parse($text) } : {};
+    $answer = {} if ref $answer ne "HASH";
+    my $error = $answer->{errorCode} || ($status >= 400 ? "HTTP $status" : "");
+    return ($status, ref $answer->{data} eq "HASH" ? $answer->{data} : {}, $error);
+  }
+  # The same, but waits while the server is busy loading a world.
+  sub call {
+    my ($function, $data) = @_;
+    for (1 .. 60) {
+      my ($status, $answer, $error) = once($function, $data || {}, 30);
+      return ($answer, $error) if $status;
+      sleep 5;
+    }
+    return ({}, "no answer");
+  }
+  sub change {
+    my ($what, $function, $data) = @_;
+    my (undef, $error) = call($function, $data);
+    say_it($error eq "" ? $what : "failed: $what ($error)");
+    return $error eq "";
+  }
+  sub login {
+    my ($function, $level, %more) = @_;
+    local $token = "";
+    my ($answer) = call($function, {minimumPrivilegeLevel => $level, %more});
+    return $answer->{authenticationToken} || "";
+  }
+  sub state_now { my ($answer) = call("QueryServerState"); $answer->{serverGameState} || {} }
+  sub wait_for_world {
+    my ($name, $tries) = @_;
+    for (1 .. $tries) {
+      my $state = state_now();
+      return 1 if $state->{isGameRunning} && (!defined $name || ($state->{activeSessionName} || "") eq $name);
+      sleep 3;
+    }
+    return 0;
+  }
+
+  # An API token keeps working when the admin password changes, so a new one can be set here.
+  sub sign_in {
+    $token = load("token");
+    if ($token ne "") {
+      my (undef, $error) = call("GetServerOptions");
+      return 1 if $error eq "";
+    }
+    $token = login("PasswordlessLogin", "InitialAdmin");
+    if ($token ne "") {
+      my ($answer, $error) = call("ClaimServer", {serverName => setting("SERVER_NAME"), adminPassword => setting("ADMIN_PASSWORD")});
+      $token = $answer->{authenticationToken} || "";
+      say_it($token ne "" ? "claimed the server" : "could not claim the server ($error)");
+    } else {
+      $token = login("PasswordLogin", "Administrator", password => setting("ADMIN_PASSWORD"));
+    }
+    if ($token eq "") {
+      say_it("could not sign in to the server, so its settings were not changed. If the admin password was changed in the game, enter that one here.");
+      return 0;
+    }
+    my ($answer, $error) = call("RunCommand", {command => "server.GenerateAPIToken"});
+    if (($answer->{commandResult} || "") =~ m{([A-Za-z0-9+/=_-]{8,}\.[0-9A-Fa-f]{16,})}) {
+      $token = $1;
+      store("token", $token);
+    } else {
+      say_it("got no API token ($error)");
+    }
+    return 1;
+  }
+
+  sub passwords {
+    my ($admin, $player) = (setting("ADMIN_PASSWORD"), setting("SERVER_PASSWORD"));
+    if (login("PasswordLogin", "Administrator", password => $admin) eq "") {
+      # It may be the old player password, which the game refuses.
+      call("SetClientPassword", {password => ""});
+      change("changed the admin password", "SetAdminPassword", {password => $admin});
+    }
+    if ($player eq "") {
+      change("removed the server password", "SetClientPassword", {password => ""}) if login("PasswordlessLogin", "Client") eq "";
+    } elsif (login("PasswordLogin", "Client", password => $player) eq "") {
+      change("changed the server password", "SetClientPassword", {password => $player});
+    }
+  }
+
+  my %rules = (  # Creative Mode
+    "FG.GameRules.NoPower" => "NO_POWER",
+    "FG.GameRules.NoFuelCost" => "NO_FUEL",
+    "FG.GameRules.NoUnlockCost" => "NO_UNLOCK_COST",
+    "FG.GameRules.UnlockInstantAltRecipes" => "INSTANT_ALTERNATE_RECIPES",
+    "FG.GameRules.DisableArachnidCreatures" => "NO_ARACHNIDS",
+    "FG.PlayerRules.NoBuildCost" => "NO_BUILD_COST",
+    "FG.PlayerRules.GodMode" => "GOD_MODE",
+    "FG.PlayerRules.FlightMode" => "FLIGHT_MODE",
+  );
+  my %modes = (  # only for a new world: [setting, the game's default]
+    "FG.GameMode.SpacePartsCostMultiplier" => ["SPACE_ELEVATOR_COST", 100],
+    "FG.GameMode.PartsCostMultiplier" => ["RECIPE_COST", 100],
+    "FG.GameMode.EnergyCostMultiplier" => ["POWER_USE", 100],
+    "FG.GameMode.NodeRandomization" => ["NODE_RANDOMIZATION", 0],
+    "FG.GameMode.NodePuritySettings" => ["NODE_PURITY", 0],
+    "FG.GameMode.NodeRandomizationSeed" => ["WORLD_SEED", 0],
+  );
+
+  sub load_newest {
+    my ($session) = @_;
+    my ($save) = sort { $b->{saveDateTime} cmp $a->{saveDateTime} } @{$session->{saveHeaders} || []};
+    return 0 if !$save;
+    my $creative = on("CREATIVE_MODE") || $save->{isCreativeModeEnabled} ? 1 : 0;
+    return change("loading the save $save->{saveName}", "LoadGame",
+                  {saveName => $save->{saveName}, enableAdvancedGameSettings => \$creative});
+  }
+
+  # Another world name starts or loads another world. While it stays the same, whatever
+  # the admins load in the game is left alone.
+  sub world {
+    my $name = setting("WORLD_NAME");
+    $name =~ s/[^A-Za-z0-9 _\-\x80-\xff]//g;
+    $name =~ s/^\s+|\s+$//g;
+    $name = "PlayHub" if length($name) < 3;
+
+    my ($answer, $error) = call("EnumerateSessions");
+    return say_it("could not list the worlds ($error)") if $error ne "";
+    my @sessions = grep { @{$_->{saveHeaders} || []} } @{$answer->{sessions} || []};
+    if (@sessions && load("world") eq $name) {
+      return if wait_for_world(undef, 20);
+      my $auto = state_now()->{autoLoadSessionName} || $name;
+      my ($session) = grep { $_->{sessionName} eq $auto } @sessions;
+      load_newest($session || $sessions[0]) && wait_for_world(undef, 100);
+      return;
+    }
+
+    my ($session) = grep { $_->{sessionName} eq $name } @sessions;
+    if ($session) {
+      my $state = state_now();
+      if (!$state->{isGameRunning} || $state->{activeSessionName} ne $name) {
+        load_newest($session) or return;
+      }
+    } else {
+      my %new = map { setting($modes{$_}[0]) ne "" && setting($modes{$_}[0]) != $modes{$_}[1] ? ($_ => setting($modes{$_}[0])) : () } keys %modes;
+      my %creative;
+      if (on("CREATIVE_MODE")) {
+        %creative = map { $_ => flag($rules{$_}) } keys %rules;
+        $creative{"FG.GameRules.StartingTier"} = setting("STARTING_TIER") if setting("STARTING_TIER");
+      }
+      my $start = setting("STARTING_LOCATION");
+      # Every key is required.
+      my ($status, undef, $error) = once("CreateNewGame", {newGameData => {
+        sessionName => $name, mapName => "", startingLocation => $start eq "random" ? "" : $start, bSkipOnboarding => \1,
+        advancedGameSettings => \%creative, gameModeSettings => \%new, customOptionsOnlyForModding => {}}}, 300);
+      return say_it("could not create the world $name ($error)") if $error ne "";
+      say_it("creating the world $name");
+    }
+    wait_for_world($name, 200) or return say_it("the world $name did not start");
+    # Without a save, a new world would be gone after a restart.
+    $session or change("saved the new world", "SaveGame", {saveName => $name}) or return;
+    change("$name is the world to start with", "SetAutoLoadSessionName", {sessionName => $name}) && store("world", $name);
+  }
+
+  sub start {
+    until ((once("HealthCheck", {clientCustomData => ""}, 10))[0] == 200) { sleep 1 }
+    sign_in() or return;
+    passwords();
+    change("set the server name", "RenameServer", {serverName => setting("SERVER_NAME")});
+    change("set the server options", "ApplyServerOptions", {updatedServerOptions => {
+      "FG.DSAutoPause" => flag("AUTO_PAUSE"),
+      "FG.DSAutoSaveOnDisconnect" => flag("SAVE_ON_DISCONNECT"),
+      "FG.AutosaveInterval" => (setting("AUTOSAVE_INTERVAL") || 0) * 60 . ".0",
+      "FG.NetworkQuality" => setting("NETWORK_QUALITY"),
+      "FG.SendGameplayData" => flag("SEND_GAMEPLAY_DATA"),
+      "FG.AgreeToCrashUpload" => flag("SEND_CRASH_REPORTS"),
+    }});
+    world();
+    # Sending any of these turns Creative Mode on for good. In worlds where that was done, they are
+    # switched off once, and other worlds are left alone.
+    my $on = on("CREATIVE_MODE");
+    my %creative = map { $_ => 1 } split(/\n/, load("creative"));
+    my $world = state_now()->{activeSessionName} || "";
+    if ($on || $creative{$world}) {
+      if (change($on ? "set the Creative Mode options" : "switched the Creative Mode options off", "ApplyAdvancedGameSettings",
+                 {appliedAdvancedGameSettings => {map { $_ => $on ? flag($rules{$_}) : "False" } keys %rules}})) {
+        $on ? $creative{$world} = 1 : delete $creative{$world};
+        store("creative", join("\n", sort keys %creative));
+      }
+    }
+    say_it("the server is set up");
+  }
+
+  sub stop {
+    $token = load("token");
+    my (undef, $answer) = once("QueryServerState", {}, 20);
+    my $state = $answer->{serverGameState} || {};
+    return if !$state->{isGameRunning};
+    my ($status, undef, $error) = once("SaveGame", {saveName => "$state->{activeSessionName}_stop"}, 60);
+    say_it($status && $error eq "" ? "saved the world" : "could not save the world ($error)");
+  }
+
+  $ARGV[0] eq "stop" ? stop() : start();
+  PERL
+
+  # Runs a command and waits for it, also when a signal comes in between.
+  ph_run() {
+    "$@" &
+    child=$!
+    while kill -0 "$child" 2>/dev/null; do
+      wait "$child"
+      code=$?
+    done
+  }
+  ph_stop() {
+    stopping=1
+    [ -z "$api" ] || kill "$api" 2>/dev/null
+    [ -z "$api" ] || perl /tmp/playhub-api.pl stop
+    kill -TERM "$child" 2>/dev/null
+  }
+  unset PLAYHUB_SETUP
+  stopping= api= child=
+  trap ph_stop TERM INT
+  # The game ends itself for its daily restart and for "quit" on its console.
+  while [ -z "$stopping" ]; do
+    ph_run bash -c '. /home/steam/server/functions.sh; install_server'
+    [ -z "$stopping" ] || break
+    if [ "$code" = 0 ]; then
+      touch "$own/installed"
+    elif [ -e "$own/installed" ]; then
+      echo "PlayHub: could not check for updates, starting the installed version."
+    else
+      echo "PlayHub: the game could not be installed, see above. Trying again in a minute."
+      ph_run sleep 60
+      exit 1
+    fi
+    perl /tmp/playhub-api.pl start &
+    api=$!
+    ph_run "$@"
+    kill "$api" 2>/dev/null
+    api=
+    [ "$code" = 0 ] || break
+    [ -n "$stopping" ] || ph_run sleep 5
+  done
+  [ -z "$stopping" ] || exit 0
+  exit "$code"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Satisfactory Server
+    description: Name shown in the game's Server Manager
+  - field: SERVER_PASSWORD
+    description: Leave empty for a public server. Must differ from the admin password
+  - field: ADMIN_PASSWORD
+    required: true
+    description: For the game's Server Manager, where admins can load saves, change settings and use the console
+  - field: MAX_PLAYERS
+    description: The game is made for 4. More need more memory and can make the server slower
+    default: 4
+    max: 127
+fields:
+  BRANCH:
+    label: Game Version
+    description: Players need the same version. Worlds saved by a newer version may not load in an older one
+    enum: [public, experimental]
+    enum_labels: {public: Stable, experimental: Experimental}
+    default: public
+  MODS:
+    label: Mods
+    description: >-
+      Mod references from ficsit.app, separated by commas. List the mods they depend on too, such as SML.
+      Players need the same mods
+    placeholder: SML,RefinedPower
+  SEASONAL_EVENTS:
+    type: boolean
+    label: Seasonal Events
+    description: Such as FICSMAS in December
+    default: true
+
+  WORLD_NAME:
+    section: World
+    description: Another name starts another world. The old one is kept. Letters, numbers, spaces, - and _
+    default: PlayHub
+    required: true
+  STARTING_LOCATION:
+    section: World
+    description: For a new world
+    enum: [Grass Fields, Rocky Desert, Northern Forest, DuneDesert, random]
+    enum_labels:
+      Grass Fields: Grass Fields (easiest)
+      Rocky Desert: Rocky Desert
+      Northern Forest: Northern Forest
+      DuneDesert: Dune Desert (hardest)
+      random: Random
+    default: Grass Fields
+
+  SPACE_ELEVATOR_COST:
+    type: integer
+    label: Space Elevator Parts
+    section: New World Rules
+    description: These rules are fixed once a world is created
+    enum: [25, 50, 75, 100, 200, 500, 1000, 2500, 5000, 10000]
+    enum_labels: {25: x0.25, 50: x0.5, 75: x0.75, 100: Normal, 200: x2, 500: x5, 1000: x10, 2500: x25, 5000: x50, 10000: x100}
+    default: 100
+  RECIPE_COST:
+    type: integer
+    label: Recipe Parts
+    section: New World Rules
+    enum: [25, 50, 75, 100, 125, 150, 175, 200]
+    enum_labels: {25: x0.25, 50: x0.5, 75: x0.75, 100: Normal, 125: x1.25, 150: x1.5, 175: x1.75, 200: x2}
+    default: 100
+  POWER_USE:
+    type: integer
+    label: Power Consumption
+    section: New World Rules
+    enum: [25, 50, 75, 100, 200, 500]
+    enum_labels: {25: x0.25, 50: x0.5, 75: x0.75, 100: Normal, 200: x2, 500: x5}
+    default: 100
+  NODE_RANDOMIZATION:
+    type: integer
+    label: Resource Nodes
+    section: New World Rules
+    enum: [0, 1, 2, 3, 4]
+    enum_labels: {0: Normal, 1: Random, 2: More basic resources, 3: More advanced resources, 4: More fossil fuels}
+    default: 0
+  NODE_PURITY:
+    type: integer
+    label: Resource Node Purity
+    section: New World Rules
+    enum: [0, 1, 5, 2, 6, 3, 4]
+    enum_labels: {0: Normal, 1: All pure, 5: Mostly pure, 2: All average, 6: Mostly impure, 3: All impure, 4: Random}
+    default: 0
+  WORLD_SEED:
+    type: integer
+    section: New World Rules
+    description: For random resource nodes. 0 for a random one
+    default: 0
+    min: -2147483648
+    max: 2147483647
+
+  AUTO_PAUSE:
+    type: boolean
+    label: Pause When Empty
+    section: Saving & Pausing
+    description: Factories stand still while nobody is online
+    default: true
+  SAVE_ON_DISCONNECT:
+    type: boolean
+    label: Save When a Player Leaves
+    section: Saving & Pausing
+    default: true
+  AUTOSAVE_INTERVAL:
+    type: integer
+    label: Autosave Interval (minutes)
+    section: Saving & Pausing
+    description: 0 for no autosaves
+    default: 5
+    min: 0
+    max: 120
+  AUTOSAVES_KEPT:
+    type: integer
+    label: Autosaves to Keep
+    section: Saving & Pausing
+    default: 3
+    min: 1
+    max: 100
+
+  CREATIVE_MODE:
+    type: boolean
+    label: Creative Mode
+    section: Creative Mode
+    description: Needed for the options below. Turns achievements off for this world for good
+    default: false
+  STARTING_TIER:
+    type: integer
+    label: Starting Tier
+    section: Creative Mode
+    description: For a new world
+    enum: [0, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    enum_labels: {0: Normal, 2: Tier 2, 3: Tier 3, 4: Tier 4, 5: Tier 5, 6: Tier 6, 7: Tier 7, 8: Tier 8, 9: Tier 9, 10: All tiers}
+    default: 0
+  NO_POWER:
+    type: boolean
+    label: Buildings Need No Power
+    section: Creative Mode
+    default: false
+  NO_FUEL:
+    type: boolean
+    label: Vehicles Need No Fuel
+    section: Creative Mode
+    default: false
+  NO_UNLOCK_COST:
+    type: boolean
+    label: Free Unlocks
+    section: Creative Mode
+    description: Milestones, research and the AWESOME Shop cost nothing
+    default: false
+  INSTANT_ALTERNATE_RECIPES:
+    type: boolean
+    label: Instant Alternate Recipes
+    section: Creative Mode
+    description: Unlocked without hard drives as soon as their requirements are met
+    default: false
+  NO_ARACHNIDS:
+    type: boolean
+    label: No Spider Creatures
+    section: Creative Mode
+    default: false
+  NO_BUILD_COST:
+    type: boolean
+    label: Free Building
+    section: Creative Mode
+    description: For players who join for the first time. Others can change it in their menu
+    default: false
+  GOD_MODE:
+    type: boolean
+    label: God Mode
+    section: Creative Mode
+    description: For players who join for the first time. Others can change it in their menu
+    default: false
+  FLIGHT_MODE:
+    type: boolean
+    label: Flight Mode
+    section: Creative Mode
+    description: For players who join for the first time. Others can change it in their menu
+    default: false
+
+  NETWORK_QUALITY:
+    type: integer
+    section: Network
+    description: Higher can shorten loading times but makes the server work harder
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Low, 1: Medium, 2: High, 3: Ultra}
+    default: 1
+  TICK_RATE:
+    type: integer
+    label: Max Tick Rate
+    section: Network
+    default: 30
+    min: 10
+    max: 120
+  INITIAL_CONNECT_TIMEOUT:
+    type: integer
+    label: Join Timeout (seconds)
+    section: Network
+    description: Raise it if players with slow computers can't join
+    default: 30
+    min: 10
+    max: 600
+  CONNECTION_TIMEOUT:
+    type: integer
+    label: Connection Timeout (seconds)
+    section: Network
+    default: 30
+    min: 10
+    max: 600
+  SEND_GAMEPLAY_DATA:
+    type: boolean
+    label: Send Gameplay Data
+    section: Privacy
+    description: To the developers. A change takes effect after another restart
+    default: true
+  SEND_CRASH_REPORTS:
+    type: boolean
+    label: Send Crash Reports
+    section: Privacy
+    description: To the developers
+    default: true

@@ -75,7 +75,7 @@ describe('header', () => {
     expect(screen.getByRole('heading', { name: 'mc1' })).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText(`203.0.113.7:${mine.Ports.primary_port}`)).toBeInTheDocument();
-    expect(screen.getByText('minecraft · TCP')).toBeInTheDocument();
+    expect(screen.getByText('Minecraft · TCP')).toBeInTheDocument();
     expect(screen.getByText('Shared with 1')).toBeInTheDocument();
   });
 
@@ -87,7 +87,7 @@ describe('header', () => {
   it('shared servers say who shared them', () => {
     open('/server/pals');
     expect(screen.getByText('Shared by Sam Rivera')).toBeInTheDocument();
-    expect(screen.getByText('palworld · UDP')).toBeInTheDocument();
+    expect(screen.getByText('Palworld · UDP')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument();
   });
 

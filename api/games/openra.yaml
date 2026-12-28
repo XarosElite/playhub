@@ -1,0 +1,398 @@
+# LinuxGSM only knows Red Alert. The other two games are separate downloads of the
+# same OpenRA release, so /data/playhub/openra.sh, which LinuxGSM runs as the server,
+# fetches them. It also runs after LinuxGSM's updates, so all games stay on one version.
+name: OpenRA
+category: Other
+note: Offers Red Alert, Tiberian Dawn and Dune 2000. Players need the same OpenRA release as the server, which is always the latest one
+image: ghcr.io/gameservermanagers/gameserver:orar
+internal_port: 1234
+protocol: tcp
+port_env: GAME_PORT
+resources:
+  cpu_request: 100m
+  memory_request: 512Mi
+  memory_limit: 1536Mi
+  storage: 5Gi
+linuxgsm:
+  config: |
+    port="${GAME_PORT}"
+    executabledir="/data/playhub"
+    executable="./openra.sh"
+    startparameters=""
+setup: |
+  dir=/data/playhub
+  mkdir -p "$dir/support"
+  printf %s "$MOTD" > "$dir/support/motd.txt"
+
+  # The server's arguments, and what openra.sh needs, as shell variables: LinuxGSM starts it without our env.
+  quote() { printf "'"; printf %s "$1" | sed "s/'/'\\\\''/g"; printf "'"; }
+  numbers() { printf %s "$1" | tr -c '0-9' ',' | tr -s ','; }
+  {
+      printf 'game=%s\nstart_map=%s\nmap_pool=%s\nargs=(\n' "$(quote "$GAME")" "$(quote "$START_MAP")" "$(quote "$MAP_POOL")"
+      arg() { quote "Server.$1=$2"; echo; }
+      arg Name "$SERVER_NAME"
+      arg ListenPort "$GAME_PORT"
+      arg Password "$SERVER_PASSWORD"
+      arg AdvertiseOnline "$PUBLIC_LISTING"
+      arg EnableSingleplayer "$ALLOW_SINGLEPLAYER"
+      arg QueryMapRepository "$ALLOW_ONLINE_MAPS"
+      arg RecordReplays "$RECORD_REPLAYS"
+      arg RequireAuthentication "$REQUIRE_ACCOUNT"
+      arg ProfileIDWhitelist "$(numbers "$ALLOWED_PROFILES")"
+      arg ProfileIDBlacklist "$(numbers "$BANNED_PROFILES")"
+      arg Ban "$(printf %s "$BANNED_IPS" | tr -d ' ')"
+      arg EnableVoteKick "$VOTE_KICK"
+      arg VoteKickTimer "$((VOTE_KICK_SECONDS * 1000))"
+      arg VoteKickerCooldown "$((VOTE_KICK_COOLDOWN * 1000))"
+      arg EnableGeoIP "$SHOW_COUNTRIES"
+      arg ShareAnonymizedIPs "$SHOW_PARTIAL_IPS"
+      arg FloodLimitJoinCooldown "$((CHAT_JOIN_DELAY * 1000))"
+      arg FloodLimitMessageCount "$CHAT_FLOOD_MESSAGES"
+      arg FloodLimitCooldown "$((CHAT_FLOOD_COOLDOWN * 1000))"
+      echo ')'
+  } > "$dir/settings.sh"
+
+  # What a new lobby starts with is part of the game's rules, so these are added to them.
+  case "$GAME:$TECH_LEVEL" in
+      ra:no_superweapons) tech=nosuperweapons ;;
+      *:no_superweapons) tech=nopowers ;;
+      *) tech=$TECH_LEVEL ;;
+  esac
+  {
+      rule() { printf '\t\t%s: %s\n' "$@"; }
+      option() { rule "$1Enabled" "$2" "$1Locked" "$LOCK_MATCH_OPTIONS"; }
+      checkbox() { printf '\tLobbyPrerequisiteCheckbox@%s:\n' "$1"; rule Enabled "$2" Locked "$LOCK_MATCH_OPTIONS"; }
+      printf 'Player:\n\tPlayerResources:\n'
+      [ "$STARTING_CASH" = default ] || rule DefaultCash "$STARTING_CASH"
+      rule DefaultCashDropdownLocked "$LOCK_MATCH_OPTIONS"
+      printf '\tShroud:\n'
+      option FogCheckbox "$FOG_OF_WAR"
+      option ExploredMapCheckbox "$EXPLORED_MAP"
+      printf '\tDeveloperMode:\n'
+      option Checkbox "$DEBUG_MENU"
+      case "$GAME" in
+          ra)
+              checkbox GLOBALBOUNTY "$KILL_BOUNTIES"
+              checkbox GLOBALFACTUNDEPLOY "$REDEPLOYABLE_MCVS"
+              checkbox REUSABLEENGINEERS "$REUSABLE_ENGINEERS" ;;
+          cnc)
+              checkbox GLOBALFACTUNDEPLOY "$REDEPLOYABLE_MCVS"
+              checkbox GLOBALC17STEALTH "$STEALTH_DELIVERIES" ;;
+          d2k)
+              checkbox AUTOCONCRETE "$AUTOMATIC_CONCRETE" ;;
+      esac
+      printf 'World:\n\tMapOptions:\n'
+      option ShortGameCheckbox "$SHORT_GAME"
+      rule TechLevel "$tech" TechLevelDropdownLocked "$LOCK_MATCH_OPTIONS"
+      rule GameSpeed "$GAME_SPEED" GameSpeedDropdownLocked "$LOCK_MATCH_OPTIONS"
+      printf '\tMapBuildRadius:\n'
+      option AllyBuildRadiusCheckbox "$BUILD_OFF_ALLIES"
+      [ "$GAME" = d2k ] || option BuildRadiusCheckbox "$LIMIT_BUILD_AREA"
+      printf '\tMapStartingLocations:\n'
+      option SeparateTeamSpawnsCheckbox "$SEPARATE_TEAM_SPAWNS"
+      printf '\tSpawnStartingUnits:\n'
+      rule StartingUnitsClass "$STARTING_UNITS" DropdownLocked "$LOCK_MATCH_OPTIONS"
+      printf '\tCrateSpawner:\n'
+      option Checkbox "$CRATES"
+      printf '\tTimeLimitManager:\n'
+      rule TimeLimitDefault "$TIME_LIMIT" TimeLimitLocked "$LOCK_MATCH_OPTIONS"
+      [ "$GAME" != d2k ] || { printf '\tMapCreeps:\n'; option Checkbox "$WORMS"; }
+  } > "$dir/rules.yaml"
+
+  cat > "$dir/openra.sh" <<'EOF'
+  #!/bin/bash
+  # Written by PlayHub at every start.
+  cd /data/playhub || exit 1
+  . ./settings.sh
+  home=/data/serverfiles/openra
+  build=$(head -n 1 "$home/build.txt")
+  case "$game" in cnc) title=Tiberian-Dawn ;; d2k) title=Dune-2000 ;; *) game=ra ;; esac
+
+  if [ "$game" != ra ]; then
+      home=/data/serverfiles/openra-$game
+      if [ "$(cat "$home/build.txt" 2>/dev/null)" != "$build" ]; then
+          echo "PlayHub: downloading $title $build"
+          rm -rf /data/playhub/download && mkdir /data/playhub/download
+          if (
+              cd /data/playhub/download &&
+              curl -fsSL --retry 3 --connect-timeout 20 -o game "https://github.com/OpenRA/OpenRA/releases/download/$build/OpenRA-$title-x86_64.AppImage" &&
+              chmod +x game && ./game --appimage-extract >/dev/null &&
+              [ -x squashfs-root/usr/lib/openra/OpenRA.Server ] && printf '%s\n' "$build" > squashfs-root/build.txt
+          ); then
+              rm -rf "$home" && mv download/squashfs-root "$home"
+          else
+              echo "PlayHub: $title $build could not be downloaded"
+          fi
+          rm -rf /data/playhub/download
+      fi
+  fi
+  cd "$home/usr/lib/openra" || { sleep 30; exit 1; }  # started again within a minute
+
+  mod=mods/$game
+  cp /data/playhub/rules.yaml "$mod/rules/playhub.yaml"
+  # Last in the list of rules, as later files win.
+  grep -qF "$game|rules/playhub.yaml" "$mod/mod.yaml" ||
+      sed -i "/^Rules:/,/^[[:space:]]*\$/ s/^[[:space:]]*\$/\t$game|rules\/playhub.yaml\n/" "$mod/mod.yaml"
+
+  # Players know maps by name or by their number on resource.openra.net, the server only by a hash.
+  # Reading the names of all maps takes a while on a slow disk, so they are kept per release.
+  index=/data/playhub/support/maps-$game.txt
+  if [ "$(head -n 1 "$index" 2>/dev/null)" != "$build" ]; then
+      {
+          echo "$build"
+          for file in "$mod"/maps/*; do
+              if [ -d "$file" ]; then cat "$file/map.yaml"; else unzip -p "$file" map.yaml; fi 2>/dev/null |
+                  tr -d '\r' | sed -n "s|^Title:[ \t]*\(.*\)|$file\t\1|p" | head -n 1
+          done
+      } > "$index.new" && mv "$index.new" "$index"
+  fi
+  map_hash() {
+      local file title hash=
+      if [[ $1 =~ ^[0-9]+$ ]]; then
+          hash=$(curl -fsSL --retry 2 --max-time 30 "https://resource.openra.net/map/id/$1/" |
+              jq -r --arg mod "$game" '.[0] | select(.game_mod == $mod) | .map_hash')
+      else
+          while IFS=$'\t' read -r file title; do
+              [ "${title,,}" = "${1,,}" ] || continue
+              hash=$(./OpenRA.Utility "$game" --map-hash "$file" </dev/null | grep -oE '^[0-9a-f]{40}$')
+              break
+          done < "$index"
+      fi
+      [ -n "$hash" ] && echo "$hash" || { echo "PlayHub: map \"$1\" was not found for this game, leaving it out" >&2; return 1; }
+  }
+  IFS=, read -ra names <<<"$map_pool"
+  pool=
+  for name in "${names[@]}"; do
+      name=$(sed 's/^[ \t]*//; s/[ \t]*$//' <<<"$name")
+      [ -z "$name" ] || ! hash=$(map_hash "$name") || pool+=${pool:+,}$hash
+  done
+  if [ -n "$start_map" ] && hash=$(map_hash "$start_map"); then
+      args+=("Server.Map=$hash")
+      [ -z "$pool" ] || pool+=,$hash
+  fi
+  [ -z "$pool" ] || args+=("Server.MapPool=$pool")
+
+  exec ./OpenRA.Server Game.Mod="$game" Engine.SupportDir=/data/playhub/support "${args[@]}"
+  EOF
+  chmod +x "$dir/openra.sh"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub OpenRA Server
+  - SERVER_PASSWORD
+fields:
+  GAME:
+    label: Game
+    enum: [ra, cnc, d2k]
+    enum_labels: {ra: Red Alert, cnc: Tiberian Dawn, d2k: Dune 2000}
+    default: ra
+  MOTD:
+    label: Welcome Message
+    description: Shown in the chat to players who join
+    default: Welcome, have fun and good luck!
+  PUBLIC_LISTING:
+    type: boolean
+    label: Show in Server List
+    description: List the server in the game's multiplayer menu
+    default: true
+  ALLOW_SINGLEPLAYER:
+    type: boolean
+    label: Allow One Player
+    description: Let a single player start a match, for example against bots
+    default: true
+  RECORD_REPLAYS:
+    type: boolean
+    description: Save a replay of every match on the server
+    default: false
+  START_MAP:
+    label: First Map
+    section: Maps
+    description: A map's name as shown in the game, or its number on resource.openra.net. Leave empty for a random one
+  MAP_POOL:
+    label: Allowed Maps
+    section: Maps
+    description: Map names or numbers from resource.openra.net, separated by commas. Leave empty to allow all
+  ALLOW_ONLINE_MAPS:
+    type: boolean
+    label: Allow Maps From resource.openra.net
+    section: Maps
+    description: Players can also choose community maps the server doesn't have. Numbers in the two settings above need this
+    default: true
+  LOCK_MATCH_OPTIONS:
+    type: boolean
+    section: Match
+    description: The first player to join can change the options below for each match, unless they are locked. Some maps bring their own
+    default: false
+  STARTING_CASH:
+    section: Match
+    enum: [default, "2500", "5000", "10000", "20000"]
+    enum_labels: {default: The game's default}
+    default: default
+  TECH_LEVEL:
+    section: Match
+    enum: [low, medium, no_superweapons, unrestricted]
+    enum_labels: {low: Low, medium: Medium, no_superweapons: No Superweapons, unrestricted: Unrestricted}
+    default: unrestricted
+  GAME_SPEED:
+    section: Match
+    enum: [slowest, slower, default, fast, faster, fastest]
+    enum_labels: {slowest: Slowest, slower: Slower, default: Normal, fast: Fast, faster: Faster, fastest: Fastest}
+    default: default
+  STARTING_UNITS:
+    section: Match
+    enum: [none, light, heavy]
+    enum_labels: {none: MCV Only, light: Light Support, heavy: Heavy Support}
+    default: none
+  TIME_LIMIT:
+    type: integer
+    label: Time Limit (minutes)
+    section: Match
+    enum: [0, 10, 20, 30, 40, 60, 90]
+    enum_labels: {0: No Limit}
+    default: 0
+  SHORT_GAME:
+    type: boolean
+    section: Match
+    description: Players are defeated when their bases are destroyed
+    default: true
+  CRATES:
+    type: boolean
+    section: Match
+    description: Crates with bonuses appear on the map
+    default: true
+  FOG_OF_WAR:
+    type: boolean
+    section: Match
+    description: Enemies are only visible near your own units and buildings
+    default: true
+  EXPLORED_MAP:
+    type: boolean
+    section: Match
+    description: The terrain is visible from the start
+    default: false
+  SEPARATE_TEAM_SPAWNS:
+    type: boolean
+    label: Separate Team Starts
+    section: Match
+    description: Players without a chosen starting position start as far as possible from enemies
+    default: true
+  BUILD_OFF_ALLIES:
+    type: boolean
+    label: Build Off Allies
+    section: Match
+    description: Allies can build in each other's bases
+    default: true
+  LIMIT_BUILD_AREA:
+    type: boolean
+    section: Match
+    description: Buildings must be close to a Construction Yard. Not for Dune 2000, where they always must be next to the base
+    default: true
+  DEBUG_MENU:
+    type: boolean
+    label: Cheats
+    section: Match
+    description: Turns on the debug menu, with cheats for all players
+    default: false
+  REDEPLOYABLE_MCVS:
+    type: boolean
+    label: Redeployable MCVs
+    section: Match
+    description: Construction Yards can be packed up and moved. For Red Alert and Tiberian Dawn
+    default: true
+  KILL_BOUNTIES:
+    type: boolean
+    section: Match
+    description: Players get cash for destroying enemy units. For Red Alert
+    default: false
+  REUSABLE_ENGINEERS:
+    type: boolean
+    section: Match
+    description: Engineers stay on the battlefield after capturing a building. For Red Alert
+    default: false
+  STEALTH_DELIVERIES:
+    type: boolean
+    section: Match
+    description: The delivery planes of Nod are stealthy. For Tiberian Dawn
+    default: false
+  WORMS:
+    type: boolean
+    section: Match
+    description: Sandworms roam the map. For Dune 2000
+    default: true
+  AUTOMATIC_CONCRETE:
+    type: boolean
+    section: Match
+    description: Buildings come with their concrete foundation. For Dune 2000
+    default: false
+  REQUIRE_ACCOUNT:
+    type: boolean
+    label: Require OpenRA Account
+    section: Players
+    description: Only let in players who are signed in to an OpenRA forum account in the game
+    default: false
+  ALLOWED_PROFILES:
+    label: Allowed Players
+    section: Players
+    description: Profile IDs of OpenRA accounts, separated by commas. If set, nobody else can join
+    placeholder: 1234, 5678
+  BANNED_PROFILES:
+    label: Banned Players
+    section: Players
+    description: Profile IDs of OpenRA accounts, separated by commas
+  BANNED_IPS:
+    label: Banned IP Addresses
+    section: Players
+    description: Separated by commas
+  VOTE_KICK:
+    type: boolean
+    label: Vote Kick
+    section: Players
+    description: Players can vote to kick someone
+    default: true
+  VOTE_KICK_SECONDS:
+    type: integer
+    label: Vote Kick Duration (seconds)
+    section: Players
+    default: 30
+    min: 5
+    max: 600
+  VOTE_KICK_COOLDOWN:
+    type: integer
+    label: Vote Kick Cooldown (seconds)
+    section: Players
+    description: How long a player whose vote failed must wait before starting another
+    default: 120
+    min: 0
+    max: 3600
+  SHOW_COUNTRIES:
+    type: boolean
+    label: Show Countries
+    section: Players
+    description: Players can see which country the others are from
+    default: true
+  SHOW_PARTIAL_IPS:
+    type: boolean
+    label: Show Partial IP Addresses
+    section: Players
+    description: Players can see the first part of each other's IP address
+    default: true
+  CHAT_JOIN_DELAY:
+    type: integer
+    label: Chat Delay After Joining (seconds)
+    section: Players
+    default: 5
+    min: 0
+    max: 600
+  CHAT_FLOOD_MESSAGES:
+    type: integer
+    label: Chat Messages Allowed in 5 Seconds
+    section: Players
+    default: 5
+    min: 1
+    max: 100
+  CHAT_FLOOD_COOLDOWN:
+    type: integer
+    label: Chat Pause After Flooding (seconds)
+    section: Players
+    default: 15
+    min: 0
+    max: 600

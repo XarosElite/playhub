@@ -1,0 +1,178 @@
+# The image has the game in /valheim and worlds in /valheim-saves. There is one
+# volume, so the worlds go into a directory of the first.
+name: Valheim
+category: Survival & Sandbox
+image: indifferentbroccoli/valheim-server-docker:latest
+internal_port: 2456
+protocol: udp
+port_env: PORT
+# Valheim always answers queries on the port after its own. The image does not
+# read QUERY_PORT: `env` is there so this port is not translated to another one.
+ports:
+  - {name: query, port: 2457, protocol: udp, env: QUERY_PORT}
+data_path: /valheim
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 10Gi
+env:
+  PUID: "1000"
+  PGID: "1000"
+  SAVE_DIR: /valheim/saves
+entrypoint: [/home/steam/server/init.sh]
+setup: |
+  # The image's own default password is CHANGEME, so "none" has to be set explicitly.
+  export SERVER_PASSWORD="${VALHEIM_PASSWORD:-}"
+  # The game quits at once if it is listed with a password it finds unsafe.
+  unlist() { [ "$PUBLIC_ENABLED" != true ] || echo "PlayHub: the server is not listed publicly, as $1."; PUBLIC_ENABLED=false; }
+  WORLD_NAME=$(printf %s "$WORLD_NAME" | tr -d '/\\')  # it is a file name
+  case "$WORLD_NAME" in
+    *"$SERVER_PASSWORD"*) unlist "it has no password or its world name contains it" ;;
+  esac
+  [ "${#SERVER_PASSWORD}" -ge 5 ] || unlist "its password is shorter than 5 characters"
+  mkdir -p "$SAVE_DIR"
+  # One ID per line. bannedlist.txt is left alone: the game writes it itself.
+  id_list() {
+    { echo "// Written by PlayHub at every start"; printf '%s\n' "$2" | tr -s ', \t\r' '\n' | sed '/^$/d'; } > "$SAVE_DIR/$1"
+  }
+  id_list adminlist.txt "${ADMIN_IDS:-}"
+  id_list permittedlist.txt "${PERMITTED_IDS:-}"
+common_fields:
+  - field: SERVER_NAME
+    default: PlayHub Valheim Server
+  - field: SERVER_PASSWORD
+    env: VALHEIM_PASSWORD
+    description: At least 5 characters. Leave empty for none, the server is then not in the public list
+  - field: MAX_PLAYERS
+    description: More or fewer than 10 installs the MaxPlayerCount mod on the server
+    default: 10
+    max: 64
+fields:
+  PUBLIC_ENABLED:
+    type: boolean
+    label: List Publicly
+    description: Show the server in the game's server list. Only works with a password of at least 5 characters that is not part of the world name
+    default: true
+  CROSSPLAY_ENABLED:
+    type: boolean
+    label: Crossplay
+    description: Lets Xbox and Microsoft Store players join, through Microsoft's servers. PlayHub can't show who is online then
+    default: false
+  ADMIN_IDS:
+    label: Admins
+    section: Players
+    description: Player IDs separated by commas. Players see their own ID by pressing F2 in the game
+  PERMITTED_IDS:
+    label: Allowed Players
+    section: Players
+    description: Player IDs separated by commas. If set, nobody else can join
+  WORLD_NAME:
+    section: World
+    description: A new name creates a new world, an earlier name loads that world again
+    default: Dedicated
+  SERVER_PRESET:
+    label: World Preset
+    section: World
+    description: The settings below change single parts of the preset
+    enum: [Normal, Casual, Easy, Hard, Hardcore, Immersive, Hammer]
+    default: Normal
+  MODIFIER_COMBAT:
+    label: Combat
+    section: World
+    description: Leave empty to follow the preset
+    enum: [veryeasy, easy, hard, veryhard]
+    enum_labels: {veryeasy: Very Easy, easy: Easy, hard: Hard, veryhard: Very Hard}
+  MODIFIER_DEATH:
+    label: Death Penalty
+    section: World
+    description: Leave empty to follow the preset
+    enum: [casual, veryeasy, easy, hard, hardcore]
+    enum_labels: {casual: Casual, veryeasy: Very Easy, easy: Easy, hard: Hard, hardcore: Hardcore}
+  MODIFIER_RESOURCES:
+    label: Resources
+    section: World
+    description: Leave empty to follow the preset
+    enum: [muchless, less, more, muchmore, most]
+    enum_labels: {muchless: Much Less, less: Less, more: More, muchmore: Much More, most: Most}
+  MODIFIER_RAIDS:
+    label: Raids
+    section: World
+    description: Leave empty to follow the preset
+    enum: [none, muchless, less, more, muchmore]
+    enum_labels: {none: None, muchless: Much Less, less: Less, more: More, muchmore: Much More}
+  MODIFIER_PORTALS:
+    label: Portals
+    section: World
+    description: Leave empty to follow the preset
+    enum: [casual, hard, veryhard]
+    enum_labels: {casual: Casual, hard: Hard, veryhard: Very Hard}
+  NO_MAP:
+    type: boolean
+    label: No Map
+    section: World
+    default: false
+  PLAYER_EVENTS:
+    type: boolean
+    label: Player Based Raids
+    section: World
+    description: Raids depend on each player's progress instead of the world's
+    default: false
+  PASSIVE_MOBS:
+    type: boolean
+    label: Passive Enemies
+    section: World
+    description: Enemies do not attack until they are provoked
+    default: false
+  NO_BUILD_COST:
+    type: boolean
+    label: Free Building
+    section: World
+    default: false
+  FIRE_HAZARDS:
+    type: boolean
+    section: World
+    description: Fire can spread and burn buildings
+    default: false
+  SAVE_INTERVAL:
+    type: integer
+    label: Save Every (seconds)
+    section: Saves
+    default: 1800
+    min: 60
+  KEEP_BACKUPS:
+    type: integer
+    label: Backups to Keep
+    section: Saves
+    default: 4
+    min: 1
+    max: 100
+  BACKUPS_SHORT:
+    type: integer
+    label: First Backup After (seconds)
+    section: Saves
+    default: 7200
+    min: 300
+  BACKUPS_LONG:
+    type: integer
+    label: Time Between Later Backups (seconds)
+    section: Saves
+    default: 43200
+    min: 300
+  MODS:
+    section: Mods and Updates
+    description: Thunderstore mods as Author-Name-Version, separated by commas. List the mods they need too
+    placeholder: Azumatt-AAA_Crafting-2.1.6
+  UPDATE_ON_START:
+    type: boolean
+    label: Update at Every Start
+    section: Mods and Updates
+    description: Players can only join a server that has the same version as their game
+    default: true
+  BETA:
+    label: Steam Branch
+    section: Mods and Updates
+    description: public is the normal version
+    default: public

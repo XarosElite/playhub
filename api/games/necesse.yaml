@@ -1,0 +1,287 @@
+# LinuxGSM installs the game into /data/serverfiles, where it also keeps its
+# settings (cfg/server.cfg) and worlds (saves/worlds). A world is a folder here,
+# not the usual zip file, so that its worldSettings.cfg can be edited.
+name: Necesse
+category: Survival & Sandbox
+image: ghcr.io/gameservermanagers/gameserver:nec
+internal_port: 14159
+protocol: udp
+port_env: GAME_PORT
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 5Gi
+  storage: 5Gi
+linuxgsm:
+  # Stop mode 4 sends "quit". LinuxGSM's own choice, Ctrl+C, ends the game without saving.
+  # The game's start script splits its arguments at spaces, so the owner's name has quotes of its own.
+  config: |
+    stopmode="4"
+    preexecutable="env LANG=C.UTF-8 JAVA_TOOL_OPTIONS=-Xmx${MEMORY}"
+    worldname="$(printf %s "${WORLD_NAME}" | LC_ALL=C tr -c A-Za-z0-9 _)"
+    startparameters="-localdir -world ${worldname}"
+    owner="${OWNER_NAME//[[:punct:][:cntrl:]]/}"
+    [ -z "${owner}" ] || startparameters="${startparameters} -owner '\"${owner}\"'"
+setup: |
+  game=/data/serverfiles
+  world="$(printf %s "$WORLD_NAME" | LC_ALL=C tr -c A-Za-z0-9 _)"
+  saves="$game/saves/worlds"
+
+  # The game takes a seed, and whether to build the first house, only as answers to questions
+  # on its console. So it makes such a world once here, in a folder of its own, and stops again.
+  new="$game/playhub_new_world"
+  seed="$(printf %s "$WORLD_SEED" | LC_ALL=C tr -cd 'A-Za-z0-9 ' | cut -c1-50)"
+  wait_for() {
+    until grep -qE "$1" "$new/log"; do
+      kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ] || return 1
+      sleep 1
+    done
+  }
+  answer() { wait_for "$1" && printf '%s\n' "$2" >&3; }
+  create_world() (
+    mkdir -p "$new" && cd "$game" && mkfifo "$new/console" && : > "$new/log" || exit 1
+    deadline=$(($(date +%s) + 900))
+    ./jre/bin/java "-Xmx$MEMORY" -jar Server.jar -nogui -zipsaves 0 -logging 0 -datadir "$new" \
+      < "$new/console" > "$new/log" 2>&1 &
+    pid=$!
+    exec 3> "$new/console"
+    answer 'world to create|type a new name' "$world" &&
+      answer 'Custom server options' y &&
+      answer 'specify host port' 0 &&
+      answer 'specify player slots' 1 &&
+      answer 'specify server password' '' &&
+      answer 'specify spawn seed' "$seed" &&
+      answer 'Spawn guide house' "$SPAWN_GUIDE" &&
+      answer 'Started server using' stop &&
+      wait_for 'Server has stopped' || { kill "$pid" 2>/dev/null; exit 1; }
+    wait "$pid"
+    [ -f "$new/saves/worlds/$world/world.dat" ]
+  )
+  rm -rf "${game:?}/playhub_new_world"
+  if [ ! -f "$saves/$world/world.dat" ] && { [ -n "$seed" ] || [ "$SPAWN_GUIDE" = n ]; }; then
+    echo "PlayHub: creating the world $world"
+    if create_world; then
+      # Without a world.dat, the old folder has nothing but settings, which are written again below.
+      mkdir -p "$saves" && rm -rf "${saves:?}/${world:?}" && mv "$new/saves/worlds/$world" "$saves/$world" || exit 1
+      rm -rf "${game:?}/playhub_new_world"
+    else
+      cat "$new/log"
+      echo "PlayHub: the world could not be created, see above. Trying again in a minute."
+      sleep 60
+      exit 1
+    fi
+  fi
+
+  # setting FILE NAME KEY VALUE: sets KEY in the block NAME = { ... } that is all of FILE.
+  setting() {
+    mkdir -p "$(dirname "$1")" && touch "$1" || return 1
+    grep -q '{' "$1" || printf '%s = {\n}\n' "$2" > "$1"
+    PH_KEY="$3" PH_LINE="$(printf '\t%s = %s,' "$3" "$4")" awk '
+      { name = $0; sub(/^[ \t]+/, "", name); sub(/[ \t]*=.*/, "", name) }
+      name == ENVIRON["PH_KEY"] { next }
+      { print }
+      !done && /\{/ { print ENVIRON["PH_LINE"]; done = 1 }
+    ' "$1" > "$1.playhub" && cat "$1.playhub" > "$1"
+    rm -f "$1.playhub"
+  }
+  text() { printf %s "$1" | tr '\000-\037' ' ' | sed 's/[][{}"'\''/,=\\]/\\&/g'; }
+
+  server() { setting "$game/cfg/server.cfg" SERVER "$@"; }
+  server port "$GAME_PORT"
+  server slots "$MAX_PLAYERS"
+  server password "$(text "$SERVER_PASSWORD")"
+  server MOTD "$(text "$MOTD")"
+  server zipSaves false
+  server pauseWhenEmpty "$PAUSE_WHEN_EMPTY"
+  server strictServerAuthority "$STRICT_CHECKS"
+  server maxClientLatencySeconds "$CLIENT_TIMEOUT"
+  server unloadLevelsCooldown "$UNLOAD_LEVELS_AFTER"
+  server droppedItemsLifeMinutes "$DROPPED_ITEMS_MINUTES"
+  server unloadSettlements "$UNLOAD_SETTLEMENTS"
+  server maxSettlementsPerPlayer "$MAX_SETTLEMENTS"
+  server maxSettlersPerSettlement "$MAX_SETTLERS"
+
+  # For a new world the game finds this file, and creates the world around it.
+  rule() { setting "$saves/$world/worldSettings.cfg" WORLDSETTINGS "$@"; }
+  rule difficulty "$DIFFICULTY"
+  rule deathPenalty "$DEATH_PENALTY"
+  rule raidFrequency "$RAID_FREQUENCY"
+  rule survivalMode "$SURVIVAL_MODE"
+  rule playerHunger "$PLAYER_HUNGER"
+  rule canSettlersDie "$SETTLERS_CAN_DIE"
+  rule disableMobSpawns "$DISABLE_MOB_SPAWNS"
+  rule forcedPvP "$FORCED_PVP"
+  rule allowOutsideCharacters "$OUTSIDE_CHARACTERS"
+  rule dayTimeMod "$DAY_LENGTH"
+  rule nightTimeMod "$NIGHT_LENGTH"
+  rule creativeMode "$CREATIVE_MODE"
+  rule allowCheats "$ALLOW_CHEATS"
+common_fields:
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 10
+    max: 250
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown to players who join. \n starts a new line
+  OWNER_NAME:
+    label: Owner's Character Name
+    description: >-
+      Whoever joins with this character name can use all commands, so set a server password too
+  MEMORY:
+    label: Memory for the Game
+    description: More helps with many players and large settlements. The server uses up to 1 GB on top
+    enum: [1G, 2G, 3G, 4G]
+    enum_labels: {1G: 1 GB, 2G: 2 GB, 3G: 3 GB, 4G: 4 GB}
+    default: 2G
+
+  WORLD_NAME:
+    section: World
+    description: Another name starts another world. The old one is kept. Letters and numbers only
+    default: PlayHub
+    required: true
+  WORLD_SEED:
+    section: World
+    description: For a new world. Letters, numbers and spaces. Leave empty for a random one
+  SPAWN_GUIDE:
+    type: boolean
+    label: Start With the Elder's House
+    section: World
+    description: For a new world. Builds the house of the guide at the starting point
+    true_value: "y"
+    false_value: "n"
+    default: true
+  DAY_LENGTH:
+    type: number
+    section: World
+    description: 2 makes days twice as long, 0 leaves them out
+    default: 1
+    min: 0
+    max: 10
+  NIGHT_LENGTH:
+    type: number
+    section: World
+    description: 2 makes nights twice as long, 0 leaves them out
+    default: 1
+    min: 0
+    max: 10
+
+  DIFFICULTY:
+    section: Gameplay
+    enum: [CASUAL, ADVENTURE, CLASSIC, HARD, BRUTAL]
+    enum_labels: {CASUAL: Casual, ADVENTURE: Adventure, CLASSIC: Classic, HARD: Hard, BRUTAL: Brutal}
+    default: CLASSIC
+  DEATH_PENALTY:
+    section: Gameplay
+    enum: [NONE, DROP_MATS, DROP_MAIN_INVENTORY, DROP_FULL_INVENTORY, HARDCORE]
+    enum_labels:
+      NONE: No penalty
+      DROP_MATS: Drop materials
+      DROP_MAIN_INVENTORY: Drop all but hotbar and equipment
+      DROP_FULL_INVENTORY: Drop everything
+      HARDCORE: Hardcore, characters stay dead
+    default: DROP_MATS
+  RAID_FREQUENCY:
+    label: Raids on Settlements
+    section: Gameplay
+    enum: [OFTEN, OCCASIONALLY, RARELY, NEVER]
+    enum_labels: {OFTEN: Often, OCCASIONALLY: Occasionally, RARELY: Rarely, NEVER: Never}
+    default: OCCASIONALLY
+  SURVIVAL_MODE:
+    type: boolean
+    section: Gameplay
+    description: Food spoils, players can starve and hungry settlers leave
+    default: true
+  PLAYER_HUNGER:
+    type: boolean
+    section: Gameplay
+    description: Players need to eat. Always on in survival mode
+    default: true
+  SETTLERS_CAN_DIE:
+    type: boolean
+    label: Settlers Die for Good
+    section: Gameplay
+    default: false
+  DISABLE_MOB_SPAWNS:
+    type: boolean
+    label: Hostile Creatures
+    section: Gameplay
+    true_value: "false"
+    false_value: "true"
+    default: true
+  FORCED_PVP:
+    type: boolean
+    label: Always PvP
+    section: Gameplay
+    description: Otherwise players choose for themselves
+    default: false
+  OUTSIDE_CHARACTERS:
+    type: boolean
+    label: Allow Characters From Other Worlds
+    section: Gameplay
+    description: Off means everyone starts with a new character that stays on this server
+    default: true
+  CREATIVE_MODE:
+    type: boolean
+    section: Gameplay
+    description: Ends achievements for the world and every character that joins it, for good
+    default: false
+  ALLOW_CHEATS:
+    type: boolean
+    label: Allow Cheat Commands
+    section: Gameplay
+    description: Turns off achievements
+    default: false
+
+  MAX_SETTLEMENTS:
+    type: integer
+    label: Settlements per Player
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  MAX_SETTLERS:
+    type: integer
+    label: Settlers per Settlement
+    section: Limits
+    description: -1 for no limit
+    default: -1
+    min: -1
+  DROPPED_ITEMS_MINUTES:
+    type: integer
+    label: Remove Dropped Items After (minutes)
+    section: Limits
+    description: 0 to keep them
+    default: 0
+    min: 0
+
+  PAUSE_WHEN_EMPTY:
+    type: boolean
+    label: Pause While Nobody Is Online
+    section: Server
+    default: true
+  UNLOAD_SETTLEMENTS:
+    type: boolean
+    label: Pause Settlements Nobody Is In
+    section: Server
+    description: Saves memory and processor time, but settlers stop working while players are away
+    default: false
+  UNLOAD_LEVELS_AFTER:
+    type: integer
+    label: Unload Empty Areas After (seconds)
+    section: Server
+    default: 30
+    min: 2
+  CLIENT_TIMEOUT:
+    type: integer
+    label: Disconnect Unresponsive Players After (seconds)
+    section: Server
+    default: 30
+    min: 5
+  STRICT_CHECKS:
+    type: boolean
+    label: Strict Checks Against Cheating
+    section: Server
+    description: The game's makers advise it only if you really need it, as it makes the game less smooth
+    default: false

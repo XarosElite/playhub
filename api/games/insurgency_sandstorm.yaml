@@ -1,0 +1,494 @@
+# LinuxGSM installs the game into /data. `setup` writes the start options to a file that LinuxGSM's settings
+# read, and the game's own settings to Game.ini, which is empty after the install. Maps, scenarios and setting
+# names come from the server's own files; New World's Server Admin Guide on mod.io explains most of them.
+name: "Insurgency: Sandstorm"
+category: Shooters
+note: The first start downloads about 4 GB and needs about 6 GB of disk space. Mods are not supported
+image: ghcr.io/gameservermanagers/gameserver:inss
+internal_port: 27102
+protocol: udp
+port_env: GAME_PORT
+ports:
+  - {name: query, port: 27131, protocol: udp, env: QUERY_PORT}
+status_query: a2s
+status_port: query
+resources:
+  cpu_request: "1"
+  memory_request: 2Gi
+  memory_limit: 6Gi
+  storage: 15Gi
+linuxgsm:
+  # LinuxGSM's own start options turn on remote commands (RCON) with a known password.
+  config: |
+    port="${GAME_PORT}"
+    queryport="${QUERY_PORT}"
+    maxplayers="${MAX_PLAYERS}"
+    servername="${SERVER_NAME}"
+    ph_options="$(cat /data/config-lgsm/inssserver/playhub-options 2>/dev/null)"
+    startparameters="${ph_options}"
+setup: |
+  game=/data/serverfiles/Insurgency
+  ini=$game/Saved/Config/LinuxServer/Game.ini
+  lists=$game/Config/Server
+  options=/data/config-lgsm/inssserver/playhub-options
+  mkdir -p "$lists" "${ini%/*}"
+  only() { printf %s "$1" | tr -cd "$2"; }
+
+  # Each mode's maps. "Map:East" is one of several layouts of a map.
+  all="Bab Citadel Crossing Farmhouse Forest Gap Hideout Hillside Hold LastLight Ministry Outskirts PowerPlant Precinct Prison Refinery Summit Tell Tideway Trainyard"
+  without() { for m in $all; do case " $* " in *" $m "*) ;; *) printf '%s ' "$m" ;; esac; done; }
+  sides=
+  case "$GAME_MODE" in
+    outpost) mode=Outpost maps=$(without Prison) ;;
+    survival) mode=Survival maps=$(without Crossing) ;;
+    push) mode=Push maps=$(without Hold Ministry) sides=1 ;;
+    frontline) mode=Frontline maps=$(without Bab Hold Ministry Prison) ;;
+    firefight) mode=Firefight maps="Bab:East Citadel Crossing:West Farmhouse:East Farmhouse:West Forest:East Forest:West Gap Gap:West Hideout:East Hideout:West Hillside:East Hillside:West Hold LastLight Ministry:A Outskirts:East Outskirts:West PowerPlant:East PowerPlant:West Precinct:East Precinct:West Prison Refinery:West Summit:East Summit:West Tell:East Tell:West Tideway:West Trainyard:East Trainyard:West" ;;
+    domination) mode=Domination maps="$(without Gap Precinct Tell Trainyard) Gap:East Gap:West Precinct:East Precinct:West Tell:East Tell:West Trainyard:East Trainyard:West" ;;
+    ambush) mode=Ambush maps="$(without Summit Tell Trainyard) Hideout:East Outskirts:East Precinct:East Summit:East Summit:West Tell:East Tell:West Trainyard:East Trainyard:West" ;;
+    defusal) mode=Defusal maps="$(without Trainyard) Trainyard:East Trainyard:West" ;;
+    skirmish) mode=Skirmish maps=$(without Bab Citadel Gap Outskirts Tell Tideway Trainyard) ;;
+    deathmatch) mode=Team_Deathmatch maps="Crossing Farmhouse Forest Gap Hideout Hold LastLight Ministry Outskirts Precinct Prison Refinery Summit" ;;
+    freeforall) mode=FFA maps="Crossing Forest Hold PowerPlant Precinct Prison Tell" ;;
+    *) mode=Checkpoint maps=$all sides=1 ;;
+  esac
+  override=
+  [ "$GAME_MODE" != hardcore ] || override=CheckpointHardcore
+  if [ -n "$sides" ]; then
+    case "$SIDE" in both) sides="Security Insurgents" ;; insurgents) sides=Insurgents ;; *) sides=Security ;; esac
+  fi
+  # scenarios MAP: this mode's scenarios on a map.
+  scenarios() {
+    for entry in $maps; do
+      [ "${entry%:*}" = "$1" ] || continue
+      layout=${entry#"$1"}
+      name=$mode
+      case "$mode $1" in "Team_Deathmatch Forest" | "Team_Deathmatch Gap" | "Team_Deathmatch Hold" | "Team_Deathmatch LastLight" | "Team_Deathmatch Prison") name=TDM ;; esac
+      if [ -z "$sides" ]; then echo "Scenario_$1_$name${layout:+_${layout#:}}"; continue; fi
+      for side in $sides; do echo "Scenario_$1_${name}_$side"; done
+    done
+  }
+  # level MAP: some maps have another name in the game's files.
+  level() {
+    case "$1" in
+      Crossing) echo Canyon ;; Hideout) echo Town ;; Hillside) echo Sinjar ;; Outskirts) echo Compound ;;
+      Refinery) echo Oilfield ;; Summit) echo Mountain ;; Tideway) echo Buhriz ;; *) echo "$1" ;;
+    esac
+  }
+
+  start=$(scenarios "$MAP" | head -n 1)
+  if [ -z "$start" ]; then
+    MAP=${maps%% *} MAP=${MAP%:*}
+    start=$(scenarios "$MAP" | head -n 1)
+    echo "PlayHub: this mode can't be played on the chosen map, starting on $MAP"
+  fi
+  case "$LIGHTING" in night) lights=Night ;; both) lights="Day Night" ;; *) lights=Day ;; esac
+
+  # Without a list the game goes on with versus maps, whatever it started with.
+  chosen=
+  for word in $(only "$MAP_LIST" 'A-Za-z0-9_, \n' | tr ',' ' '); do
+    case "$word" in [Ss]cenario_*) chosen="$chosen $word"; continue ;; esac
+    for m in $all; do
+      [ "$(printf %s "$word" | tr A-Z a-z)" != "$(printf %s "$m" | tr A-Z a-z)" ] || chosen="$chosen $(scenarios "$m")"
+    done
+  done
+  [ -n "$(only "$chosen" 'A-Za-z')" ] || for m in $all; do chosen="$chosen $(scenarios "$m")"; done
+  for light in $lights; do
+    for s in $chosen; do
+      extra=
+      case "$s" in *_Checkpoint_*) extra=${override:+",Mode=\"$override\""} ;; esac
+      printf '(Scenario="%s",Lighting="%s"%s)\n' "$s" "$light" "$extra"
+    done
+  done > "$lists/PlayHubMapCycle.txt"
+
+  password=$(only "$SERVER_PASSWORD" 'A-Za-z0-9_.!-')
+  if [ "$password" != "$SERVER_PASSWORD" ]; then
+    echo "PlayHub: the game can't handle some characters in the server password. It is now without them"
+    # Never open to everyone because of that.
+    [ -n "$password" ] || password=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  fi
+  mutators=$(only "$MUTATORS" 'A-Za-z0-9_,')
+  login=$(only "$LOGIN_TOKEN" 'A-Za-z0-9') stats=$(only "$STATS_TOKEN" 'A-Za-z0-9')
+  admins=$(only "$ADMINS" '0-9, \n' | tr -s ', ' '\n' | grep -E '^[0-9]{17}$')
+  {
+    printf "'%s?Scenario=%s?MaxPlayers=%s?Lighting=%s" "$(level "$MAP")" "$start" "$MAX_PLAYERS" "${lights%% *}"
+    printf "%s%s'" "${override:+?Game=$override}" "${password:+?Password=$password}"
+    printf ' -Port=%s -QueryPort=%s -log -MapCycle=PlayHubMapCycle' "$GAME_PORT" "$QUERY_PORT"
+    [ -z "$mutators" ] || printf ' -mutators=%s' "$mutators"
+    [ -z "$admins" ] || printf ' -AdminList=PlayHubAdmins'
+    [ -z "$MOTD" ] || printf ' -motd=PlayHubMotd'
+    [ -z "$login" ] || printf ' -GSLTToken=%s' "$login"
+    [ -z "$login" ] || [ -z "$stats" ] || printf ' -GameStats -GameStatsToken=%s' "$stats"
+    echo
+  } > "$options"
+  printf '%s\n' "$admins" > "$lists/PlayHubAdmins.txt"
+  printf '%s\n' "$MOTD" > "$lists/PlayHubMotd.txt"
+
+  ph_ini "$ini" /Script/Engine.GameSession MaxPlayers "$MAX_PLAYERS"
+  ph_ini "$ini" /Script/Insurgency.TeamInfo bVotingEnabled "$VOTE_KICK"
+
+  # The modes have defaults of their own, so a setting goes into every mode's section. An empty one is taken out.
+  vote=True cycle=True
+  case "$NEXT_MAP" in order) vote=False ;; same) vote=False cycle=False ;; esac
+  sections=
+  for m in INSGameMode INSMultiplayerMode INSCoopMode INSCheckpointGameMode INSCheckpointHardcoreGameMode INSOutpostGameMode INSSurvivalGameMode INSPushGameMode INSFrontlineGameMode INSFirefightGameMode DominationGameMode INSAmbushGameMode INSDefuseGameMode INSSkirmishGameMode INSTeamDeathmatchGameMode INSFreeForAllMode; do
+    sections="$sections [/Script/Insurgency.$m]"
+  done
+  cat > "$ini.settings" <<SETTINGS
+  ServerHostname="$(printf %s "$SERVER_NAME" | tr -d '"\\\r\n')"
+  bMapVoting=$vote
+  bUseMapCycle=$cycle
+  RoundLimit=$ROUND_LIMIT
+  WinLimit=$WIN_LIMIT
+  RoundTime=$ROUND_SECONDS
+  PreRoundTime=$FREEZE_SECONDS
+  ObjectiveCaptureTime=$CAPTURE_SECONDS
+  AIDifficulty=$AI_DIFFICULTY
+  FriendlyBotQuota=$FRIENDLY_BOTS
+  SoloEnemies=$SOLO_ENEMIES
+  MinimumEnemies=$MIN_ENEMIES
+  MaximumEnemies=$MAX_ENEMIES
+  MaxPlayersToScaleEnemyCount=$PLAYERS_FOR_MAX_ENEMIES
+  DefendTimer=$DEFEND_SECONDS
+  bUseVehicleInsertion=$VEHICLE_INSERTION
+  bBots=$VERSUS_BOTS
+  BotQuota=$VERSUS_BOT_COUNT
+  bAutoBalanceTeams=$AUTO_BALANCE
+  bAllowFriendlyFire=$FRIENDLY_FIRE
+  FriendlyFireModifier=$FRIENDLY_FIRE_DAMAGE
+  FriendlyFireReflect=$FRIENDLY_FIRE_REFLECT
+  TeamKillLimit=$TEAM_KILL_LIMIT
+  InitialSupply=$START_SUPPLY
+  MaximumSupply=$MAX_SUPPLY
+  bSupplyGainEnabled=$SUPPLY_GAIN
+  bKillFeed=$KILL_FEED
+  bKillerInfo=$KILLER_INFO
+  bAllowThirdPersonSpectate=$THIRD_PERSON_SPECTATE
+  bDeadSay=$DEAD_CHAT
+  bVoiceAllowDeadChat=$DEAD_VOICE
+  bVoiceEnemyHearsLocal=$ENEMIES_HEAR_VOICE
+  IdleLimit=$IDLE_SECONDS
+  SETTINGS
+  PH_SECTIONS="$sections" awk -v settings="$ini.settings" '
+      BEGIN {
+          while ((getline line < settings) > 0) {
+              sub(/^[ \t]+/, "", line)
+              at = index(line, "=")
+              ours[tolower(substr(line, 1, at - 1))] = 1
+              if (at < length(line)) block = block line "\n"
+          }
+          count = split(ENVIRON["PH_SECTIONS"], names, " ")
+          for (i = 1; i <= count; i++) wanted[tolower(names[i])] = 1
+      }
+      {
+          line = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", line)
+          if (line ~ /^\[.*\]$/) {
+              section = tolower(line); print
+              if ((section in wanted) && !(section in done)) { printf "%s", block; done[section] = 1 }
+              next
+          }
+          if (section in wanted) {
+              key = tolower(line); sub(/[ \t]*=.*/, "", key)
+              if (key in ours) next
+          }
+          print
+      }
+      END { for (i = 1; i <= count; i++) if (!(tolower(names[i]) in done)) printf "\n%s\n%s", names[i], block }
+  ' "$ini" > "$ini.playhub" && cat "$ini.playhub" > "$ini"
+  rm -f "$ini.playhub" "$ini.settings"
+common_fields:
+  - field: SERVER_NAME
+    description: Name shown in the in-game server browser, up to 63 characters
+    default: PlayHub Insurgency Sandstorm Server
+  - field: SERVER_PASSWORD
+    description: "Only letters, digits and _ . ! - work. Leave empty for a public server"
+  - field: MAX_PLAYERS
+    description: People only, bots are extra. The game's own servers have 8 for co-op and up to 28 for versus
+    default: 8
+    max: 32
+fields:
+  MOTD:
+    label: Welcome Message
+    description: Shown on the loading screen
+  ADMINS:
+    label: Admins
+    description: Steam IDs (17 digits), separated by commas. They can kick, ban and change the map from the game's admin menu
+  LOGIN_TOKEN:
+    type: password
+    label: Steam Login Token
+    description: Optional, from steamcommunity.com/dev/managegameservers with app ID 581320. Use one per server
+  STATS_TOKEN:
+    type: password
+    label: Game Stats Token
+    description: Lets players earn experience. From gamestats.sandstorm.game. Needs a Steam login token and no server password
+
+  GAME_MODE:
+    section: Mode & Maps
+    description: Settings left empty below follow the mode
+    enum: [checkpoint, hardcore, outpost, survival, push, frontline, firefight, domination, skirmish, ambush, defusal, deathmatch, freeforall]
+    enum_labels:
+      checkpoint: "Co-op: Checkpoint"
+      hardcore: "Co-op: Hardcore Checkpoint"
+      outpost: "Co-op: Outpost"
+      survival: "Co-op: Survival"
+      push: "Versus: Push"
+      frontline: "Versus: Frontline"
+      firefight: "Versus: Firefight"
+      domination: "Versus: Domination"
+      skirmish: "Versus: Skirmish"
+      ambush: "Versus: Ambush"
+      defusal: "Versus: Defusal"
+      deathmatch: "Versus: Team Deathmatch"
+      freeforall: "Versus: Free for All"
+    default: checkpoint
+  MAP:
+    label: First Map
+    section: Mode & Maps
+    description: Most modes lack a few maps. The server then starts on another one
+    enum: [Bab, Citadel, Crossing, Farmhouse, Forest, Gap, Hideout, Hillside, Hold, LastLight, Ministry, Outskirts, PowerPlant, Precinct, Prison, Refinery, Summit, Tell, Tideway, Trainyard]
+    enum_labels: {LastLight: Last Light, PowerPlant: Power Plant}
+    default: Farmhouse
+  SIDE:
+    section: Mode & Maps
+    description: The side you play in Checkpoint, or the side that attacks in Push
+    enum: [security, insurgents, both]
+    enum_labels: {security: Security, insurgents: Insurgents, both: Either}
+    default: security
+  LIGHTING:
+    label: Time of Day
+    section: Mode & Maps
+    enum: [day, night, both]
+    enum_labels: {day: Day, night: Night, both: Either}
+    default: day
+  NEXT_MAP:
+    label: After a Match
+    section: Mode & Maps
+    enum: [vote, order, same]
+    enum_labels: {vote: Players vote for the next map, order: Next map on the list, same: Same map again}
+    default: vote
+  MAP_LIST:
+    label: Maps to Play
+    section: Mode & Maps
+    description: Map names separated by commas, for example Farmhouse, LastLight, Summit. Scenario names such as Scenario_Tell_Outpost also work. Leave empty for all of the mode's maps
+  MUTATORS:
+    section: Mode & Maps
+    description: Rule changes, separated by commas, for example HeadshotOnly, Hardcore, Frenzy, NoDrops, Vampirism, BoltActionsOnly, PistolsOnly, SlowMovement or AllYouCanEat
+
+  AI_DIFFICULTY:
+    type: number
+    label: Enemy Skill
+    section: Co-op
+    description: From 0 (easiest) to 1 (hardest)
+    default: 0.5
+    min: 0
+    max: 1
+  FRIENDLY_BOTS:
+    type: integer
+    label: Friendly Bots
+    section: Co-op
+    description: Bots fill your team up to this many, people included. 0 for none
+    default: 4
+    min: 0
+    max: 32
+  SOLO_ENEMIES:
+    type: integer
+    label: Enemies for One Player
+    section: Co-op
+    description: At a time, while only one person plays
+    default: 6
+    min: 1
+    max: 64
+  MIN_ENEMIES:
+    type: integer
+    label: Enemies With Few Players
+    section: Co-op
+    description: At a time. Leave empty for the mode's own, 3 in Checkpoint and 10 in Outpost
+    min: 1
+    max: 64
+  MAX_ENEMIES:
+    type: integer
+    label: Enemies With Many Players
+    section: Co-op
+    description: At a time. Leave empty for the mode's own, 12 in Checkpoint and 16 in Outpost. More need more processing power
+    min: 1
+    max: 64
+  PLAYERS_FOR_MAX_ENEMIES:
+    type: integer
+    label: Players for the Most Enemies
+    section: Co-op
+    description: How many people must play before the enemies reach the number above
+    default: 8
+    min: 1
+    max: 32
+  DEFEND_SECONDS:
+    type: integer
+    label: Counterattack Length (seconds)
+    section: Co-op
+    description: How long you defend a captured point, or each wave in Outpost. Leave empty for the mode's own, 90 or 120
+    min: 0
+    max: 900
+  VEHICLE_INSERTION:
+    type: boolean
+    label: Arrive by Vehicle
+    section: Co-op
+    true_value: "True"
+    false_value: "False"
+    default: true
+
+  VERSUS_BOTS:
+    type: boolean
+    label: Bots
+    section: Versus
+    description: Fill versus matches with bots
+    true_value: "True"
+    false_value: "False"
+    default: false
+  VERSUS_BOT_COUNT:
+    type: integer
+    label: Number of Bots
+    section: Versus
+    description: Leave empty for the mode's own, mostly 10 or 12
+    min: 0
+    max: 32
+  AUTO_BALANCE:
+    label: Balance Teams
+    section: Versus
+    description: Move players when the teams are uneven. Leave empty for the mode's own, mostly yes
+    enum: &on_off ["True", "False"]
+    enum_labels: &on_off_labels {"True": "Yes", "False": "No"}
+
+  ROUND_LIMIT:
+    type: integer
+    label: Rounds per Match
+    section: Match
+    description: Leave empty for the mode's own, mostly 3
+    min: 1
+    max: 50
+  WIN_LIMIT:
+    type: integer
+    label: Wins Needed
+    section: Match
+    description: Rounds to win, or points in Domination and Team Deathmatch. Leave empty for the mode's own
+    min: 1
+    max: 1000
+  ROUND_SECONDS:
+    type: integer
+    label: Round Length (seconds)
+    section: Match
+    description: Leave empty for the mode's own, from 180 to 900
+    min: 30
+    max: 7200
+  FREEZE_SECONDS:
+    type: integer
+    label: Wait Before a Round (seconds)
+    section: Match
+    description: Leave empty for the mode's own, from 10 to 30
+    min: 0
+    max: 120
+  CAPTURE_SECONDS:
+    type: integer
+    label: Capture Time (seconds)
+    section: Match
+    description: For one player to capture a point. Leave empty for the mode's own, mostly 30
+    min: 1
+    max: 600
+
+  FRIENDLY_FIRE:
+    type: boolean
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: true
+  FRIENDLY_FIRE_DAMAGE:
+    type: number
+    section: Rules
+    description: Share of the normal damage that teammates take. Leave empty for the mode's own, mostly 0.2
+    min: 0
+    max: 1
+  FRIENDLY_FIRE_REFLECT:
+    type: number
+    label: Friendly Fire Thrown Back
+    section: Rules
+    description: Share of that damage the shooter takes
+    default: 0
+    min: 0
+    max: 1
+  TEAM_KILL_LIMIT:
+    type: integer
+    section: Rules
+    description: Team kills before a player is kicked
+    default: 3
+    min: 1
+    max: 100
+  START_SUPPLY:
+    type: integer
+    label: Starting Supply
+    section: Rules
+    description: Points to spend on equipment. Leave empty for the mode's own, mostly 15 or 20
+    min: 0
+    max: 100
+  MAX_SUPPLY:
+    type: integer
+    label: Most Supply
+    section: Rules
+    description: Leave empty for the mode's own, 15 or 20
+    min: 0
+    max: 100
+  SUPPLY_GAIN:
+    type: boolean
+    label: Earn Supply by Scoring
+    section: Rules
+    true_value: "True"
+    false_value: "False"
+    default: false
+  KILL_FEED:
+    section: Rules
+    description: Show everyone who killed whom. Leave empty for the mode's own, no in most
+    enum: *on_off
+    enum_labels: *on_off_labels
+  KILLER_INFO:
+    label: Show Who Killed You
+    section: Rules
+    description: Leave empty for the mode's own, no in co-op and yes in versus
+    enum: *on_off
+    enum_labels: *on_off_labels
+  THIRD_PERSON_SPECTATE:
+    label: Watch Teammates in Third Person
+    section: Rules
+    description: Leave empty for the mode's own, yes in most
+    enum: *on_off
+    enum_labels: *on_off_labels
+
+  DEAD_CHAT:
+    type: boolean
+    label: Everyone Sees Messages From the Dead
+    section: Chat & Players
+    true_value: "True"
+    false_value: "False"
+    default: false
+  DEAD_VOICE:
+    label: The Living Hear the Dead
+    section: Chat & Players
+    description: Leave empty for the mode's own, no in most
+    enum: *on_off
+    enum_labels: *on_off_labels
+  ENEMIES_HEAR_VOICE:
+    label: Enemies Hear Nearby Voices
+    section: Chat & Players
+    description: Leave empty for the mode's own, yes in most
+    enum: *on_off
+    enum_labels: *on_off_labels
+  IDLE_SECONDS:
+    type: integer
+    label: Kick Idle Players After (seconds)
+    section: Chat & Players
+    default: 150
+    min: 30
+    max: 86400
+  VOTE_KICK:
+    type: boolean
+    label: Vote to Kick Players
+    section: Chat & Players
+    true_value: "True"
+    false_value: "False"
+    default: true

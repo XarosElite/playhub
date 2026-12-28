@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, JSON, Text
+from sqlalchemy.orm import relationship
 from app.database import Base
 
 class Server(Base):
@@ -16,15 +17,26 @@ class Server(Base):
     config = Column(JSON, nullable=True)  # Stores server parameters/environment settings
     # Why the server is in its current state, e.g. the error when it failed.
     status_message = Column(Text, nullable=True)
+    # Every public port it holds, including `port`. Servers from before games could have several have none.
+    ports = relationship("ServerPort", cascade="all, delete-orphan", order_by="ServerPort.port")
+
+
+class ServerPort(Base):
+    """A public port held by a server. The primary key keeps two servers from getting the same one."""
+    __tablename__ = "server_ports"
+
+    port = Column(Integer, primary_key=True, autoincrement=False)
+    server_id = Column(Integer, ForeignKey("servers.id", ondelete="CASCADE"), index=True, nullable=False)
 
 
 def release_name_and_port(server: Server) -> None:
     """
-    Frees a deleted server's name and port for new servers. The row is kept
+    Frees a deleted server's name and ports for new servers. The row is kept
     (with its activity history) under a name no user can choose.
     """
     server.name = f"{server.name} (deleted #{server.id})"
     server.port = None
+    server.ports = []
 
 
 # Server lifecycle. Transitional states are set by the API when a job is

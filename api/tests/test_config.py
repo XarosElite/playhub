@@ -1,7 +1,11 @@
 """games.yaml loading, schema checks and environment validation (app/internal/config.py)."""
+import subprocess
+import re
+import os
 import textwrap
 
 import pytest
+import yaml
 
 from app.internal import config
 from app.internal.config import (
@@ -41,8 +45,34 @@ MINIMAL = """
 # The real games.yaml
 # ---------------------------------------------------------------------------
 class TestShippedCatalog:
-    def test_loads_minecraft_and_palworld(self):
-        assert set(config.GAMES) == {"minecraft", "palworld"}
+    def test_loads_games_yaml_and_the_files_in_games(self):
+        files = {path.stem for path in (config.GAMES_YAML_PATH.parent / "games").glob("*.yaml")}
+        assert files and set(config.GAMES) == {"minecraft", "palworld"} | files
+
+    @pytest.mark.parametrize("game_type", sorted(config.GAMES))
+    def test_every_game(self, game_type):
+        game = config.GAMES[game_type]
+        assert re.fullmatch(r"[a-z0-9_]+", game_type)
+        assert game["category"] in {"Survival & Sandbox", "Building & Simulation", "Shooters", "Racing & Vehicles",
+                                    "Roleplay & Social", "Other"}
+        assert game["data_path"], "its world would be lost with every change of settings"
+        assert {"memory_request", "memory_limit"} <= set(game["resources"])
+        required = {name: "x" for name, field in {**game["common_fields"], **game["fields"]}.items()
+                    if field["required"] and field["default"] is None and not field.get("enum")}
+        _, env = validate_environment(game, required)
+        spec = config.server_spec(game, env, 10000)
+        assert all(isinstance(value, str) for value in spec["env"].values())
+        # Kubernetes keeps the settings in a Secret, whose keys can't be anything.
+        assert all(re.fullmatch(r"[-._a-zA-Z0-9]+", name) for name in spec["env"])
+        assert "rcon" not in {port["name"].lower() for port in game["ports"]}, "admin ports must not be public"
+
+    @pytest.mark.parametrize("game_type", sorted(g for g, game in config.GAMES.items() if game["command"]))
+    def test_every_setup_script_is_valid_shell(self, game_type):
+        env = config.GAMES[game_type]["env"]
+        # LinuxGSM reads its settings with bash.
+        for shell, script in (("sh", env["PLAYHUB_SETUP"]), ("bash", env.get("PLAYHUB_LGSM_CONFIG", ""))):
+            checked = subprocess.run([shell, "-n"], input=script, capture_output=True, text=True)
+            assert checked.returncode == 0, checked.stderr
 
     def test_minecraft(self):
         mc = config.GAMES["minecraft"]
@@ -96,11 +126,20 @@ class TestLoadGames:
         game = load(MINIMAL)["game"]
         assert game == {
             "game_type": "game",
+            "name": "Game",
+            "category": None,
+            "note": None,
             "image": "example/image",
             "internal_port": 1234,
             "protocol": "tcp",
+            "port_env": None,
+            "ports": [],
             "data_path": None,
             "status_query": "none",
+            "status_port": None,
+            "join_port": None,
+            "env": {},
+            "command": None,
             "common_fields": {},
             "fields": {},
             "resources": {},
@@ -200,6 +239,24 @@ class TestLoadGames:
         ("game: {image: img, internal_port: '25565'}", "'internal_port' must be an integer"),
         ("game: {image: img, internal_port: 1, protocol: sctp}", "'protocol' must be one of"),
         ("game: {image: img, internal_port: 1, data_path: data}", "'data_path' must be an absolute path"),
+        ("game: {image: img, internal_port: 1, prots: []}", "unknown keys ['prots']"),
+        ("game: {image: img, internal_port: 1, ports: {query: 1}}", "'ports' must be a list"),
+        ("game: {image: img, internal_port: 1, ports: [{name: query}]}", "entries need 'name' and 'port'"),
+        ("game: {image: img, internal_port: 1, ports: [{name: query, port: 70000}]}", "a number from 1 to 65535"),
+        ("game: {image: img, internal_port: 1, ports: [{name: query, port: 2, protocol: x}]}", "must have a protocol in"),
+        ("game: {image: img, internal_port: 1, ports: [{name: q, port: 2}, {name: q, port: 3}]}", "listed twice"),
+        ("game: {image: img, internal_port: 1, status_query: a2s, status_port: q}", "'status_port' must be"),
+        ("game: {image: img, internal_port: 1, join_port: q}", "'join_port' must be"),
+        ("game: {image: img, internal_port: 1, env: {A: 1}}", "'env' must map names to text"),
+        ("game: {image: img, internal_port: 1, setup: 'true'}", "'setup' needs 'entrypoint'"),
+        ("game: {image: img, internal_port: 1, setup: 1, entrypoint: [a]}", "'setup' must be a script"),
+        ("game: {image: img, internal_port: 1, entrypoint: [a]}", "only for games with a 'setup'"),
+        ("game: {image: img, internal_port: 1, linuxgsm: q3server}", "'linuxgsm' must be a mapping"),
+        ("game: {image: img, internal_port: 1, port_env: A, fields: {A: {}}}", "'port_env' and 'A' both set"),
+        ("game: {image: img, internal_port: 1, env: {A: x}, ports: [{name: q, port: 2, env: A}]}", "'env' and 'q' both set"),
+        ("game: {image: img, internal_port: 1, fields: {A: {enum: [on, off]}}}", "Quote words like"),
+        ("game: {image: img, internal_port: 1, fields: {A: {enum: [1], enum_labels: {2: x}}}}", "enum_labels must map"),
+        ("game: {image: img, internal_port: 1, fields: {A: {true_value: x}}}", "true_value must be text, on a boolean"),
         ("game: {image: img, internal_port: 1, status_query: steam}", "'status_query' must be one of"),
         ("game: {image: img, internal_port: 1, fields: [A]}", "'fields' must be a mapping"),
         ("game: {image: img, internal_port: 1, fields: {A: 5}}", "field 'A' must be a mapping"),
@@ -275,7 +332,7 @@ class TestPublicGame:
     def test_shape(self):
         public = public_game(config.GAMES["minecraft"])
         assert set(public) == {
-            "game_type", "image", "internal_port", "protocol", "supports_players", "common_fields", "fields",
+            "game_type", "name", "category", "note", "image", "internal_port", "protocol", "supports_players", "common_fields", "fields",
         }
         assert public["supports_players"] is True
         assert public_game(config.GAMES["palworld"])["supports_players"] is False
@@ -454,3 +511,89 @@ class TestValidateEnvironment:
         values = {"TOKEN": "t", "MAX_PLAYERS": "12"}
         validate_environment(game, values)
         assert values == {"TOKEN": "t", "MAX_PLAYERS": "12"}
+
+
+class TestGameFiles:
+    def test_a_file_is_the_game_it_is_named_after(self, load, tmp_path):
+        (tmp_path / "games").mkdir()
+        (tmp_path / "games" / "other.yaml").write_text("{name: Other Game, image: img, internal_port: 5, common_fields: [A]}")
+        games = load("{common_fields: {A: {default: x}}, game: {image: img, internal_port: 1}}")
+        assert list(games) == ["game", "other"]
+        assert games["other"]["name"] == "Other Game" and games["other"]["common_fields"]["A"]["default"] == "x"
+
+    def test_mistakes_name_the_file(self, load, tmp_path):
+        (tmp_path / "games").mkdir()
+        (tmp_path / "games" / "game.yaml").write_text("image: img")
+        with pytest.raises(GameConfigError, match="games/game.yaml: 'game' is also in games.yaml"):
+            load(MINIMAL)
+        with pytest.raises(GameConfigError, match=r"games/game.yaml \[game\]: 'internal_port'"):
+            load("{}")
+
+
+class TestServerSpec:
+    def test_ports_the_game_must_know(self, load):
+        game = load("""
+            game: {image: img, internal_port: 1, port_env: PORT, env: {ALWAYS: "1"},
+                   ports: [{name: a, port: 2, env: A}, {name: b, port: 3, protocol: tcp}]}
+        """)["game"]
+        spec = config.server_spec(game, {"X": "y"}, 10000)
+        assert spec["env"] == {"ALWAYS": "1", "X": "y", "PORT": "10000", "A": "10001"}
+        assert (spec["port"], spec["internal_port"]) == (10000, 10000)
+        assert spec["ports"] == [{"name": "a", "port": 10001, "internal_port": 10001, "protocol": "udp"},
+                                 {"name": "b", "port": 10002, "internal_port": 3, "protocol": "tcp"}]
+
+    def test_status_port(self, load):
+        game = load("game: {image: img, internal_port: 1, status_query: a2s, status_port: b, ports: [{name: a, port: 2}, {name: b, port: 3}]}")["game"]
+        assert config.status_port_offset(game) == 2
+        assert config.status_port_offset(config.GAMES["minecraft"]) == 0
+
+    def test_join_port(self, load):
+        game = load("game: {image: img, internal_port: 1, join_port: b, ports: [{name: a, port: 2}, {name: b, port: 3}]}")["game"]
+        assert config.join_port_offset(game) == 2
+        assert config.join_port_offset(config.GAMES["minecraft"]) == 0
+
+    def test_boolean_words_and_enum_labels(self, load):
+        game = load("""
+            game: {image: img, internal_port: 1, fields: {
+                A: {type: boolean, true_value: "1", false_value: "0"}, B: {type: integer, enum: [0, 1], enum_labels: {0: Easy}}}}
+        """)["game"]
+        assert validate_environment(game, {"A": True, "B": 0})[1] == {"A": "1", "B": "0"}
+        assert validate_environment(game, {"A": False})[1] == {"A": "0"}
+        fields = public_game(game)["fields"]
+        assert fields["B"]["enum_labels"] == {"0": "Easy"} and "true_value" not in fields["A"]
+
+
+class TestSetup:
+    """The scripts themselves, run by a real shell."""
+
+    def run(self, load, tmp_path, setup, env=None):
+        game = load(yaml.safe_dump({"game": {"image": "img", "internal_port": 1, "setup": setup, "entrypoint": ["echo", "started"]}}))["game"]
+        return subprocess.run(game["command"], cwd=tmp_path, capture_output=True, text=True,
+                              env={"PATH": os.environ["PATH"], **game["env"], **(env or {})})
+
+    def test_runs_before_the_entrypoint_which_does_not_see_it(self, load, tmp_path):
+        game = load(yaml.safe_dump({"game": {"image": "i", "internal_port": 1, "setup": "echo first", "entrypoint": ["env"]}}))["game"]
+        result = subprocess.run(game["command"], capture_output=True, text=True, env={"PATH": os.environ["PATH"], **game["env"]})
+        assert result.stdout.startswith("first\n") and "PLAYHUB_SETUP" not in result.stdout
+
+    def test_can_stop_the_start(self, load, tmp_path):
+        result = self.run(load, tmp_path, "exit 3")
+        assert (result.returncode, result.stdout) == (3, "")
+
+    def test_ph_line(self, load, tmp_path):
+        (tmp_path / "a.cfg").write_text('hostname "old"\n// hostname x\nhostname_x 1\n  hostname again\nport=1\n')
+        value = 'My $(id) "server" & co \\ /'
+        result = self.run(load, tmp_path, 'ph_line a.cfg hostname "hostname \\"$NAME\\""\nph_line a.cfg port "port=2"\nph_line sub/new.cfg x "x 1"', {"NAME": value})
+        assert result.stdout == "started\n", result.stderr
+        assert (tmp_path / "a.cfg").read_text() == f'hostname "{value}"\n// hostname x\nhostname_x 1\nport=2\n'
+        assert (tmp_path / "sub" / "new.cfg").read_text() == "x 1\n"
+
+    def test_ph_ini(self, load, tmp_path):
+        (tmp_path / "a.ini").write_text("[One]\r\nA=1\n\n[Two]\nA = 1\nB=1\n[Three]\n")
+        self.run(load, tmp_path, 'ph_ini a.ini Two A 2\nph_ini a.ini One C "x y"\nph_ini a.ini Four D 4\nph_ini a.ini Three E 5')
+        assert (tmp_path / "a.ini").read_text().replace("\r", "") == \
+            "[One]\nA=1\n\nC=x y\n[Two]\nA=2\nB=1\n[Three]\nE=5\n[Four]\nD=4\n"
+
+    def test_escaping(self, load, tmp_path):
+        result = self.run(load, tmp_path, 'ph_escape_xml "$X"; echo; ph_escape_quotes "$X"; echo', {"X": '<a & "b\\">'})
+        assert result.stdout.splitlines()[:2] == ['&lt;a &amp; &quot;b\\&quot;&gt;', '<a & \\"b\\\\\\">']

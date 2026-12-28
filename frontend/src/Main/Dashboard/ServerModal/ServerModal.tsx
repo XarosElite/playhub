@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Group,
   Loader,
@@ -14,7 +15,7 @@ import { notifications } from '@mantine/notifications';
 import { isAxiosError } from 'axios';
 
 import AppModal from '../../../Shared/Components/AppModal/AppModal';
-import { gameIconFact } from '../../../Shared/Util';
+import { gameIcon } from '../../../Shared/Util';
 import {
   GameServerApi,
   GameCatalogType,
@@ -45,9 +46,20 @@ interface ServerFormValues {
 const renderSelectOption: SelectProps['renderOption'] = ({ option }) => (
   <Group flex="1" justify="space-between" gap="xs">
     {option.label}
-    {gameIconFact('1rem').get(option.value)}
+    {gameIcon(option.value, '1rem')}
   </Group>
 );
+
+/** The games by name, below their categories, in alphabetical order, with Other last. */
+const gameOptions = (games: GameCatalogType[]) => {
+  const byCategory = new Map<string, { value: string; label: string }[]>();
+  for (const game of [...games].sort((a, b) => a.name.localeCompare(b.name))) {
+    const category = game.category ?? 'Other';
+    byCategory.set(category, [...(byCategory.get(category) ?? []), { value: game.game_type, label: game.name }]);
+  }
+  return [...byCategory].sort(([a], [b]) => Number(a === 'Other') - Number(b === 'Other') || a.localeCompare(b))
+    .map(([group, items]) => ({ group, items }));
+};
 
 const ServerModal: React.FC<ServerModalProps> = ({ opened, closeHandler, onCreated }) => {
   const [games, setGames] = useState<GameCatalogType[]>([]);
@@ -163,7 +175,7 @@ const ServerModal: React.FC<ServerModalProps> = ({ opened, closeHandler, onCreat
                 gamesLoading ? (
                   <Loader size="xs" />
                 ) : selectedGame ? (
-                  gameIconFact('1rem').get(selectedGame.game_type)
+                  gameIcon(selectedGame.game_type, '1rem')
                 ) : (
                   <></>
                 )
@@ -173,16 +185,20 @@ const ServerModal: React.FC<ServerModalProps> = ({ opened, closeHandler, onCreat
               placeholder={gamesLoading ? 'Loading games...' : 'Select a game'}
               disabled={gamesLoading && games.length === 0}
               allowDeselect={false}
-              data={games.map(g => ({
-                value: g.game_type,
-                label: g.game_type.toUpperCase(),
-              }))}
+              searchable
+              nothingFoundMessage="No such game"
+              maxDropdownHeight={320}
+              data={gameOptions(games)}
               renderOption={renderSelectOption}
             />
           </Group>
 
           {selectedGame && (
             <>
+              {selectedGame.note && (
+                <Alert color="yellow" variant="light" title="Good to know">{selectedGame.note}</Alert>
+              )}
+
               {/* Basic Information */}
               <Text size="lg" fw={600}>
                 Basic Settings

@@ -78,6 +78,7 @@ export function makeServer(overrides: Partial<TopLevelServerType> = {}): TopLeve
   return {
     Created: new Date(Date.now() - serverCount * 86400 * 1000).toISOString(),
     GameType: 'minecraft',
+    GameName: overrides.GameType === 'palworld' ? 'Palworld' : 'Minecraft',
     ID: `cid-${name}`,
     Image: 'itzg/minecraft-server',
     Name: name,
@@ -95,7 +96,7 @@ export function makeServer(overrides: Partial<TopLevelServerType> = {}): TopLeve
 }
 
 export const MINECRAFT: GameCatalogType = {
-  game_type: 'minecraft',
+  game_type: 'minecraft', name: 'Minecraft', category: 'Survival & Sandbox',
   image: 'itzg/minecraft-server',
   internal_port: 25565,
   protocol: 'tcp',
@@ -111,7 +112,7 @@ export const MINECRAFT: GameCatalogType = {
 };
 
 export const PALWORLD: GameCatalogType = {
-  game_type: 'palworld',
+  game_type: 'palworld', name: 'Palworld', category: 'Survival & Sandbox',
   image: 'thijsvanloef/palworld-server-docker:latest',
   internal_port: 8211,
   protocol: 'udp',

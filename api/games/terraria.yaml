@@ -1,0 +1,328 @@
+# The image downloads Terraria or tModLoader into /terraria and writes serverconfig.txt
+# from a template, both at every start. The template lacks many of the game's settings, so
+# `setup` replaces it. World settings only count when the game creates the world.
+name: Terraria
+category: Survival & Sandbox
+note: Players need the same game version as the server, or the same tModLoader version and mods
+image: indifferentbroccoli/terraria-server-docker:latest
+internal_port: 7777
+# Since 1.4.6 the game also takes connections over UDP. tModLoader only uses TCP.
+protocol: both
+data_path: /terraria
+status_query: none
+env:
+  PUID: "1000"
+  PGID: "1000"
+resources:
+  cpu_request: 500m
+  memory_request: 1Gi
+  memory_limit: 6Gi
+  storage: 5Gi
+entrypoint: [/home/terraria/server/init.sh]
+setup: |
+  data=/terraria
+  # One line, as a line break would start another setting.
+  line() { printf %s "$1" | tr '\000-\037' ' '; }
+
+  # The two can't be in one folder: each would load libraries of the other. Worlds are kept
+  # apart as well, because tModLoader can't open those of a newer Terraria.
+  type=terraria worlds=$data/worlds
+  [ "$TMODLOADER_ENABLED" != true ] || { type=tmodloader worlds=$data/worlds-tmodloader; }
+  mkdir -p "$worlds" "$data/mods"
+  installed=$(cat "$data/.playhub-type" 2>/dev/null)
+  if [ -n "$installed" ] && [ "$installed" != "$type" ]; then
+    echo "PlayHub: changing from $installed to $type. Worlds and mods are kept."
+    for file in "$data"/*; do
+      case "${file##*/}" in
+        worlds | worlds-tmodloader | mods | ModConfigs | ModPacks | banlist.txt) ;;
+        *) rm -rf "$file" ;;
+      esac
+    done
+  fi
+  echo "$type" > "$data/.playhub-type"
+
+  # The download is named 1455 for version 1.4.5.5.
+  TERRARIA_VERSION=$(printf %s "$TERRARIA_VERSION" | tr -cd 0-9)
+  TMODLOADER_VERSION=$(printf %s "$TMODLOADER_VERSION" | tr -cd 0-9.)
+  export TERRARIA_VERSION="${TERRARIA_VERSION:-latest}"
+  export TMODLOADER_VERSION="${TMODLOADER_VERSION:+v$TMODLOADER_VERSION}"
+  export TMODLOADER_VERSION="${TMODLOADER_VERSION:-latest}"
+  # Ids or links, separated by anything.
+  export WORKSHOP_MODS="$(printf %s "$WORKSHOP_MODS" | grep -oE '[0-9]{6,}' | tr '\n' ,)"
+
+  # The name is also the file name.
+  WORLD_NAME=$(line "$WORLD_NAME" | tr -d '/\\$%~:*?"<>|' | sed 's/^[ .]*//; s/ *$//')
+  export WORLD_NAME="${WORLD_NAME:-World}" PH_WORLDS="$worlds"
+  export MOTD="$(line "$MOTD")" SEED="$(line "$SEED")"
+  # The game decodes %20 and the like in the password.
+  export SERVER_PASSWORD="$(line "$SERVER_PASSWORD" | sed 's/%/%25/g')"
+
+  # The image fills in the variables.
+  cat > /home/terraria/server/templates/serverconfig.txt.template <<'END'
+  world=${PH_WORLDS}/${WORLD_NAME}.wld
+  worldpath=${PH_WORLDS}
+  worldname=${WORLD_NAME}
+  autocreate=${AUTOCREATE}
+  difficulty=${DIFFICULTY}
+  seed=${SEED}
+  seed_drunk=${SEED_DRUNK}
+  seed_notthebees=${SEED_NOT_THE_BEES}
+  seed_fortheworthy=${SEED_FOR_THE_WORTHY}
+  seed_celebration=${SEED_CELEBRATION}
+  seed_theconstant=${SEED_THE_CONSTANT}
+  seed_notraps=${SEED_NO_TRAPS}
+  seed_remix=${SEED_REMIX}
+  seed_zenith=${SEED_ZENITH}
+  seed_skyblock=${SEED_SKYBLOCK}
+  worldrollbackstokeep=${WORLD_BACKUPS}
+  maxplayers=${MAX_PLAYERS}
+  port=${GAME_PORT}
+  password=${SERVER_PASSWORD}
+  motd=${MOTD}
+  banlist=/terraria/banlist.txt
+  modpath=/terraria/mods
+  secure=${SECURE}
+  language=${LANGUAGE}
+  upnp=0
+  npcstream=${NPCSTREAM}
+  slowliquids=${SLOW_LIQUIDS}
+  journeypermission_time_setfrozen=${JOURNEY_TIME}
+  journeypermission_time_setdawn=${JOURNEY_TIME}
+  journeypermission_time_setnoon=${JOURNEY_TIME}
+  journeypermission_time_setdusk=${JOURNEY_TIME}
+  journeypermission_time_setmidnight=${JOURNEY_TIME}
+  journeypermission_time_setspeed=${JOURNEY_TIME}
+  journeypermission_wind_setstrength=${JOURNEY_WEATHER}
+  journeypermission_wind_setfrozen=${JOURNEY_WEATHER}
+  journeypermission_rain_setstrength=${JOURNEY_WEATHER}
+  journeypermission_rain_setfrozen=${JOURNEY_WEATHER}
+  journeypermission_godmode=${JOURNEY_GODMODE}
+  journeypermission_increaseplacementrange=${JOURNEY_PLACEMENT_RANGE}
+  journeypermission_setdifficulty=${JOURNEY_DIFFICULTY}
+  journeypermission_setspawnrate=${JOURNEY_SPAWN_RATE}
+  journeypermission_biomespread_setfrozen=${JOURNEY_BIOME_SPREAD}
+  END
+common_fields:
+  - SERVER_PASSWORD
+  - field: MAX_PLAYERS
+    default: 8
+    max: 255
+fields:
+  MOTD:
+    label: Welcome Message
+    default: Welcome to the server!
+  LANGUAGE:
+    label: Server Language
+    description: For messages the server sends
+    enum: [en-US, de-DE, it-IT, fr-FR, es-ES, ru-RU, pt-BR, pl-PL, ja-JP, ko-KR, zh-Hans, zh-Hant]
+    enum_labels:
+      en-US: English
+      de-DE: German
+      it-IT: Italian
+      fr-FR: French
+      es-ES: Spanish
+      ru-RU: Russian
+      pt-BR: Portuguese
+      pl-PL: Polish
+      ja-JP: Japanese
+      ko-KR: Korean
+      zh-Hans: Chinese (Simplified)
+      zh-Hant: Chinese (Traditional)
+    default: en-US
+  TERRARIA_VERSION:
+    label: Terraria Version
+    description: latest or a version such as 1.4.5.5. A world can't go back to an older version
+    default: latest
+
+  WORLD_NAME:
+    section: World
+    description: Another name starts another world. The old one is kept
+    default: World
+    required: true
+  AUTOCREATE:
+    type: integer
+    label: World Size
+    section: World
+    description: Only used when a world is created
+    enum: [1, 2, 3]
+    enum_labels: {1: Small, 2: Medium, 3: Large}
+    default: 2
+  DIFFICULTY:
+    type: integer
+    section: World
+    description: Only used when a world is created. In a Journey world everyone needs a Journey character
+    enum: [0, 1, 2, 3]
+    enum_labels: {0: Classic, 1: Expert, 2: Master, 3: Journey}
+    default: 0
+  SEED:
+    label: World Seed
+    section: World
+    description: Up to 40 characters. Leave empty for a random world. Only used when a world is created
+  WORLD_BACKUPS:
+    type: integer
+    label: World Backups to Keep
+    section: World
+    description: One is made each time the world is saved
+    default: 2
+    min: 1
+    max: 9
+
+  SEED_DRUNK:
+    type: boolean
+    label: Drunk World
+    section: Special Worlds
+    description: These can be combined. Only used when a world is created, and not by tModLoader
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_NOT_THE_BEES:
+    type: boolean
+    label: Not the Bees
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_FOR_THE_WORTHY:
+    type: boolean
+    label: For the Worthy
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_CELEBRATION:
+    type: boolean
+    label: Celebrationmk10
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_THE_CONSTANT:
+    type: boolean
+    label: The Constant
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_NO_TRAPS:
+    type: boolean
+    label: No Traps
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_REMIX:
+    type: boolean
+    label: Don't Dig Up
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_ZENITH:
+    type: boolean
+    label: Get Fixed Boi
+    section: Special Worlds
+    description: All of the above at once
+    true_value: "1"
+    false_value: "0"
+    default: false
+  SEED_SKYBLOCK:
+    type: boolean
+    label: Skyblock
+    section: Special Worlds
+    true_value: "1"
+    false_value: "0"
+    default: false
+
+  JOURNEY_TIME:
+    type: boolean
+    label: Players Can Change Time
+    section: Journey Mode
+    description: These only matter in Journey worlds
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_WEATHER:
+    type: boolean
+    label: Players Can Change Wind and Rain
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_GODMODE:
+    type: boolean
+    label: Players Can Use God Mode
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_PLACEMENT_RANGE:
+    type: boolean
+    label: Players Can Extend Their Placement Range
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_DIFFICULTY:
+    type: boolean
+    label: Players Can Change Enemy Difficulty
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_SPAWN_RATE:
+    type: boolean
+    label: Players Can Change Enemy Spawn Rate
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+  JOURNEY_BIOME_SPREAD:
+    type: boolean
+    label: Players Can Stop Biome Spread
+    section: Journey Mode
+    true_value: "2"
+    false_value: "0"
+    default: true
+
+  TMODLOADER_ENABLED:
+    type: boolean
+    label: Use tModLoader
+    section: Mods
+    description: Needed for mods. Has worlds of its own, so changing this starts another world
+    default: false
+  WORKSHOP_MODS:
+    label: Steam Workshop Mods
+    section: Mods
+    description: >-
+      Workshop links or ids, separated by commas. Add the mods they depend on too. Only for tModLoader
+    placeholder: 2824688072, 2824688266
+  TMODLOADER_VERSION:
+    label: tModLoader Version
+    section: Mods
+    description: latest or a version such as 2026.10.3.1
+    default: latest
+
+  SECURE:
+    type: boolean
+    label: Extra Cheat Protection
+    section: Server
+    description: Disconnects players who place or remove blocks, or shoot, suspiciously fast
+    true_value: "1"
+    false_value: "0"
+    default: false
+  NPCSTREAM:
+    type: integer
+    label: Enemy Update Interval
+    section: Server
+    description: Lower makes enemies skip less but sends more data. 0 turns this off
+    default: 60
+    min: 0
+    max: 60
+  SLOW_LIQUIDS:
+    type: boolean
+    label: Slower Liquids
+    section: Server
+    description: Less lag from flowing water and lava, but they take longer to settle
+    true_value: "1"
+    false_value: "0"
+    default: false
